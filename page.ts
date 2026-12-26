@@ -115,12 +115,19 @@ startAgent(definePageModule({
   },
   controls: {
     pause: (_, doc) => { blocked = true; return pause(doc); },
-    transport: async (args, doc) => {
+    transport: (args, doc) => {
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = new URL(location.href).searchParams.get('v');
       if (!id || !media || !principal() || id !== args.id || doc.querySelector('.ad-showing')) return false;
       switch (args.action) {
-        case 'play': blocked = false; await media.play(); break;
+        case 'play': {
+          if (!media.paused) return true;
+          const play = doc.querySelector<HTMLButtonElement>('ytmusic-player-bar #play-pause-button button');
+          if (!play || play.disabled || !play.getClientRects().length || play.closest('[hidden],[disabled]')) return false;
+          blocked = false;
+          play.click();
+          break;
+        }
         case 'pause': media.pause(); break;
         case 'seek':
           if (!Number.isFinite(args.seconds) || !Number.isFinite(media.duration)) return false;

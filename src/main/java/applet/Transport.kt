@@ -31,12 +31,15 @@ class Transport(private val context: Context, private val browser: Session,
         private set
     private var media: MediaSession? = null
     private var watch: Job? = null
+    private var starting: Job? = null
     private var generation = 0
     private var owner: String? = null
 
     fun clear() {
         generation++
         error = ""
+        starting?.cancel()
+        starting = null
         watch?.cancel()
         watch = null
         owner = null
@@ -82,20 +85,31 @@ class Transport(private val context: Context, private val browser: Session,
         val item = track ?: return
         val token = generation
         if (item.ad || currentOwner() != expected) return
-        scope.launch {
+        if (action == "play" && (item.playing || starting?.isActive == true)) return
+        if (action == "pause") starting?.cancel()
+        val operation = scope.launch {
             try {
                 if (browser.accountScope("player") != expected || currentOwner() != expected ||
                     token != generation || track?.id != item.id) return@launch
                 val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
                 val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
-                if (token == generation) error = if (accepted) "" else "Use the site player for this control."
+                if (token != generation || track?.id != item.id) return@launch
+                error = if (accepted) "" else "Use the site player for this control."
+                if (action == "play" && accepted) {
+                    delay(2500)
+                    val live = track
+                    if (token == generation && live?.id == item.id && !live.playing && !live.ad)
+                        error = "Playback has not started. Open the player to continue."
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (token == generation) error = "Could not confirm playback." }
         }
+        if (action == "play") starting = operation
     }
 
     private fun update(next: Track, token: Int) {
         val before = track
+        if (before?.id != next.id || next.playing && !before.playing) error = ""
         track = next
         if (next.ad) {
             media?.isActive = false
