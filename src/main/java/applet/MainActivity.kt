@@ -41,6 +41,9 @@ class MainActivity : ComponentActivity() {
     private var foreground = false
     private var visiting = false
     private var proof: Job? = null
+    private var pending by mutableStateOf(setOf<String>())
+    private var confirmingRemoval by mutableStateOf(false)
+    private var deleting by mutableStateOf(setOf<String>())
     private var accounts by mutableStateOf(false)
     private var path by mutableStateOf("/")
     private val history = ArrayDeque<String>()
@@ -56,11 +59,15 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
         else registerReceiver(unplugged, noisy)
         slots = prefs.getString("slots", "")!!.split(',').filter { it.matches(Regex("[0-9a-f]{32}")) }
+        deleting = prefs.getStringSet("deleting", emptySet()).orEmpty().toSet()
+        slots = slots.filterNot { it in deleting }
+        pending = prefs.getStringSet("pending", emptySet()).orEmpty().intersect(slots.toSet())
         if (slots.isEmpty()) addSlot()
         selected = prefs.getInt("selected", 0).coerceIn(slots.indices)
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    confirmingRemoval -> confirmingRemoval = false
                     accounts -> accounts = false
                     history.isNotEmpty() && (owner != null || loading) -> move(history.removeLast(), false)
                     else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
@@ -88,6 +95,13 @@ class MainActivity : ComponentActivity() {
         }
         scope.launch {
             try {
+                for (handle in deleting) {
+                    if (runCatching { Session.removeProfile(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, handle) }.getOrDefault(false)) {
+                        deleting = deleting - handle
+                        prefs.edit().putStringSet("deleting", deleting).apply()
+                    }
+                    ensureActive()
+                }
                 val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = slots[selected])
                 client = session
                 transport = Transport(this@MainActivity, session, scope) { owner }
@@ -216,7 +230,31 @@ class MainActivity : ComponentActivity() {
     private fun addSlot() {
         val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
         slots = slots + bytes.joinToString("") { "%02x".format(it) }
-        prefs.edit().putString("slots", slots.joinToString(",")).apply()
+        pending = pending + slots.last()
+        prefs.edit().putString("slots", slots.joinToString(",")).putStringSet("pending", pending).apply()
+    }
+
+    private fun forgetCurrent() {
+        val handle = slots[selected]
+        val remaining = slots - handle
+        val blocked = deleting + handle
+        val waiting = pending - handle
+        confirmingRemoval = false
+        invalidateOwner()
+        mounted = false
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                prefs.edit().putStringSet("deleting", blocked).putStringSet("pending", waiting)
+                    .putString("slots", remaining.joinToString(",")).putInt("selected", 0).commit()
+            }
+            if (!saved) {
+                status = "Could not save the removal. Reconnect to check the profile."
+                return@launch
+            }
+            client?.close()
+            client = null
+            recreate()
+        }
     }
 
     private fun switchTo(index: Int) {
@@ -260,6 +298,10 @@ class MainActivity : ComponentActivity() {
                     lastOwner = key
                     document = session.documentKey("main") ?: return@repeat
                     ensureActive()
+                    if (flushed && slots[selected] in pending) {
+                        pending = pending - slots[selected]
+                        prefs.edit().putStringSet("pending", pending).apply()
+                    }
                     owner = key
                     if (playing && playerReady) bindPlayer(key)
                     status = if (flushed) "Signed in" else "Signed in for this session"
@@ -404,10 +446,17 @@ class MainActivity : ComponentActivity() {
             if (owner != null) Action("Return to music") { accounts = false }
             Heading("Accounts")
             slots.indices.forEach { index ->
-                Action("Profile ${index + 1}" + if (index == selected) "   •   Current" else "",
-                    Modifier.fillMaxWidth(), enabled = index != selected) { switchTo(index) }
+                val detail = if (slots[index] in pending) " · Finish sign-in" else ""
+                Action("Profile ${index + 1}$detail" + if (index == selected) " · Current" else "",
+                    Modifier.fillMaxWidth(), enabled = mounted && index != selected) { switchTo(index) }
             }
-            Action("Add account", Modifier.fillMaxWidth()) { addSlot(); switchTo(slots.lastIndex) }
+            Action("Add account", Modifier.fillMaxWidth(), enabled = mounted) { addSlot(); switchTo(slots.lastIndex) }
+            if (deleting.isNotEmpty()) Label("Local profile cleanup pending. It will retry on launch.", color = muted)
+            if (confirmingRemoval) {
+                Label("Remove Profile ${selected + 1} from this device? This erases its local sign-in and site data. Your Google account and online library stay intact.")
+                Action("Cancel") { confirmingRemoval = false }
+                Action("Remove local profile", enabled = mounted) { forgetCurrent() }
+            } else Action("Remove this profile", tone = Tone.PLAIN, enabled = mounted) { confirmingRemoval = true }
             Label("Each profile keeps its own Google sign-in. Choose a YouTube channel from the site's account menu.",
                 color = muted, size = 14)
             Action(if (mounted) "Check sign-in" else "Reconnect", tone = Tone.PLAIN) {
