@@ -49,3 +49,13 @@ Switch account displayed selectable rows, Add account and Sign out. History reac
 * Check the selected Google account and channel after a switch, a cancelled switch and a cold restart. Exercise empty and populated library filters, liked tracks, subscriptions, history, uploaded tracks and playlist edit, reorder and remove on synthetic entries only.
 * Verify a music track, video, mix and radio separately. Inspect the current tab set for Lyrics, unavailable lyrics and Related. Compare seeking, shuffle, repeat, volume, autoplay, queue reorder, sharing and transition state against the site. The podcast tabs do not establish music behavior.
 * Verify an empty search, denied playback, ads, authentication interruption, network recovery, background eligibility and external controls. No paid entitlement, background support, device behavior or successful write follows from this desktop inventory.
+
+## Episode and queue follow-up
+
+In the signed-in T3 browser, the first podcast show on /podcasts linked to a playlist. Its episode titles linked to /podcast/<id>. That detail page had watch links whose v parameter matched the episode ID. Choose a visible, same-origin link with that match. A different link near the title can lead to the publisher or a related episode.
+
+The expanded episode player showed Audio and Video. Both were buttons under ytmusic-av-toggle. Audio used .song-button. Selecting it changed aria-pressed to true and cleared that state on .video-button. The episode player exposed rewind and fast-forward where the music controls normally appear. Hidden previous and next buttons remained in the document. Check layout, disabled state and visible copies before dispatch.
+
+Up next used ytmusic-player-queue-item. The selected row carried the selected attribute. Child elements supplied .song-title, .byline and .duration. Keep source order and repeated entries. Do not infer that a partial DOM contains the whole station. Player controls and the queue are independent of the library.
+
+On Android a direct episode watch visit can show only Start playback. Duration and queue metadata were available even while playback had never started. Require elapsed time to advance before treating the visit as a playback pass.

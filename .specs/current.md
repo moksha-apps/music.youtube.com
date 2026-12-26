@@ -21,3 +21,13 @@ At 03bda78 the default Dev build, provider checks and strict TypeScript compilat
 Android Settings responded after a cold boot and the emulator reached the music host. The running graphics backend still reported the host translator. Chromium aborted in gl_version_info.cc with an empty version string. Disabling activity acceleration in a temporary Dev manifest did not resolve it. That change was discarded. Android Settings later stopped responding too.
 
 Before concluding anything about the adapter, confirm stable WebView rendering and network access. Repeat Google sign-in and channel selection, then verify live rows, track changes, scrubber gestures and accessibility actions, headset controls, background silence and owner changes. No performance claim follows from this run.
+
+### Signed-in emulator follow-up through 9626ba3
+
+Moksha_Verify_API_37_3 on emulator-5554 booted with ANGLE SwiftShader and OpenGL ES 3.1. Android Settings responded and the host resolved after boot. Google sign-in succeeded in the profile browser. The signed-in session survived in-place Dev upgrades and a second cold boot with audio enabled. The second slot remained unsigned. Opening it removed the first profile's catalog and transport. Returning to the first slot restored Home.
+
+Home and Podcasts populated. Search sometimes lost account proof while the website still showed the correct results. Reload Home restored the catalog. The app locks the previous results while it checks the account. The applet passed prepare, check, strict TypeScript compilation and the default embedded Dev build.
+
+Podcasts opened a show, its episodes, an episode detail page and the official player. Returning showed duration, a seek bar, Audio, Video and Up next. The queue panel showed the selected item. Closing it restored the episode. The website required Start playback. Two T3 inputs did not dismiss it. Native Play reported that the website needed attention. The clock stayed at zero on both reads.
+
+Before publication verify sustained playback, automatic transitions, queue edits, lyrics, audio and video continuity, Android controls, focus and interruption behavior. Exercise two authenticated Google accounts and channel changes. Recheck slow search loads, list stability and restoration. Exercise playlist and library actions and settings. No background entitlement, performance result or feature parity has been established.
