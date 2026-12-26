@@ -40,6 +40,19 @@ function catalog(doc: Document) {
   const rows: Row[] = [];
   const route = location.pathname + location.search;
   const seen = new Map<string, number>();
+  const episode = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(location.pathname)?.[1];
+  if (episode) {
+    for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')) {
+      if (!link.getClientRects().length || link.closest('[hidden],ytmusic-player-page,ytmusic-player-bar')) continue;
+      const url = new URL(link.href);
+      if (url.origin !== origin || url.pathname !== '/watch' || url.searchParams.get('v') !== episode) continue;
+      const path = url.pathname + url.search;
+      rows.push({ key: 'episode', value: { title: 'Play episode', subtitle: clean(doc.querySelector('h1')),
+        section: 'Episode', path, route, documentKey, image: '' } });
+      seen.set(path, 1);
+      break;
+    }
+  }
   const items = doc.querySelectorAll('ytmusic-responsive-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-navigation-button-renderer');
   for (const item of items) {
     if (rows.length === 100) break;
