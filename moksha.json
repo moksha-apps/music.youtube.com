@@ -1,0 +1,45 @@
+{
+  "appletId": "music.youtube.com",
+  "revision": "1",
+  "target": "kotlin",
+  "entry": "MainActivity",
+  "origins": [
+    "https://music.youtube.com"
+  ],
+  "contexts": [
+    {
+      "id": "main",
+      "startUrl": "https://music.youtube.com/",
+      "lazy": false
+    },
+    {
+      "id": "player",
+      "startUrl": "https://music.youtube.com/",
+      "lazy": true
+    }
+  ],
+  "routes": [
+    "home"
+  ],
+  "pageModule": "reader.js",
+  "capabilities": [
+    "files",
+    "media",
+    "diagnostics"
+  ],
+  "feeds": {
+    "catalog": {
+      "context": "main",
+      "cache": "private",
+      "accountReader": "principal"
+    },
+    "playback": {
+      "context": "player",
+      "cache": "private",
+      "accountReader": "principal"
+    }
+  },
+  "commands": {},
+  "services": [],
+  "classification": "memory"
+}
