@@ -1,0 +1,125 @@
+package applet
+
+import android.content.*
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.SystemClock
+import androidx.compose.runtime.*
+import computer.nirvana.moksha.client.Codec
+import computer.nirvana.moksha.contracts.Bounds
+import computer.nirvana.moksha.contracts.Query
+import computer.nirvana.moksha.sdk.*
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+private object Arguments : Codec<JSONObject> {
+    override fun encode(value: JSONObject) = value.toString()
+    override fun decode(json: String) = JSONObject(json)
+}
+
+data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
+                 val position: Long, val duration: Long, val ad: Boolean)
+
+class Transport(private val context: Context, private val browser: Session,
+                private val scope: CoroutineScope, private val currentOwner: () -> String?) {
+    var track by mutableStateOf<Track?>(null)
+        private set
+    var error by mutableStateOf("")
+        private set
+    private var media: MediaSession? = null
+    private var watch: Job? = null
+    private var generation = 0
+    private var owner: String? = null
+
+    fun clear() {
+        generation++
+        error = ""
+        watch?.cancel()
+        watch = null
+        owner = null
+        track = null
+        media?.let {
+            it.isActive = false
+            it.setCallback(null)
+            it.release()
+        }
+        media = null
+    }
+
+    fun observe(expected: String) {
+        clear()
+        val token = generation
+        owner = expected
+        watch = scope.launch {
+            try {
+                if (browser.accountScope("player") != expected || currentOwner() != expected) return@launch
+                val query = Query("player", "playback", emptyMap(), "account", emptyList(), "private")
+                browser.observeObjects(query, Bounds(0, 1)).use { subscription ->
+                    subscription.states.collect { state ->
+                        if (token != generation || currentOwner() != expected) return@collect
+                        if (state is FeedState.Rows && !state.cached) {
+                            val data = state.items.firstOrNull()?.value ?: return@collect
+                            val next = Track(data.getString("id"), data.optString("title"), data.optString("artist"),
+                                data.optBoolean("playing"), data.optLong("position"), data.optLong("duration"), data.optBoolean("ad"))
+                            if (next != track) update(next, token)
+                        } else if (state is FeedState.Closed || state is FeedState.Failed) clear()
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (token == generation) clear() }
+        }
+    }
+
+    fun command(action: String, seconds: Long = 0) {
+        val expected = owner ?: return
+        val item = track ?: return
+        val token = generation
+        if (item.ad || currentOwner() != expected) return
+        scope.launch {
+            try {
+                if (browser.accountScope("player") != expected || currentOwner() != expected ||
+                    token != generation || track?.id != item.id) return@launch
+                val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
+                val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
+                if (token == generation) error = if (accepted) "" else "Use the site player for this control."
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (token == generation) error = "Could not confirm playback." }
+        }
+    }
+
+    private fun update(next: Track, token: Int) {
+        val before = track
+        track = next
+        if (next.ad) {
+            media?.isActive = false
+            return
+        }
+        val session = media ?: MediaSession(context, "Music").also { created ->
+            media = created
+        }
+        if (before?.id != next.id || before.title != next.title || before.duration != next.duration || before.ad) {
+            session.setMetadata(MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, next.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, next.artist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, next.duration * 1000).build())
+            session.setCallback(object : MediaSession.Callback() {
+                private fun send(action: String, position: Long = 0) {
+                    if (generation == token && track?.id == next.id) command(action, position)
+                }
+                override fun onPlay() = send("play")
+                override fun onPause() = send("pause")
+                override fun onSkipToNext() = send("next")
+                override fun onSkipToPrevious() = send("previous")
+                override fun onSeekTo(pos: Long) = send("seek", pos / 1000)
+            })
+        }
+        session.setPlaybackState(PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SEEK_TO or
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+            .setState(if (next.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                next.position * 1000, if (next.playing) 1f else 0f, SystemClock.elapsedRealtime()).build())
+        session.isActive = true
+    }
+}

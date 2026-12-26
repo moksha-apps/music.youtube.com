@@ -20,8 +20,8 @@ import computer.nirvana.moksha.sdk.*
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
-@Composable fun Catalog(session: Session, path: String, navigate: (String) -> Unit, play: (String) -> Unit,
-                        visit: () -> Unit, accounts: () -> Unit) {
+@Composable fun Catalog(session: Session, path: String, document: String, problem: String, navigate: (String) -> Unit, play: (String) -> Unit,
+                        visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, expand: () -> Unit) {
     val artwork = remember { Artwork() }
     var rows by remember(path) { mutableStateOf<List<Item<JSONObject>>>(emptyList()) }
     var message by remember(path) { mutableStateOf("Loading music…") }
@@ -40,7 +40,7 @@ import org.json.JSONObject
                 sub.states.collect { state ->
                     when (state) {
                         is FeedState.Rows -> {
-                            rows = state.items.filter { it.value.optString("route") == path }
+                            rows = state.items.filter { it.value.optString("documentKey") == document }
                             message = "Open the website to see this selection."
                         }
                         is FeedState.Failed -> message = "Could not load music. Try the website."
@@ -88,6 +88,30 @@ import org.json.JSONObject
                         val detail = item.optString("subtitle")
                         if (detail.isNotBlank()) Label(detail, size = 13, color = muted, lines = 1)
                     }
+                }
+            }
+        }
+        val notice = transport?.error?.takeIf { it.isNotBlank() } ?: problem
+        if (notice.isNotBlank()) Label(notice, Modifier.padding(12.dp), color = accent)
+        if (playing) {
+            val current = transport?.track
+            Row(Modifier.fillMaxWidth().background(surface).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).clickable(onClick = expand).padding(vertical = 12.dp)) {
+                    Label(if (current?.ad == true) "Open ad controls" else current?.title?.ifBlank { null } ?: "Open player",
+                        lines = 1, weight = FontWeight.Bold)
+                    if (current != null && !current.ad) {
+                        Label(current.artist, size = 13, color = muted, lines = 1)
+                        if (current.duration > 0) Box(Modifier.fillMaxWidth().height(3.dp).background(card)) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth((current.position.toFloat() / current.duration).coerceIn(0f, 1f)).background(accent))
+                        }
+                    }
+                }
+                if (current != null && !current.ad) {
+                    Action(if (current.playing) "Pause" else "Play", tone = Tone.PLAIN) {
+                        transport.command(if (current.playing) "pause" else "play")
+                    }
+                    Action("Next", tone = Tone.PLAIN) { transport.command("next") }
                 }
             }
         }

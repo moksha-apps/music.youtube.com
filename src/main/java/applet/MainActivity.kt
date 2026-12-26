@@ -49,6 +49,9 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         DebugControls.install(this)
+        val noisy = android.content.IntentFilter("android.media.AUDIO_BECOMING_NOISY")
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(unplugged, noisy)
         slots = prefs.getString("slots", "")!!.split(',').filter { it.matches(Regex("[0-9a-f]{32}")) }
         if (slots.isEmpty()) addSlot()
         selected = prefs.getInt("selected", 0).coerceIn(slots.indices)
@@ -56,7 +59,7 @@ class MainActivity : ComponentActivity() {
             override fun handleOnBackPressed() {
                 when {
                     accounts -> accounts = false
-                    history.isNotEmpty() && owner != null -> move(history.removeLast(), false)
+                    history.isNotEmpty() && (owner != null || loading) -> move(history.removeLast(), false)
                     else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
                 }
             }
@@ -84,16 +87,29 @@ class MainActivity : ComponentActivity() {
             try {
                 val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = slots[selected])
                 client = session
+                transport = Transport(this@MainActivity, session, scope) { owner }
                 session.onSignal { event ->
                     when (event) {
                         is SessionSignal.Website -> {
                             visiting = event.visible
+                            if (event.context == "player") {
+                                if (visiting) playerRoot.bringToFront() else root.bringToFront()
+                            }
                             invalidateOwner()
-                            if (!visiting) checkOwner()
+                            if (!visiting) {
+                                if (event.context == "player") move(path, false)
+                                else scope.launch {
+                                    session.silence("main")
+                                    checkOwner()
+                                }
+                            }
                         }
-                        is SessionSignal.Account -> if (!event.verified && event.context == "main") {
+                        is SessionSignal.Account -> if (!event.verified && event.context == "player") {
+                            transport?.clear()
+                            owner?.let { bindPlayer(it) }
+                        } else if (!event.verified && event.context == "main") {
                             invalidateOwner()
-                            if (!visiting && foreground) checkOwner()
+                            if (!visiting && foreground && !loading) checkOwner()
                         }
                         else -> Unit
                     }
@@ -105,6 +121,85 @@ class MainActivity : ComponentActivity() {
                 session.failure.collect { if (it != null && client === session) failed() }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { failed() }
+        }
+    }
+
+    private var binding: Job? = null
+    private var document by mutableStateOf("")
+    private var loading by mutableStateOf(false)
+    private var problem by mutableStateOf("")
+    private var stop: Job? = null
+
+    private suspend fun Session.documentKey(context: String): String? = try {
+        control(context, "playbackDocument", Unit, Empty) {
+            (org.json.JSONTokener(it).nextValue() as? String)?.takeIf { value -> value.length == 36 }
+        }
+    } catch (_: ClientFailure) { null }
+
+    private suspend fun Session.replacePage(context: String, target: String): Boolean {
+        val before = withTimeoutOrNull(6000) {
+            var key = documentKey(context)
+            while (key == null) { delay(200); key = documentKey(context) }
+            key
+        } ?: return false
+        if (!loadPath(context, target)) return false
+        return withTimeoutOrNull(15000) {
+            var key = documentKey(context)
+            while (key == null || key == before) { delay(250); key = documentKey(context) }
+            if (context == "main") document = key
+            true
+        } == true
+    }
+
+    private suspend fun Session.silence(context: String): Boolean = withTimeoutOrNull(2200) {
+        while (isActive) {
+            try {
+                if (control(context, "pause", Unit, Empty) { it == "true" }) return@withTimeoutOrNull true
+            } catch (_: ClientFailure) { }
+            delay(160)
+        }
+        false
+    } == true
+
+    private fun stopPlayer() {
+        binding?.cancel()
+        transport?.clear()
+        playing = false
+        val session = client ?: return
+        if (!playerReady || stop?.isActive == true) return
+        stop = scope.launch {
+            try {
+                val paused = session.silence("player")
+                session.place("player", PagePlace.COVERED)
+                if (!paused && session.unmount("player")) playerReady = false
+            } catch (_: ClientFailure) { problem = "Player disconnected. Reopen the app." }
+        }
+    }
+
+    private fun bindPlayer(expected: String) {
+        val session = client ?: return
+        binding?.cancel()
+        if (!playing || !foreground || visiting || owner != expected) return
+        binding = scope.launch {
+            repeat(8) {
+                val confirmed = try { session.accountScope("player") } catch (_: ClientFailure) { null }
+                if (!foreground || visiting || owner != expected) return@launch
+                if (confirmed == expected) {
+                    transport?.observe(expected)
+                    return@launch
+                }
+                if (confirmed != null) { stopPlayer(); return@launch }
+                delay(280)
+            }
+            stopPlayer()
+        }
+    }
+
+    private val unplugged = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+            request?.cancel()
+            stopPlayer()
+            scope.launch { client?.silence("main") }
         }
     }
 
@@ -127,13 +222,15 @@ class MainActivity : ComponentActivity() {
 
     private fun invalidateOwner() {
         proof?.cancel()
+        binding?.cancel()
+        transport?.clear()
         owner = null
         status = "Open YouTube Music to sign in or choose a channel."
     }
 
     private fun checkOwner() {
         val session = client ?: return
-        if (!mounted || visiting || !foreground) return
+        if (!mounted || visiting || !foreground || loading) return
         proof?.cancel()
         proof = scope.launch {
             status = "Checking sign-in…"
@@ -143,12 +240,24 @@ class MainActivity : ComponentActivity() {
                 if (key != null) {
                     val flushed = runCatching { session.flushProfile() }.getOrDefault(false)
                     ensureActive()
+                    if (lastOwner != null && lastOwner != key) {
+                        history.clear()
+                        path = "/"
+                        playing = false
+                        if (playerReady) runCatching { session.place("player", PagePlace.COVERED); session.control("player", "pause", Unit, Empty) { it == "true" } }
+                        ensureActive()
+                    }
+                    lastOwner = key
+                    document = session.documentKey("main") ?: return@repeat
+                    ensureActive()
                     owner = key
+                    if (playing && playerReady) bindPlayer(key)
                     status = if (flushed) "Signed in" else "Signed in for this session"
                     return@launch
                 }
                 delay(650)
             }
+            stopPlayer()
             status = "Open YouTube Music to sign in or choose a channel."
         }
     }
@@ -160,17 +269,24 @@ class MainActivity : ComponentActivity() {
         path = destination
         navigation?.cancel()
         invalidateOwner()
+        loading = true
         navigation = scope.launch {
             try {
-                if (session.loadPath("main", destination)) {
-                    delay(850)
-                    checkOwner()
-                } else status = "Couldn't open this page."
-            } catch (error: ClientFailure) { status = "Could not load music." }
+                if (!session.replacePage("main", destination)) {
+                    stopPlayer()
+                    status = "Could not confirm this page. Open the site to retry."
+                    return@launch
+                }
+                loading = false
+                checkOwner()
+            } catch (_: ClientFailure) { stopPlayer(); status = "Could not load music." }
+            finally { if (isActive) loading = false }
         }
     }
 
     private lateinit var playerRoot: FrameLayout
+    private var transport: Transport? = null
+    private var lastOwner: String? = null
     private var playerReady = false
     private var playing by mutableStateOf(false)
     private var request: Job? = null
@@ -179,24 +295,34 @@ class MainActivity : ComponentActivity() {
         val session = client ?: return
         val expected = owner ?: return
         if (!destination.startsWith("/watch?") || request?.isActive == true) return
+        stopPlayer()
         request = scope.launch {
+            var opened = false
             try {
+                stop?.join()
+                session.silence("main")
                 if (!playerReady) {
                     val cover = android.view.View(this@MainActivity)
                     cover.setBackgroundColor(Night.paper.toArgb())
-                    session.mount("player", playerRoot, cover, Night.paper.toArgb(), SiteOptions(autoplay = true)) {}
+                    session.mount("player", playerRoot, cover, Night.paper.toArgb(), SiteOptions(autoplay = true)) { problem = "Player unavailable. Try again."; stopPlayer() }
                     playerReady = true
                 }
-                if (!session.loadPath("player", destination)) return@launch
+                if (!session.replacePage("player", destination)) return@launch
                 repeat(16) {
                     delay(500)
                     if (!foreground || expected != owner) return@launch
                     if (session.accountScope("player") == expected && session.accountScope("main") == expected) {
-                        if (session.showWebsite("player")) playing = true
+                        if (session.place("player", PagePlace.PICTURE)) {
+                            playing = true
+                            opened = session.showWebsite("player")
+                        }
                         return@launch
                     }
                 }
             } catch (_: ClientFailure) { playing = false }
+            finally {
+                if (!opened) { stopPlayer(); problem = "Could not start playback. Try the site." }
+            }
         }
     }
 
@@ -204,6 +330,8 @@ class MainActivity : ComponentActivity() {
         val session = client ?: return
         invalidateOwner()
         scope.launch {
+            stopPlayer()
+            stop?.join()
             if (!runCatching { session.showWebsite("main") }.getOrDefault(false))
                 status = "Could not open the site. Try again."
         }
@@ -220,23 +348,38 @@ class MainActivity : ComponentActivity() {
         invalidateOwner()
         val session = client
         request?.cancel()
-        if (session != null) scope.launch {
-            if (playerReady) runCatching { session.control("player", "pause", Unit, Empty) { it == "true" } }
-            runCatching { session.control("main", "pause", Unit, Empty) { it == "true" } }
-        }
+        stopPlayer()
+        if (session != null) scope.launch { session.silence("main") }
         super.onStop()
     }
 
     override fun onDestroy() {
+        transport?.clear()
+        unregisterReceiver(unplugged)
         scope.cancel()
         client?.close()
         super.onDestroy()
     }
 
     @Composable private fun Dashboard() {
+        if (loading) {
+            Box(Modifier.fillMaxSize().background(paper), Alignment.Center) { Label("Loading music…") }
+            return
+        }
         val current = client
         if (current != null && owner != null && !accounts) {
-            key(owner) { Catalog(current, path, { move(it) }, { play(it) }, ::visit, { accounts = true }) }
+            key(owner) {
+                Catalog(current, path, document, problem, { move(it) }, { play(it) }, ::visit, { accounts = true },
+                    transport, playing) {
+                    val expected = owner ?: return@Catalog
+                    scope.launch {
+                        try {
+                            if (current.accountScope("player") == expected && owner == expected)
+                                current.showWebsite("player")
+                        } catch (_: ClientFailure) { playing = false }
+                    }
+                }
+            }
             return
         }
         Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding().verticalScroll(rememberScrollState())

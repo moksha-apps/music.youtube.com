@@ -1,5 +1,7 @@
 import { definePageModule, feed, startAgent, value } from '@moksha/page';
 
+const documentKey = crypto.randomUUID();
+let blocked = false;
 const origin = 'https://music.youtube.com';
 type Config = { ytcfg?: { get(key: string): unknown } };
 let pending: string | undefined;
@@ -31,7 +33,7 @@ function pause(doc: Document) {
   return media.every(item => item.paused);
 }
 
-type Row = { key: string, value: { title: string, subtitle: string, path: string, image: string, section: string, route: string } };
+type Row = { key: string, value: { title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
 const clean = (n?: Element | null) => n?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 150) ?? '';
 
 function catalog(doc: Document) {
@@ -56,7 +58,7 @@ function catalog(doc: Document) {
     const image = item.querySelector('img')?.src ?? '';
     const occurrence = seen.get(path) ?? 0;
     seen.set(path, occurrence + 1);
-    rows.push({ key: `${keyFor(path)}-${occurrence}`, value: { title, subtitle, section, path, route, image: image.startsWith('https://') ? image : '' } });
+    rows.push({ key: `${keyFor(path)}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, image: image.startsWith('https://') ? image : '' } });
   }
   return rows;
 }
@@ -73,9 +75,51 @@ startAgent(definePageModule({
     catalog: feed({ max: 100 }),
     playback: feed({ max: 1 }),
   },
-  controls: { pause: (_, doc) => pause(doc) },
+  controls: {
+    pause: (_, doc) => { blocked = true; return pause(doc); },
+    allow: () => { blocked = false; return true; },
+    playbackDocument: () => documentKey,
+    transport: async (args, doc) => {
+      const media = doc.querySelector<HTMLMediaElement>('video,audio');
+      const id = new URL(location.href).searchParams.get('v');
+      if (!id || !media || !principal() || id !== args.id || doc.querySelector('.ad-showing')) return false;
+      switch (args.action) {
+        case 'play': blocked = false; await media.play(); break;
+        case 'pause': media.pause(); break;
+        case 'seek':
+          if (!Number.isFinite(args.seconds) || !Number.isFinite(media.duration)) return false;
+          media.currentTime = Math.max(0, Math.min(media.duration, args.seconds));
+          break;
+        case 'next':
+        case 'previous': {
+          const button = doc.querySelector<HTMLButtonElement>('ytmusic-player-bar .' + args.action + '-button');
+          if (!button || button.disabled) return false;
+          button.click();
+          break;
+        }
+        default: return false;
+      }
+      return true;
+    },
+  },
   start(page) {
     const doc = page.document;
+    let lastState = '';
+    const state = () => {
+      const media = doc.querySelector<HTMLMediaElement>('video,audio');
+      const id = new URL(location.href).searchParams.get('v');
+      if (!media || !id || !principal()) return;
+      const bar = doc.querySelector('ytmusic-player-bar');
+      const info = { id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
+        playing: !media.paused && !media.ended, position: Math.floor(media.currentTime || 0),
+        duration: Number.isFinite(media.duration) ? Math.floor(media.duration) : 0, ad: !!doc.querySelector('.ad-showing') };
+      const next = JSON.stringify(info);
+      if (next !== lastState) {
+        page.feed('playback').publish([{key:'current', value:info}], {complete:true});
+        lastState = next;
+      }
+    };
+    for (const event of ['playing','pause','ended','seeked','timeupdate','loadedmetadata']) doc.addEventListener(event, state, true);
     let timer = 0;
     let last = '';
     const schedule = () => {
@@ -85,8 +129,8 @@ startAgent(definePageModule({
         if (!principal()) { last = ''; return; }
         const rows = catalog(doc);
         const data = JSON.stringify(rows);
-        if (data !== last && rows.length) {
-          page.feed('catalog').publish(rows, { complete: false });
+        if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
+          page.feed('catalog').publish(rows, { complete: rows.length === 0 });
           last = data;
         }
       }, 350);
@@ -96,7 +140,10 @@ startAgent(definePageModule({
     schedule();
     window.setTimeout(schedule, 1500);
     page.onDocument(schedule);
+    doc.addEventListener('pointerdown', e => {
+      if (e.isTrusted && !doc.hidden) blocked = false;
+    }, true);
     doc.addEventListener('visibilitychange', () => { if (doc.hidden) pause(doc); });
-    doc.addEventListener('play', () => { if (doc.hidden) pause(doc); }, true);
+    doc.addEventListener('play', () => { if (doc.hidden || blocked) pause(doc); }, true);
   },
 }));
