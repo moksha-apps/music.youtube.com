@@ -20,7 +20,8 @@ private object Arguments : Codec<JSONObject> {
 }
 
 data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
-                 val position: Long, val duration: Long, val ad: Boolean)
+                 val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
+                 val controls: Set<String>, val mode: String)
 
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val currentOwner: () -> String?) {
@@ -61,8 +62,12 @@ class Transport(private val context: Context, private val browser: Session,
                         if (token != generation || currentOwner() != expected) return@collect
                         if (state is FeedState.Rows && !state.cached) {
                             val data = state.items.firstOrNull()?.value ?: return@collect
+                            val buttons = data.optJSONArray("controls")
+                            val controls = if (buttons == null) emptySet() else
+                                (0 until buttons.length()).map { buttons.optString(it) }.toSet()
                             val next = Track(data.getString("id"), data.optString("title"), data.optString("artist"),
-                                data.optBoolean("playing"), data.optLong("position"), data.optLong("duration"), data.optBoolean("ad"))
+                                data.optBoolean("playing"), data.optLong("position"), data.optLong("duration"), data.optBoolean("ad"),
+                                data.optBoolean("buffering"), controls, data.optString("mode"))
                             if (next != track) update(next, token)
                         } else if (state is FeedState.Closed || state is FeedState.Failed) clear()
                     }
@@ -99,7 +104,7 @@ class Transport(private val context: Context, private val browser: Session,
         val session = media ?: MediaSession(context, "Music").also { created ->
             media = created
         }
-        if (before?.id != next.id || before.title != next.title || before.duration != next.duration || before.ad) {
+        if (before?.id != next.id || before.artist != next.artist || before.title != next.title || before.duration != next.duration || before.ad) {
             session.setMetadata(MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, next.title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, next.artist)
@@ -112,14 +117,26 @@ class Transport(private val context: Context, private val browser: Session,
                 override fun onPause() = send("pause")
                 override fun onSkipToNext() = send("next")
                 override fun onSkipToPrevious() = send("previous")
+                override fun onRewind() = send("rewind")
+                override fun onFastForward() = send("forward")
                 override fun onSeekTo(pos: Long) = send("seek", pos / 1000)
             })
         }
+        var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE
+        if (next.duration > 0) actions = actions or PlaybackState.ACTION_SEEK_TO
+        if ("next" in next.controls) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if ("previous" in next.controls) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if ("rewind" in next.controls) actions = actions or PlaybackState.ACTION_REWIND
+        if ("forward" in next.controls) actions = actions or PlaybackState.ACTION_FAST_FORWARD
+        val state = when {
+            next.buffering -> PlaybackState.STATE_BUFFERING
+            next.playing -> PlaybackState.STATE_PLAYING
+            else -> PlaybackState.STATE_PAUSED
+        }
         session.setPlaybackState(PlaybackState.Builder()
-            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SEEK_TO or
-                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
-            .setState(if (next.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                next.position * 1000, if (next.playing) 1f else 0f, SystemClock.elapsedRealtime()).build())
+            .setActions(actions)
+            .setState(state, next.position * 1000, if (state == PlaybackState.STATE_PLAYING) 1f else 0f,
+                SystemClock.elapsedRealtime()).build())
         session.isActive = true
     }
 }

@@ -69,6 +69,26 @@ function keyFor(path: string) {
   return (hash >>> 0).toString(36);
 }
 
+const selectors = {
+  next: 'ytmusic-player-bar .next-button button',
+  previous: 'ytmusic-player-bar .previous-button button',
+  rewind: 'ytmusic-player-bar .rewind-button button',
+  forward: 'ytmusic-player-bar .fast-forward-button button',
+  audio: 'ytmusic-av-toggle button.song-button',
+  video: 'ytmusic-av-toggle button.video-button',
+};
+
+function available(doc: Document) {
+  const buttons = new Map<string, HTMLButtonElement>();
+  for (const [name, selector] of Object.entries(selectors)) {
+    const visible = Array.from(doc.querySelectorAll<HTMLButtonElement>(selector)).filter(b =>
+      b.getClientRects().length && !b.disabled && !b.closest('[hidden],[disabled],[aria-disabled=true]') &&
+      getComputedStyle(b).visibility === 'visible');
+    if (visible.length === 1) buttons.set(name, visible[0]);
+  }
+  return buttons;
+}
+
 startAgent(definePageModule({
   readers: {
     principal: value(principal),
@@ -90,14 +110,11 @@ startAgent(definePageModule({
           if (!Number.isFinite(args.seconds) || !Number.isFinite(media.duration)) return false;
           media.currentTime = Math.max(0, Math.min(media.duration, args.seconds));
           break;
-        case 'next':
-        case 'previous': {
-          const button = doc.querySelector<HTMLButtonElement>('ytmusic-player-bar .' + args.action + '-button');
-          if (!button || button.disabled) return false;
+        default: {
+          const button = available(doc).get(args.action);
+          if (!button || button.getAttribute('aria-pressed') === 'true') return false;
           button.click();
-          break;
         }
-        default: return false;
       }
       return true;
     },
@@ -110,7 +127,9 @@ startAgent(definePageModule({
       const id = new URL(location.href).searchParams.get('v');
       if (!media || !id || !principal()) return;
       const bar = doc.querySelector('ytmusic-player-bar');
-      const info = { id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
+      const buttons = available(doc);
+      const mode = ['audio', 'video'].find(name => buttons.get(name)?.getAttribute('aria-pressed') === 'true') ?? '';
+      const info = { controls: Array.from(buttons.keys()), mode, buffering: !media.paused && media.readyState < 3, id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
         playing: !media.paused && !media.ended, position: Math.floor(media.currentTime || 0),
         duration: Number.isFinite(media.duration) ? Math.floor(media.duration) : 0, ad: !!doc.querySelector('.ad-showing') };
       const next = JSON.stringify(info);
@@ -119,7 +138,12 @@ startAgent(definePageModule({
         lastState = next;
       }
     };
-    for (const event of ['playing','pause','ended','seeked','timeupdate','loadedmetadata']) doc.addEventListener(event, state, true);
+    let lastTick = -1;
+    doc.addEventListener('timeupdate', event => {
+      const second = Math.floor((event.target as HTMLMediaElement).currentTime);
+      if (lastTick !== second) { lastTick = second; state(); }
+    }, true);
+    for (const event of ['waiting','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
     let timer = 0;
     let last = '';
     const schedule = () => {
@@ -127,6 +151,7 @@ startAgent(definePageModule({
       timer = window.setTimeout(() => {
         timer = 0;
         if (!principal()) { last = ''; return; }
+        if (location.pathname === '/watch') { state(); return; }
         const rows = catalog(doc);
         const data = JSON.stringify(rows);
         if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
@@ -136,7 +161,7 @@ startAgent(definePageModule({
       }, 350);
     };
     const observer = new MutationObserver(schedule);
-    observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden'] });
+    observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','disabled'] });
     schedule();
     window.setTimeout(schedule, 1500);
     page.onDocument(schedule);

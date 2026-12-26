@@ -95,23 +95,42 @@ import org.json.JSONObject
         if (notice.isNotBlank()) Label(notice, Modifier.padding(12.dp), color = accent)
         if (playing) {
             val current = transport?.track
-            if (current != null) Scrubber(current, transport)
+            if (current != null) {
+                if (!current.ad && current.mode.isNotBlank() && current.controls.containsAll(listOf("audio", "video"))) {
+                    Row(Modifier.fillMaxWidth().background(surface), horizontalArrangement = Arrangement.Center) {
+                        for (mode in listOf("audio", "video")) {
+                            Action(mode.replaceFirstChar { it.uppercase() },
+                                tone = if (current.mode == mode) Tone.MAIN else Tone.PLAIN) {
+                                if (current.mode != mode) transport.command(mode)
+                            }
+                        }
+                        Action("Open player", tone = Tone.PLAIN, action = expand)
+                    }
+                }
+                Scrubber(current, transport)
+            }
             Row(Modifier.fillMaxWidth().background(surface).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable(onClick = expand).padding(vertical = 12.dp)) {
                     Label(if (current?.ad == true) "Open ad controls" else current?.title?.ifBlank { null } ?: "Open player",
                         lines = 1, weight = FontWeight.Bold)
                     if (current != null && !current.ad) {
-                        Label(current.artist, size = 13, color = muted, lines = 1)
+                        Label(if (current.buffering) "Buffering…" else current.artist, size = 13, color = muted, lines = 1)
 
                     }
                 }
                 if (current != null && !current.ad) {
-                    Action("Prev", tone = Tone.PLAIN) { transport.command("previous") }
+                    if ("rewind" in current.controls)
+                        Action("−10s", tone = Tone.PLAIN) { transport.command("rewind") }
+                    else if ("previous" in current.controls)
+                        Action("Prev", tone = Tone.PLAIN) { transport.command("previous") }
                     Action(if (current.playing) "Pause" else "Play", tone = Tone.PLAIN) {
                         transport.command(if (current.playing) "pause" else "play")
                     }
-                    Action("Next", tone = Tone.PLAIN) { transport.command("next") }
+                    if ("forward" in current.controls)
+                        Action("+30s", tone = Tone.PLAIN) { transport.command("forward") }
+                    else if ("next" in current.controls)
+                        Action("Next", tone = Tone.PLAIN) { transport.command("next") }
                 }
             }
         }
