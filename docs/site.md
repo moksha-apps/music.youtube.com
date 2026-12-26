@@ -1,0 +1,47 @@
+# YouTube Music interaction map
+
+Problem ID: youtube-music-applet
+Problem: Build an Android YouTube Music client with isolated accounts on Moksha
+Spirit animal: 🐧 Penguin
+
+## Evidence and limits
+
+Observed in the signed-in T3 website at narrow width. Inventory labels describe available choices. A menu item alone proves neither permission nor success. The account offered channel creation and a Premium upgrade. Neither was accepted. Treat region, subscription, language, rollout and channel status as variables. Never commit a captured response or use a personal recommendation as a fixture.
+
+## Find something to play
+
+* Home starts with a horizontal strip. Podcasts sits beside activity and mood filters including commute, sleep, workout and focus. Song mixes has Play all. Rows can show several linked artists, play counts and a second release link. A title, its artist and its overflow are separate targets. Carousels mix watch and playlist links. Section captions change. Use the current heading and preserve the source order, including repeated tracks in different shelves.
+* At narrow width Guide reveals Home, Explore, Library, Upgrade and saved shortcuts including Episodes for Later. The magnifier expands a search field. A query submitted with Enter reached /search. The piano query exposed community and featured playlists, artists, songs, albums, videos, profiles, episodes and podcasts. A song can link to both watch and channel. Filtering by the first link loses collaborators. Ignore hidden rows retained by client navigation. A missing shelf while the page loads does not establish an empty result.
+* Explore has four large buttons. /new_releases showed a featured release, Albums & singles and Music videos. The albums shelf links to /new_releases/albums. An album can use /browse/ while artist links use /channel/ and can resolve to a handle. /charts showed a country selector, Video charts, Languages and Top artists. Keep chart rank separate from the media key. /moods_and_genres separates Moods & moments from Genres. Labels span activities, regions, languages and decades. Use the destination supplied by the site.
+* /podcasts separates popular shows from popular episodes, then topic shelves. Show cards include playlist and channel destinations. Episode cards include watch, podcast and playlist destinations. Opening a show landed on /playlist with Share and Action menu. Distinguish a show from a music playlist by its surrounding renderer and labels. Preserve progress and explicit episode order.
+* Artist detail exposed Shuffle, Mix, Subscribe with a count, Action menu, Top songs, Singles & EPs, Videos, Playlists and Fans might also like. Keep Mix separate from playing the first track. Subscriber counts are display text. A successful subscription needs a changed button on this artist.
+* /library offered Playlists, Songs, Albums, Artists, Profiles and Podcasts. Keep profiles in the library separate from Google sign-in slots. The avatar menu contains History and Upload music. Uploaded music is a distinct source. Never infer an upload from a matching catalog title.
+
+## Account and settings
+
+Open the avatar button in the top bar. The menu includes channel creation, upgrade, Switch account, Sign out, Upload music, History, Settings, policies, Help and Send feedback. The narrow Settings dialog replaces its category list with the chosen panel. Back returns to the list. Dismiss exits the dialog. Inspected all eight panels without changing values.
+
+| Panel | Controls and implications |
+| --- | --- |
+| General | Restricted Mode can change which songs appear. |
+| Playback | Audio quality, Dynamic queue and Continue listening on connected devices. Queue membership can change independently of native taps. |
+| Downloads | Clear downloads. Its presence does not grant offline rights. |
+| Privacy & data | Manage, clear or pause watch history, clear or pause search history, manage feedback and import playlists. These can affect other devices. |
+| Channel settings | Photo and details on YouTube, sharing On repeat and personal mix, public playlists and videos. |
+| Recommendations | Pick music languages and artists. |
+| Language & location | Separate location and language selectors. Labels cannot be stable identifiers. |
+| About | Terms and privacy links. |
+
+## Playback and changes
+
+A podcast watch link expanded the player. The episode exposed Audio and Video, full screen, speed, 10-second rewind, 30-second forward, Next, Up next, Details, Comments and Related. I paused it. Minimizing returned to /podcasts. The same compact Play and skip-forward controls persisted on Explore and an album. A single page can contain two visible copies of transport buttons. Use the active media element for state. Never dispatch a toggle to every match.
+
+Album detail offered Save to library and Action menu. Track rows offered Like, Dislike and Action menu. At narrow width the first row could be covered. Scrolling a different row into view exposed Start mix, Play next, Add to queue, Save to library, Download, Save to playlist, Go to artist, View song credits, Share and Pin to Listen again. Play next and append have different insertion points. Do not deduplicate queue entries by song ID.
+
+Save to playlist opened an empty collection with New playlist. That opened a second dialog with Title, Description, Privacy, Collaborate, Cancel and Create. Dismiss one layer at a time. On return check the selected playlist and membership before offering another save. A lost reply is not permission to create a duplicate.
+
+## Still to verify on Android
+
+* Check the selected Google account and channel after a switch, a cancelled switch and a cold restart. Exercise empty and populated library filters, liked tracks, subscriptions, history, uploaded tracks and playlist edit, reorder and remove on synthetic entries only.
+* Verify a music track, video, mix and radio separately. Inspect the current tab set for Lyrics, unavailable lyrics and Related. Compare seeking, shuffle, repeat, volume, autoplay, queue reorder, sharing and transition state against the site. The podcast tabs do not establish music behavior.
+* Verify an empty search, denied playback, ads, authentication interruption, network recovery, background eligibility and external controls. No paid entitlement, background support, device behavior or successful write follows from this desktop inventory.
