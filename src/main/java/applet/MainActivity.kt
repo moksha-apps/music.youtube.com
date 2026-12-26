@@ -20,6 +20,9 @@ import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.*
 import java.security.SecureRandom
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import computer.nirvana.moksha.contracts.Bounds
+import computer.nirvana.moksha.contracts.Query
 
 private val Night = Palette(true, 0xff0d0d10, 0xff1c1b20, 0xff29282e, 0xfffaf9fc, 0xffb6b3be, 0xff39383e, 0xffff8797)
 private object Empty : Codec<Unit> {
@@ -131,8 +134,15 @@ class MainActivity : ComponentActivity() {
     private var stop: Job? = null
 
     private suspend fun Session.documentKey(context: String): String? = try {
-        control(context, "playbackDocument", Unit, Empty) {
-            (org.json.JSONTokener(it).nextValue() as? String)?.takeIf { value -> value.length == 36 }
+        val feed = if (context == "main") "browseDocument" else "playerDocument"
+        val query = Query(context, feed, emptyMap(), "memory", listOf("value"), "memory")
+        withTimeoutOrNull(2300) {
+            observeObjects(query, Bounds(0, 1)).use { watch ->
+                val reply = watch.states.first { it !is FeedState.Loading }
+                if (reply is FeedState.Rows && !reply.cached)
+                    reply.items.firstOrNull()?.value?.optString("value")?.takeIf { it.length == 36 }
+                else null
+            }
         }
     } catch (_: ClientFailure) { null }
 

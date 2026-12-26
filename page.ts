@@ -72,13 +72,13 @@ function keyFor(path: string) {
 startAgent(definePageModule({
   readers: {
     principal: value(principal),
+    browseDocument: value(() => documentKey),
+    playerDocument: value(() => documentKey),
     catalog: feed({ max: 100 }),
     playback: feed({ max: 1 }),
   },
   controls: {
     pause: (_, doc) => { blocked = true; return pause(doc); },
-    allow: () => { blocked = false; return true; },
-    playbackDocument: () => documentKey,
     transport: async (args, doc) => {
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = new URL(location.href).searchParams.get('v');

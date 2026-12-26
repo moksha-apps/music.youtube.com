@@ -37,6 +37,12 @@
       "context": "player",
       "cache": "private",
       "accountReader": "principal"
+    },
+    "browseDocument": {
+      "context": "main"
+    },
+    "playerDocument": {
+      "context": "player"
     }
   },
   "commands": {},
