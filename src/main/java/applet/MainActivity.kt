@@ -38,6 +38,10 @@ class MainActivity : ComponentActivity() {
     private var foreground = false
     private var visiting = false
     private var proof: Job? = null
+    private var accounts by mutableStateOf(false)
+    private var path by mutableStateOf("/")
+    private val history = ArrayDeque<String>()
+    private var navigation: Job? = null
     private var owner by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,8 +52,21 @@ class MainActivity : ComponentActivity() {
         slots = prefs.getString("slots", "")!!.split(',').filter { it.matches(Regex("[0-9a-f]{32}")) }
         if (slots.isEmpty()) addSlot()
         selected = prefs.getInt("selected", 0).coerceIn(slots.indices)
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    accounts -> accounts = false
+                    history.isNotEmpty() && owner != null -> move(history.removeLast(), false)
+                    else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
+                }
+            }
+        })
         val root = FrameLayout(this)
-        setContentView(root)
+        playerRoot = FrameLayout(this)
+        setContentView(FrameLayout(this).apply {
+            addView(playerRoot)
+            addView(root)
+        })
         fun content() = ComposeView(this).apply { setContent { Themed(Night) { Dashboard() } } }
         val screen = content()
         root.addView(screen)
@@ -74,7 +91,10 @@ class MainActivity : ComponentActivity() {
                             invalidateOwner()
                             if (!visiting) checkOwner()
                         }
-                        is SessionSignal.Account -> if (!event.verified) invalidateOwner()
+                        is SessionSignal.Account -> if (!event.verified && event.context == "main") {
+                            invalidateOwner()
+                            if (!visiting && foreground) checkOwner()
+                        }
                         else -> Unit
                     }
                 }
@@ -96,6 +116,8 @@ class MainActivity : ComponentActivity() {
 
     private fun switchTo(index: Int) {
         invalidateOwner()
+        navigation?.cancel()
+        request?.cancel()
         mounted = false
         client?.close()
         client = null
@@ -131,6 +153,53 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun move(destination: String, remember: Boolean = true) {
+        if (!destination.startsWith("/") || destination.startsWith("//") || destination.contains('\\')) return
+        val session = client ?: return
+        if (remember && path != destination) history.addLast(path)
+        path = destination
+        navigation?.cancel()
+        invalidateOwner()
+        navigation = scope.launch {
+            try {
+                if (session.loadPath("main", destination)) {
+                    delay(850)
+                    checkOwner()
+                } else status = "Couldn't open this page."
+            } catch (error: ClientFailure) { status = "Could not load music." }
+        }
+    }
+
+    private lateinit var playerRoot: FrameLayout
+    private var playerReady = false
+    private var playing by mutableStateOf(false)
+    private var request: Job? = null
+
+    private fun play(destination: String) {
+        val session = client ?: return
+        val expected = owner ?: return
+        if (!destination.startsWith("/watch?") || request?.isActive == true) return
+        request = scope.launch {
+            try {
+                if (!playerReady) {
+                    val cover = android.view.View(this@MainActivity)
+                    cover.setBackgroundColor(Night.paper.toArgb())
+                    session.mount("player", playerRoot, cover, Night.paper.toArgb(), SiteOptions(autoplay = true)) {}
+                    playerReady = true
+                }
+                if (!session.loadPath("player", destination)) return@launch
+                repeat(16) {
+                    delay(500)
+                    if (!foreground || expected != owner) return@launch
+                    if (session.accountScope("player") == expected && session.accountScope("main") == expected) {
+                        if (session.showWebsite("player")) playing = true
+                        return@launch
+                    }
+                }
+            } catch (_: ClientFailure) { playing = false }
+        }
+    }
+
     private fun visit() {
         val session = client ?: return
         invalidateOwner()
@@ -150,7 +219,9 @@ class MainActivity : ComponentActivity() {
         foreground = false
         invalidateOwner()
         val session = client
+        request?.cancel()
         if (session != null) scope.launch {
+            if (playerReady) runCatching { session.control("player", "pause", Unit, Empty) { it == "true" } }
             runCatching { session.control("main", "pause", Unit, Empty) { it == "true" } }
         }
         super.onStop()
@@ -163,6 +234,11 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun Dashboard() {
+        val current = client
+        if (current != null && owner != null && !accounts) {
+            key(owner) { Catalog(current, path, { move(it) }, { play(it) }, ::visit, { accounts = true }) }
+            return
+        }
         Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding().verticalScroll(rememberScrollState())
             .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Spacer(Modifier.height(28.dp))
@@ -172,6 +248,7 @@ class MainActivity : ComponentActivity() {
                 Action(if (owner == null) "Open YouTube Music" else "Browse music", Modifier.fillMaxWidth(),
                     Tone.MAIN, mounted) { visit() }
             }
+            if (owner != null) Action("Return to music") { accounts = false }
             Heading("Accounts")
             slots.indices.forEach { index ->
                 Action("Profile ${index + 1}" + if (index == selected) "   •   Current" else "",

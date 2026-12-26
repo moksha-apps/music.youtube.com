@@ -1,0 +1,101 @@
+package applet
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import android.net.Uri
+import computer.nirvana.moksha.contracts.*
+import computer.nirvana.moksha.sdk.*
+import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
+
+@Composable fun Catalog(session: Session, path: String, navigate: (String) -> Unit, play: (String) -> Unit,
+                        visit: () -> Unit, accounts: () -> Unit) {
+    val artwork = remember { Artwork() }
+    var rows by remember(path) { mutableStateOf<List<Item<JSONObject>>>(emptyList()) }
+    var message by remember(path) { mutableStateOf("Loading music…") }
+    var term by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    fun search() {
+        if (term.isNotBlank()) {
+            searching = false
+            navigate("/search?q=" + Uri.encode(term.trim()))
+        }
+    }
+    LaunchedEffect(session, path) {
+        try {
+            val query = Query("main", "catalog", emptyMap(), "account", emptyList(), "private")
+            session.observeObjects(query, Bounds(0, 100)).use { sub ->
+                sub.states.collect { state ->
+                    when (state) {
+                        is FeedState.Rows -> {
+                            rows = state.items.filter { it.value.optString("route") == path }
+                            message = "Open the website to see this selection."
+                        }
+                        is FeedState.Failed -> message = "Could not load music. Try the website."
+                        else -> rows = emptyList()
+                    }
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { message = "Music is unavailable. Try the website." }
+    }
+    Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label("Music", Modifier.weight(1f), 26, weight = FontWeight.Bold)
+            Action("Search", tone = Tone.PLAIN) { searching = !searching }
+            Action("Accounts", tone = Tone.PLAIN, action = accounts)
+        }
+        if (searching) Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(term, { term = it.take(180) }, Modifier.weight(1f).background(surface).padding(14.dp),
+                singleLine = true, textStyle = TextStyle(color = ink, fontSize = 17.sp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { search() }),
+                decorationBox = { field -> if (term.isBlank()) Label("Songs, artists, podcasts", color = muted); field() })
+            Action("Go", tone = Tone.MAIN) { search() }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Charts" to "/charts", "New releases" to "/new_releases", "Moods" to "/moods_and_genres",
+                "Podcasts" to "/podcasts", "History" to "/history").forEach { (label, destination) ->
+                Action(label, tone = if (path == destination) Tone.MAIN else Tone.SOFT) { navigate(destination) }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+            if (rows.isEmpty()) item { Label(message, Modifier.padding(vertical = 24.dp), color = muted) }
+            itemsIndexed(rows, key = { _, row -> row.id }) { index, entry ->
+                val item = entry.value
+                val section = item.optString("section")
+                if (section.isNotBlank() && rows.getOrNull(index - 1)?.value?.optString("section") != section)
+                    Label(section, Modifier.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth().clickable {
+                    val target = item.getString("path")
+                    if (target.startsWith("/watch?")) play(target) else navigate(target)
+                }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    artwork.Cover(item.optString("image"))
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Label(item.optString("title"), weight = FontWeight.SemiBold, lines = 2)
+                        val detail = item.optString("subtitle")
+                        if (detail.isNotBlank()) Label(detail, size = 13, color = muted, lines = 1)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().background(card), horizontalArrangement = Arrangement.SpaceEvenly) {
+            listOf("Home" to "/", "Explore" to "/explore", "Library" to "/library").forEach { (label, destination) ->
+                Action(label, tone = if (path == destination) Tone.MAIN else Tone.PLAIN) { navigate(destination) }
+            }
+            Action("Site", tone = Tone.PLAIN, action = visit)
+        }
+    }
+}
