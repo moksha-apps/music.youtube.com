@@ -6,7 +6,7 @@ Spirit animal: 🐧 Penguin
 
 ## Evidence and limits
 
-Observed in the signed-in T3 website at narrow width. Inventory labels describe available choices. A menu item alone proves neither permission nor success. The account offered channel creation and a Premium upgrade. Neither was accepted. Treat region, subscription, language, rollout and channel status as variables. Never commit a captured response or use a personal recommendation as a fixture.
+Observed in the signed-in T3 website at narrow width. Inventory labels describe available choices. A menu item alone proves neither permission nor success. Treat region, subscription, language, rollout and channel status as variables. Never commit a captured response or use a personal recommendation as a fixture.
 
 ## Find something to play
 
@@ -39,6 +39,10 @@ A podcast watch link expanded the player. The episode exposed Audio and Video, f
 Album detail offered Save to library and Action menu. Track rows offered Like, Dislike and Action menu. At narrow width the first row could be covered. Scrolling a different row into view exposed Start mix, Play next, Add to queue, Save to library, Download, Save to playlist, Go to artist, View song credits, Share and Pin to Listen again. Play next and append have different insertion points. Do not deduplicate queue entries by song ID.
 
 Save to playlist opened an empty collection with New playlist. That opened a second dialog with Title, Description, Privacy, Collaborate, Cancel and Create. Dismiss one layer at a time. On return check the selected playlist and membership before offering another save. A lost reply is not permission to create a duplicate.
+
+## Identity and navigation probes
+
+Switch account displayed selectable rows, Add account and Sign out. History reached /history. An improbable search still returned rows. Use an explicit empty message. The signed-in page exposed LOGGED_IN and a DATASYNC_ID matching two numeric components separated by a double pipe with an optional second value. Cross-channel stability remains unproven.
 
 ## Still to verify on Android
 
