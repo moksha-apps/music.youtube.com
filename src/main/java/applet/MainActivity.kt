@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var mounted by mutableStateOf(false)
     private var foreground = false
     private var visiting = false
+    private var verifyPlayerReturn = false
     private var proof: Job? = null
     private var checking by mutableStateOf(false)
     private var pending by mutableStateOf(setOf<String>())
@@ -111,11 +112,14 @@ class MainActivity : ComponentActivity() {
                         is SessionSignal.Website -> {
                             visiting = event.visible
                             if (event.context == "player") {
-                                if (visiting) playerRoot.bringToFront() else root.bringToFront()
+                                if (visiting) {
+                                    verifyPlayerReturn = true
+                                    playerRoot.bringToFront()
+                                } else root.bringToFront()
                             }
                             invalidateOwner()
                             if (!visiting) {
-                                if (event.context == "player") move(path, false)
+                                if (event.context == "player") checkOwner()
                                 else scope.launch {
                                     session.silence("main")
                                     checkOwner()
@@ -289,6 +293,19 @@ class MainActivity : ComponentActivity() {
                 val key = runCatching { session.accountScope("main") }.getOrNull()
                 ensureActive()
                 if (key != null) {
+                    if (verifyPlayerReturn) {
+                        val activePlayer = runCatching { session.accountScope("player") }.getOrNull()
+                        ensureActive()
+                        if (activePlayer == null) {
+                            delay(500)
+                            return@repeat
+                        }
+                        if (activePlayer != key || key != lastOwner) {
+                            reloadHome()
+                            return@launch
+                        }
+                        verifyPlayerReturn = false
+                    }
                     val flushed = runCatching { session.flushProfile() }.getOrDefault(false)
                     ensureActive()
                     if (lastOwner != null && lastOwner != key) {
@@ -315,8 +332,17 @@ class MainActivity : ComponentActivity() {
             }
             stopPlayer()
             checking = false
-            status = "Open YouTube Music to sign in or choose a channel."
+            status = if (slots[selected] in pending) "Open YouTube Music to sign in or choose a channel."
+                else "Could not verify this profile. Reload Home or check the account on YouTube Music."
         }
+    }
+
+    private fun reloadHome() {
+        history.clear()
+        verifyPlayerReturn = false
+        accounts = false
+        stopPlayer()
+        move("/", false)
     }
 
     private fun move(destination: String, remember: Boolean = true) {
@@ -449,6 +475,8 @@ class MainActivity : ComponentActivity() {
                 Action(if (owner == null) "Open YouTube Music" else "Browse music", Modifier.fillMaxWidth(),
                     Tone.MAIN, mounted) { visit() }
             }
+            if (mounted && owner == null && slots[selected] !in pending)
+                Action("Reload Home", Modifier.fillMaxWidth()) { reloadHome() }
             if (owner != null) Action("Return to music") { accounts = false }
             Heading("Accounts")
             slots.indices.forEach { index ->
