@@ -98,6 +98,7 @@ startAgent(definePageModule({
     playerDocument: value(() => documentKey),
     catalog: feed({ max: 100 }),
     playback: feed({ max: 1 }),
+    queue: feed({ max: 100 }),
   },
   controls: {
     pause: (_, doc) => { blocked = true; return pause(doc); },
@@ -124,6 +125,22 @@ startAgent(definePageModule({
   start(page) {
     const doc = page.document;
     let lastState = '';
+    let lastQueue = '';
+    const queue = () => {
+      const id = new URL(location.href).searchParams.get('v');
+      if (!id || !principal()) return;
+      const items = doc.querySelectorAll('ytmusic-player-queue-item');
+      const rows = Array.from(items).slice(0, 100).map((item, index) => {
+        const title = clean(item.querySelector('.song-title'));
+        const artist = clean(item.querySelector('.byline'));
+        const duration = clean(item.querySelector('.duration'));
+        return { key: String(index), value: { id, title, artist, duration, selected: item.hasAttribute('selected') } };
+      }).filter(row => row.value.title);
+      const next = JSON.stringify(rows);
+      if (next === lastQueue) return;
+      page.feed('queue').publish(rows, { complete: false, truncated: items.length > 100 });
+      lastQueue = next;
+    };
     const state = () => {
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = new URL(location.href).searchParams.get('v');
@@ -153,7 +170,7 @@ startAgent(definePageModule({
       timer = window.setTimeout(() => {
         timer = 0;
         if (!principal()) { last = ''; return; }
-        if (location.pathname === '/watch') { state(); return; }
+        if (location.pathname === '/watch') { state(); queue(); return; }
         const rows = catalog(doc);
         const data = JSON.stringify(rows);
         if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
@@ -163,7 +180,7 @@ startAgent(definePageModule({
       }, 350);
     };
     const observer = new MutationObserver(schedule);
-    observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','disabled'] });
+    observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','disabled','selected'] });
     schedule();
     window.setTimeout(schedule, 1500);
     page.onDocument(schedule);

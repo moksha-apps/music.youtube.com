@@ -38,6 +38,11 @@
       "cache": "private",
       "accountReader": "principal"
     },
+    "queue": {
+      "context": "player",
+      "cache": "private",
+      "accountReader": "principal"
+    },
     "browseDocument": {
       "context": "main"
     },

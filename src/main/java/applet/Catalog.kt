@@ -27,6 +27,13 @@ import org.json.JSONObject
     var message by remember(path) { mutableStateOf("Loading music…") }
     var term by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var queueOpen by remember { mutableStateOf(false) }
+    val active = transport?.track
+    if (queueOpen && active != null && !active.ad) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
+            UpNext(session, active.id, { queueOpen = false }, { queueOpen = false; expand() })
+        }
+    }
     fun search() {
         if (term.isNotBlank()) {
             searching = false
@@ -114,9 +121,11 @@ import org.json.JSONObject
         if (playing) {
             val current = transport?.track
             if (current != null) {
-                if (!current.ad && current.mode.isNotBlank() && current.controls.containsAll(listOf("audio", "video"))) {
-                    Row(Modifier.fillMaxWidth().background(surface), horizontalArrangement = Arrangement.Center) {
-                        for (mode in listOf("audio", "video")) {
+                if (!current.ad) {
+                    Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())) {
+                        Action("Up next", tone = Tone.PLAIN) { queueOpen = true }
+                        val modes = listOf("audio", "video")
+                        for (mode in modes.filter { current.mode.isNotBlank() && current.controls.containsAll(modes) }) {
                             Action(mode.replaceFirstChar { it.uppercase() },
                                 tone = if (current.mode == mode) Tone.MAIN else Tone.PLAIN) {
                                 if (current.mode != mode) transport.command(mode)
