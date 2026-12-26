@@ -44,7 +44,9 @@ function catalog(doc: Document) {
   for (const item of items) {
     if (rows.length === 100) break;
     if (!item.getClientRects().length || item.closest('[hidden],ytmusic-player-page,ytmusic-player-queue')) continue;
-    const link = item.querySelector<HTMLAnchorElement>('.title a[href], a[href]');
+    const link = item.querySelector<HTMLAnchorElement>('.title a[href]') ??
+      item.querySelector<HTMLAnchorElement>('a[href^="watch?"], a[href^="/watch?"]') ??
+      item.querySelector<HTMLAnchorElement>('a[href]');
     const title = clean(item.querySelector('.title')) || clean(link) || clean(item);
     const shortcuts: Record<string,string> = {'New releases':'/new_releases', Charts:'/charts', 'Moods & genres':'/moods_and_genres', Podcasts:'/podcasts'};
     const href = link?.href ?? shortcuts[title];

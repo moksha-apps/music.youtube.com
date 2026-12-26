@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var foreground = false
     private var visiting = false
     private var proof: Job? = null
+    private var checking by mutableStateOf(false)
     private var pending by mutableStateOf(setOf<String>())
     private var confirmingRemoval by mutableStateOf(false)
     private var deleting by mutableStateOf(setOf<String>())
@@ -270,6 +271,7 @@ class MainActivity : ComponentActivity() {
 
     private fun invalidateOwner() {
         proof?.cancel()
+        checking = false
         binding?.cancel()
         transport?.clear()
         owner = null
@@ -280,6 +282,7 @@ class MainActivity : ComponentActivity() {
         val session = client ?: return
         if (!mounted || visiting || !foreground || loading) return
         proof?.cancel()
+        checking = true
         proof = scope.launch {
             status = "Checking sign-in…"
             repeat(10) {
@@ -302,6 +305,7 @@ class MainActivity : ComponentActivity() {
                         pending = pending - slots[selected]
                         prefs.edit().putStringSet("pending", pending).apply()
                     }
+                    checking = false
                     owner = key
                     if (playing && playerReady) bindPlayer(key)
                     status = if (flushed) "Signed in" else "Signed in for this session"
@@ -310,6 +314,7 @@ class MainActivity : ComponentActivity() {
                 delay(650)
             }
             stopPlayer()
+            checking = false
             status = "Open YouTube Music to sign in or choose a channel."
         }
     }
@@ -382,6 +387,7 @@ class MainActivity : ComponentActivity() {
         val session = client ?: return
         invalidateOwner()
         scope.launch {
+            request?.cancelAndJoin()
             stopPlayer()
             stop?.join()
             if (!runCatching { session.showWebsite("main") }.getOrDefault(false))
@@ -414,7 +420,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun Dashboard() {
-        if (loading) {
+        if (loading || (checking && owner == null && !accounts)) {
             Box(Modifier.fillMaxSize().background(paper), Alignment.Center) { Label("Loading music…") }
             return
         }

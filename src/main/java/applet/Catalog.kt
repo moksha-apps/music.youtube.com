@@ -33,7 +33,11 @@ import org.json.JSONObject
             navigate("/search?q=" + Uri.encode(term.trim()))
         }
     }
-    LaunchedEffect(session, path) {
+    LaunchedEffect(document, path) {
+        kotlinx.coroutines.delay(12000)
+        if (rows.isEmpty() && message == "Loading music…") message = "This page is taking a while. Open it in YouTube Music or retry."
+    }
+    LaunchedEffect(session, document, path) {
         try {
             val query = Query("main", "catalog", emptyMap(), "account", emptyList(), "private")
             session.observeObjects(query, Bounds(0, 100)).use { sub ->
@@ -72,21 +76,35 @@ import org.json.JSONObject
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
-            if (rows.isEmpty()) item { Label(message, Modifier.padding(vertical = 24.dp), color = muted) }
+            if (rows.isEmpty()) item {
+                Label(message, Modifier.padding(vertical = 24.dp), color = muted)
+                if (message != "Loading music…") {
+                    Action("Open this page", Modifier.fillMaxWidth(), tone = Tone.MAIN, action = visit)
+                    Action("Retry", Modifier.fillMaxWidth(), tone = Tone.PLAIN) { navigate(path) }
+                }
+            }
             itemsIndexed(rows, key = { _, row -> row.id }) { index, entry ->
                 val item = entry.value
                 val section = item.optString("section")
                 if (section.isNotBlank() && rows.getOrNull(index - 1)?.value?.optString("section") != section)
                     Label(section, Modifier.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
-                Row(Modifier.fillMaxWidth().clickable {
-                    val target = item.getString("path")
+                val target = item.getString("path")
+                val kind = when {
+                    target.startsWith("/watch?") -> "Play"
+                    target.startsWith("/channel/") || target.startsWith("/@") -> "Artist or profile"
+                    target.startsWith("/podcast") -> "Podcast"
+                    target.startsWith("/playlist") -> "Playlist or show"
+                    else -> "Open"
+                }
+                Row(Modifier.fillMaxWidth().clickable(onClickLabel = kind) {
                     if (target.startsWith("/watch?")) play(target) else navigate(target)
                 }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     artwork.Cover(item.optString("image"))
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Label(item.optString("title"), weight = FontWeight.SemiBold, lines = 2)
                         val detail = item.optString("subtitle")
-                        if (detail.isNotBlank()) Label(detail, size = 13, color = muted, lines = 1)
+                        Label(listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · "),
+                            size = 13, color = muted, lines = 1)
                     }
                 }
             }
