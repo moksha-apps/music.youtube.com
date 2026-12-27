@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.dp
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(24.dp))
-            art.Cover(song.image, Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f))
+            art.Cover(song.image, Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f), expanded = true)
             Spacer(Modifier.height(30.dp))
             Label(song.title.ifBlank { "Now playing" }, Modifier.fillMaxWidth().semantics { heading() }, 24, weight = FontWeight.Bold)
             Label(song.artist, Modifier.fillMaxWidth().padding(top = 4.dp), 16, color = muted)

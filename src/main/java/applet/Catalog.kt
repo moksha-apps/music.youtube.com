@@ -458,7 +458,10 @@ class PlayerUi {
             if (active?.ad == true) Action("Ad controls on website", Modifier.weight(1f), action = expand)
             else Column(Modifier.weight(1f)) {
                 Label("Checking playback…", color = muted)
-                Action("Open website player", tone = Tone.PLAIN, action = expand)
+                if (notice.isNotBlank()) Action("Open website player", tone = Tone.PLAIN, action = expand)
+            }
+            if (active?.ad != true) {
+                Tool(Symbol.Pause) { transport?.command("pause") }
             }
             Action("Stop", tone = Tone.PLAIN, action = cancelStart)
         }
