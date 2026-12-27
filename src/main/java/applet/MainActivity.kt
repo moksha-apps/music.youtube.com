@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var mounted by mutableStateOf(false)
     private var foreground = false
     private var visiting = false
+    private var siteExposed = false
     private var verifyPlayerReturn = false
     private var proof: Job? = null
     private var checking by mutableStateOf(false)
@@ -117,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     when (event) {
                         is SessionSignal.Website -> {
                             visiting = event.visible
+                            if (visiting && event.context == "main") siteExposed = true
                             if (visiting) catalogMemory = CatalogMemory()
                             if (event.context == "player") {
                                 if (visiting) {
@@ -322,8 +324,8 @@ class MainActivity : ComponentActivity() {
         val session = client ?: return
         if (!mounted) return
         scope.launch {
-            if (visiting && session.browserMute("main", true)) mutedSite = true
-            if (!session.silence("main") && !mutedSite)
+            if (siteExposed && session.browserMute("main", true)) mutedSite = true
+            if (!session.silence("main") && siteExposed && !mutedSite)
                 problem = "Could not confirm the website paused. Check the site."
         }
     }
@@ -605,6 +607,7 @@ class MainActivity : ComponentActivity() {
                     status = "This page took too long to load. Reload Home or open the website."
                     return@launch
                 }
+                siteExposed = false
                 loading = false
                 checkOwner(document)
             } catch (_: ClientFailure) { stopPlayer(); status = "Could not load music." }
@@ -633,7 +636,7 @@ class MainActivity : ComponentActivity() {
             var opened = false
             try {
                 stop?.join()
-                if (!session.silence("main") && !mutedSite) return@launch
+                if (!session.silence("main") && siteExposed && !mutedSite) return@launch
                 if (!playerReady) {
                     val cover = android.view.View(this@MainActivity)
                     cover.setBackgroundColor(Night.paper.toArgb())
@@ -683,6 +686,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openPlayer(session: Session, expected: String) {
+        fun open(restore: Boolean) {
+            scope.launch {
+                try {
+                    if (!foreground || visiting || !playing || owner != expected ||
+                        session.accountScope("player") != expected || owner != expected || !playing) return@launch
+                    if (mutedPlayer && (!restore || !restorePlayerSound(session))) {
+                        problem = "Could not restore player sound. Try again."
+                        return@launch
+                    }
+                    if (playing && foreground && !visiting && owner == expected && !session.showWebsite("player"))
+                        problem = "Could not open the player. Try again."
+                } catch (_: ClientFailure) { stopPlayer() }
+            }
+        }
+        if (!mutedPlayer) open(false)
+        else android.app.AlertDialog.Builder(this)
+            .setMessage("Restore browser sound and open the player?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Restore and open") { _, _ -> open(true) }.show()
+    }
+
     private fun visit() {
         if (mutedSite) {
             android.app.AlertDialog.Builder(this)
@@ -702,6 +727,7 @@ class MainActivity : ComponentActivity() {
             if (!foreground || client !== session) return@launch
             if (restore && session.browserMute("main", false)) mutedSite = false
             if (!foreground || client !== session) return@launch
+            siteExposed = true
             if (!runCatching { session.showWebsite("main") }.getOrDefault(false)) {
                 ensureActive()
                 checkOwner()
@@ -763,12 +789,7 @@ class MainActivity : ComponentActivity() {
                                 { play(it) }, ::visit, { accounts = true }, transport, playing, starting,
                                 { request?.cancel(); stopPlayer() }) {
                                 val expected = owner ?: return@Catalog
-                                scope.launch {
-                                    try {
-                                        if (current.accountScope("player") == expected && owner == expected)
-                                            current.showWebsite("player")
-                                    } catch (_: ClientFailure) { stopPlayer() }
-                                }
+                                openPlayer(current, expected)
                             }
                         }
                     }
