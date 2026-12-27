@@ -246,7 +246,9 @@ function queueEntry(item: Element, index: number) {
 startAgent(definePageModule({
   readers: {
     principal: value(principal),
-    browseDocument: value(() => documentKey),
+    // Start the asynchronous digest while the host observes this new document.
+    // The public result carries only the document nonce. Account proof stays separate.
+    browseDocument: value(() => { principal(); return documentKey; }),
     playerDocument: value(() => documentKey),
     catalog: feed({ max: 100 }),
     playback: feed({ max: 1 }),

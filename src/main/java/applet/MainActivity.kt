@@ -397,13 +397,17 @@ class MainActivity : ComponentActivity() {
     private val unplugged = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
             request?.cancel()
-            val resume = if (visibleSite == "player") lastOwner else null
+            val resume = when {
+                visibleSite == "player" -> lastOwner
+                !visiting && playing && !starting && playerReady -> owner ?: movingOwner
+                else -> null
+            }
             stopPlayer()
             if (resume != null) {
-                interruptedPlayer = true
+                interruptedPlayer = visibleSite == "player"
                 pausedOwner = resume
                 restorePaused = true
-                recoverVisit()
+                if (interruptedPlayer) recoverVisit() else checkOwner()
             }
             interruptSite()
         }
@@ -556,7 +560,8 @@ class MainActivity : ComponentActivity() {
                     status = if (flushed) "Signed in" else "Signed in for this session"
                     return@launch
                 }
-                delay(650)
+                // A freshly created document can still be finishing its first owner digest.
+                delay(if (attempt == 0) 200 else 650)
             }
             if (verifyPlayerReturn) {
                 reloadHome()
@@ -578,6 +583,8 @@ class MainActivity : ComponentActivity() {
         move("/", false)
     }
 
+    private var moodSelected = false
+
     private fun chooseMood(token: String, title: String) {
         val session = client ?: return
         val expected = owner ?: return
@@ -589,6 +596,7 @@ class MainActivity : ComponentActivity() {
                 val args = org.json.JSONObject().put("token", token).put("title", title).put("document", source)
                 val accepted = session.control("main", "mood", args, Arguments) { it == "true" }
                 if (expected != lastOwner || !foreground || visiting) return@launch
+                if (accepted) moodSelected = true
                 if (accepted && history.lastOrNull() != path) history.addLast(path)
                 problem = if (accepted) "" else "Category changed. Reopen Moods to refresh."
             } catch (_: ClientFailure) { problem = "Could not confirm the category. Check the website." }
@@ -604,6 +612,7 @@ class MainActivity : ComponentActivity() {
             history.addLast(path)
         }
         problem = if (starting) "Playback start cancelled by navigation." else ""
+        moodSelected = false
         path = destination
         request?.cancel()
         navigation?.cancel()
@@ -761,7 +770,10 @@ class MainActivity : ComponentActivity() {
     private fun resumeCatalog() {
         if (!returnToCatalog || !foreground || visiting || !mounted) return
         returnToCatalog = false
+        val showDirectory = moodSelected && path == "/moods_and_genres"
         move(path, false)
+        if (showDirectory) problem = "Back in Moods. Choose a category again."
+
     }
 
     private fun recoverVisit() {
