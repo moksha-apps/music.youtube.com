@@ -73,3 +73,9 @@ The app now begins the owner digest during document observation. A document key 
 Home displayed Links on playable rows. Expanding the first showed Share link. No recipient was selected and the Android chooser remains unverified. The chooser accepts only a canonical watch, channel or podcast address after a fresh owner check. Playlist links, tracking parameters, queue context and search terms stay out of the share payload.
 
 Library → Playlists showed Filter page. A synthetic unmatched term displayed Show all and Clear filter. Clear filter accepted a tap. This is a local title and subtitle filter over the loaded page. Verify a positive match with duplicates and the next page separately. No saved items were changed.
+
+## Samsung on 555646b
+
+After one warmup pair, four Library and Home pairs reached the static collection controls and live Home play rows without an active player. Library missed 20 deadlines in 86 frames. Home missed 32 in 108. Earlier 1abd1ed measured 23 in 90 and 35 in 121 respectively. High variability and panel overhead prevent a speed claim.
+
+Home → Links → Share link opened a system overlay. The panel could not identify its contents. Back returned to the expanded row without sending. Library → Playlists → Filter page showed Show all for one letter and a playlist row for another after clearing the first filter. No playlist modification. Check scroll restoration with enough entries to span multiple screens.
