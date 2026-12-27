@@ -25,6 +25,7 @@ import org.json.JSONObject
 @Composable
 fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, openPlayer: () -> Unit) {
     var rows by remember(session, id) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val list = remember(session, id) { LazyListState() }
     val scope = rememberCoroutineScope()
     var term by remember(session, id) { mutableStateOf("") }
@@ -83,9 +84,11 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
                     singleLine = true, textStyle = TextStyle(color = ink, fontSize = 16.sp),
                     decorationBox = { field -> if (term.isEmpty()) Label("Find in queue", color = muted); field() })
                 if (term.isNotEmpty()) Action("Clear", tone = Tone.PLAIN) {
+                    focus.clearFocus(force = true)
                     term = ""
                     list.requestScrollToItem(current ?: 0)
                 } else if (current != null) Action("Current item", tone = Tone.PLAIN) {
+                    focus.clearFocus(force = true)
                     scope.launch { list.scrollToItem(current) }
                 }
             }

@@ -487,6 +487,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun invalidateOwner(browsing: Boolean = false) {
+        if (!visiting) soundDialog?.dismiss()
         proof?.cancel()
         checking = false
         binding?.cancel()
@@ -737,7 +738,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (!mutedPlayer) open(false)
-        else android.app.AlertDialog.Builder(this)
+        else soundDialog = android.app.AlertDialog.Builder(this)
             .setMessage("Restore browser sound and open the player?")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Restore and open") { _, _ -> open(true) }.show()
@@ -745,7 +746,7 @@ class MainActivity : ComponentActivity() {
 
     private fun visit() {
         if (mutedSite) {
-            android.app.AlertDialog.Builder(this)
+            soundDialog = android.app.AlertDialog.Builder(this)
                 .setMessage("Restore website sound? Media on the site may still be playing.")
                 .setNegativeButton("Keep muted") { _, _ -> openSite(false) }
                 .setPositiveButton("Restore and open") { _, _ -> openSite(true) }.show()
