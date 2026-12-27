@@ -4,7 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -18,6 +25,24 @@ import org.json.JSONObject
 @Composable
 fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, openPlayer: () -> Unit) {
     var rows by remember(session, id) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    val list = remember(session, id) { LazyListState() }
+    val scope = rememberCoroutineScope()
+    var term by remember(session, id) { mutableStateOf("") }
+    val shown = remember(rows, term) {
+        val needle = term.trim()
+        if (needle.isEmpty()) rows else rows.filter { row ->
+            row.optString("title").contains(needle, ignoreCase = true) ||
+                row.optString("artist").contains(needle, ignoreCase = true)
+        }
+    }
+    val current = rows.indices.singleOrNull { rows[it].optBoolean("selected") }
+    var initialScroll by remember(session, id) { mutableStateOf(true) }
+    LaunchedEffect(id, current, term) {
+        if (initialScroll && current != null && term.isBlank()) {
+            list.scrollToItem(current)
+            initialScroll = false
+        }
+    }
     LaunchedEffect(session, id) {
         val query = Query("player", "queue", emptyMap(), "account", emptyList(), "private")
         try {
@@ -47,11 +72,34 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
             Label("Up next", Modifier.weight(1f), 22, weight = FontWeight.Bold)
             Action("Close", tone = Tone.PLAIN, action = close)
         }
-        LazyColumn(Modifier.weight(1f)) {
+        if (rows.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                BasicTextField(term, { query ->
+                    term = query.take(120)
+                    initialScroll = false
+                    list.requestScrollToItem(0)
+                }, Modifier.weight(1f).semantics { contentDescription = "Find in queue" }
+                    .background(surface, RoundedCornerShape(12.dp)).heightIn(min = 48.dp).padding(12.dp),
+                    singleLine = true, textStyle = TextStyle(color = ink, fontSize = 16.sp),
+                    decorationBox = { field -> if (term.isEmpty()) Label("Find in queue", color = muted); field() })
+                if (term.isNotEmpty()) Action("Clear", tone = Tone.PLAIN) {
+                    term = ""
+                    list.requestScrollToItem(current ?: 0)
+                } else if (current != null) Action("Current item", tone = Tone.PLAIN) {
+                    scope.launch { list.scrollToItem(current) }
+                }
+            }
+            Label("Showing " + shown.size + " of " + rows.size + " loaded entries", size = 13, color = muted)
+        }
+        LazyColumn(Modifier.weight(1f), state = list) {
             if (rows.isEmpty()) item {
                 Label("Open the player to see the queue for this item.", Modifier.padding(vertical = 18.dp), color = muted)
             }
-            itemsIndexed(rows, key = { _, row -> row.getString("token") }) { index, row ->
+            if (rows.isNotEmpty() && shown.isEmpty()) item {
+                Label("No matches in the loaded queue", Modifier.padding(vertical = 18.dp), color = muted)
+            }
+            items(shown, key = { it.getString("token") }) { row ->
+                val index = row.getInt("index")
                 val selected = row.optBoolean("selected")
                 val tap = if (row.optBoolean("playable")) Modifier.clickable(onClickLabel = "Play this entry") {
                     player.command("queuePlay", entry = row)

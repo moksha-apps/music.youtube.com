@@ -326,6 +326,10 @@ class CatalogMemory {
                     if (link != null || (credits != null && credits.length() > 0)) {
                         // This action is always enabled and has no selection animation.
                         Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics {
+                                contentDescription = "Links for " + item.optString("title")
+                                stateDescription = if (expanded) "Expanded" else "Collapsed"
+                            }
                             .clickable(role = Role.Button) { expanded = !expanded }.padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center) {
                             Label(if (expanded) "Hide links" else "Links", color = accent, weight = FontWeight.Medium)
