@@ -24,9 +24,10 @@ import org.json.JSONObject
 
 @Composable
 fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, openPlayer: () -> Unit) {
-    var rows by remember(session, id) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var requested by remember(session, id) { mutableIntStateOf(-1) }
+    var rows by remember(session, id, requested) { mutableStateOf<List<JSONObject>>(emptyList()) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    val list = remember(session, id) { LazyListState() }
+    val list = remember(session, id, requested) { LazyListState() }
     val scope = rememberCoroutineScope()
     var term by remember(session, id) { mutableStateOf("") }
     val shown = remember(rows, term) {
@@ -37,20 +38,20 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
         }
     }
     val current = rows.indices.singleOrNull { rows[it].optBoolean("selected") }
-    var initialScroll by remember(session, id) { mutableStateOf(true) }
-    LaunchedEffect(id, current, term) {
+    var initialScroll by remember(session, id, requested) { mutableStateOf(true) }
+    LaunchedEffect(id, requested, current, term) {
         if (initialScroll && current != null && term.isBlank()) {
             list.scrollToItem(current)
             initialScroll = false
         }
     }
-    LaunchedEffect(session, id) {
+    LaunchedEffect(session, id, requested) {
         val query = Query("player", "queue", emptyMap(), "account", emptyList(), "private")
         try {
             session.observeObjects(query, Bounds(0, 100)).use { subscription ->
                 subscription.states.collect { state ->
                     rows = if (state is FeedState.Rows && !state.cached)
-                        state.items.map { it.value }.filter { it.optString("id") == id }
+                        state.items.map { it.value }.filter { it.optString("id") == id && it.optInt("requested", -2) == requested }
                     else emptyList()
                 }
             }
@@ -58,11 +59,11 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
         catch (_: Exception) { rows = emptyList() }
     }
     // Only inspect queue rows while this item’s sheet is visible.
-    LaunchedEffect(session, id) {
-        val args = JSONObject().put("action", "refreshQueue").put("id", id)
+    LaunchedEffect(session, id, requested) {
+        val args = JSONObject().put("action", "refreshQueue").put("id", id).put("page", requested)
         while (true) {
             try {
-                session.control("player", "transport", args, Arguments) { it == "true" }
+                if (!session.control("player", "transport", args, Arguments) { it == "true" }) rows = emptyList()
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { rows = emptyList() }
             kotlinx.coroutines.delay(1500)
@@ -73,7 +74,23 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
             Label("Up next", Modifier.weight(1f), 22, weight = FontWeight.Bold)
             Action("Close", tone = Tone.PLAIN, action = close)
         }
-        if (rows.isNotEmpty()) {
+        val first = rows.firstOrNull()
+        if (first != null) {
+            val page = first.getInt("page")
+            val last = first.getInt("last")
+            if (last > 0) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Action("Previous", Modifier.semantics { contentDescription = "Previous queue page" }, tone = Tone.PLAIN, enabled = page > 0) {
+                        focus.clearFocus(force = true)
+                        requested = page - 1
+                    }
+                    Label("${page + 1} / ${last + 1}", Modifier.weight(1f), size = 13)
+                    Action("Next", Modifier.semantics { contentDescription = "Next queue page" }, tone = Tone.PLAIN, enabled = page < last) {
+                        focus.clearFocus(force = true)
+                        requested = page + 1
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 BasicTextField(term, { query ->
                     term = query.take(120)
@@ -87,19 +104,20 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
                     focus.clearFocus(force = true)
                     term = ""
                     list.requestScrollToItem(current ?: 0)
-                } else if (current != null) Action("Current item", tone = Tone.PLAIN) {
+                } else if (first.optInt("current", -1) >= 0) Action("Current item", tone = Tone.PLAIN) {
                     focus.clearFocus(force = true)
-                    scope.launch { list.scrollToItem(current) }
+                    if (current == null) requested = -1
+                    else scope.launch { list.scrollToItem(current) }
                 }
             }
-            Label("Showing " + shown.size + " of " + rows.size + " loaded entries", size = 13, color = muted)
+            Label("Showing " + shown.size + " of " + rows.size + " entries on this page", size = 13, color = muted)
         }
         LazyColumn(Modifier.weight(1f), state = list) {
             if (rows.isEmpty()) item {
                 Label("Open the player to see the queue for this item.", Modifier.padding(vertical = 18.dp), color = muted)
             }
             if (rows.isNotEmpty() && shown.isEmpty()) item {
-                Label("No matches in the loaded queue", Modifier.padding(vertical = 18.dp), color = muted)
+                Label("No matches on this page", Modifier.padding(vertical = 18.dp), color = muted)
             }
             items(shown, key = { it.getString("token") }) { row ->
                 val index = row.getInt("index")

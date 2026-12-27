@@ -3,7 +3,8 @@ import { definePageModule, feed, startAgent, value } from '@moksha/page';
 const documentKey = crypto.randomUUID();
 // A new watch document has no verified native playback request yet.
 let blocked = true;
-let refreshQueue: (() => void) | undefined;
+const queueSize = 100;
+let refreshQueue: ((pageIndex: number) => void) | undefined;
 const origin = 'https://music.youtube.com';
 type Config = { ytcfg?: { get(key: string): unknown } };
 let pending: string | undefined;
@@ -253,7 +254,7 @@ startAgent(definePageModule({
     playerDocument: value(() => documentKey),
     catalog: feed({ max: 100 }),
     playback: feed({ max: 1 }),
-    queue: feed({ max: 100 }),
+    queue: feed({ max: queueSize }),
   },
   controls: {
     pageCatalog: (args, doc) => {
@@ -309,12 +310,16 @@ startAgent(definePageModule({
           try { await media.play(); } catch { blocked = true; return false; }
           return !blocked && !media.paused;
         }
-        case 'refreshQueue': refreshQueue?.(); break;
+        case 'refreshQueue':
+          if (!Number.isSafeInteger(args.page) || args.page < -1) return false;
+          refreshQueue?.(args.page);
+          break;
         case 'queuePlay':
         case 'queueMenu': {
-          if (!Number.isInteger(args.index) || args.index < 0 || args.index >= 100) return false;
+          if (!Number.isSafeInteger(args.index) || args.index < 0) return false;
           const item = doc.querySelectorAll('ytmusic-player-queue-item')[args.index];
           if (!item) return false;
+          if (!entries.has(item)) return false;
           const entry = queueEntry(item, args.index);
           const play = args.action === 'queuePlay';
           if (entry.token !== args.token || !(play ? entry.playable : entry.options)) return false;
@@ -361,17 +366,24 @@ startAgent(definePageModule({
     let lastState = '';
     let coverId = '', oldCover = '', lastCover = '';
     let lastQueue = '';
-    refreshQueue = () => {
+    refreshQueue = requested => {
       const id = activeItem(doc);
       if (!id || !principal()) return;
       const items = doc.querySelectorAll('ytmusic-player-queue-item');
-      const rows = Array.from(items).slice(0, 100).map((item, index) => {
-        const entry = queueEntry(item, index);
-        return { key: entry.token, value: { id, ...entry } };
-      }).filter(row => row.value.title);
+      // -1 follows the active entry. Explicit pages stay put while the queue advances.
+      const selected = doc.querySelector('ytmusic-player-queue-item[selected]');
+      const current = selected ? Array.prototype.indexOf.call(items, selected) as number : -1;
+      const last = Math.max(0, Math.ceil(items.length / queueSize) - 1);
+      const index = requested < 0 ? Math.floor(Math.max(0, current) / queueSize) : Math.min(requested, last);
+      const start = index * queueSize;
+      const rows = [];
+      for (let i = start; i < Math.min(items.length, start + queueSize); i++) {
+        const entry = queueEntry(items[i], i);
+        if (entry.title) rows.push({ key: entry.token, value: { id, ...entry, requested, page: index, last, current } });
+      }
       const next = JSON.stringify(rows);
       if (next === lastQueue) return;
-      page.feed('queue').publish(rows, { complete: false, truncated: items.length > 100 });
+      page.feed('queue').publish(rows, { complete: false, truncated: items.length > queueSize });
       lastQueue = next;
     };
     const state = () => {
