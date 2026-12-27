@@ -22,9 +22,27 @@ import computer.nirvana.moksha.contracts.*
 import computer.nirvana.moksha.sdk.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import computer.nirvana.moksha.client.ClientFailure
 import org.json.JSONObject
+
+// Share only the item itself. Exclude queue context, search terms and tracking parameters.
+private fun shareAddress(target: String): String? {
+    val uri = Uri.parse(target)
+    if (!uri.isRelative || uri.authority != null) return null
+    val path = uri.encodedPath ?: return null
+    val clean = when {
+        path == "/watch" -> {
+            val id = uri.getQueryParameters("v").singleOrNull() ?: return null
+            if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return null
+            "/watch?v=$id"
+        }
+        path.matches(Regex("/(?:channel/UC[A-Za-z0-9_-]{22}|podcast/[A-Za-z0-9_-]{11})")) -> path
+        else -> return null
+    }
+    return "https://music.youtube.com$clean"
+}
 
 private val collections = linkedMapOf(
     "/library/playlists" to "Playlists",
@@ -66,9 +84,11 @@ class CatalogMemory {
     }
 }
 
-@Composable fun Catalog(session: Session, memory: CatalogMemory, path: String, document: String, problem: String, navigate: (String) -> Unit, mood: (String, String) -> Unit, play: (String) -> Unit,
+@Composable fun Catalog(session: Session, canShare: (String?) -> Boolean, memory: CatalogMemory, path: String, document: String, problem: String, navigate: (String) -> Unit, mood: (String, String) -> Unit, play: (String) -> Unit,
                         visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, starting: Boolean, cancelStart: () -> Unit, expand: () -> Unit) {
     val artwork = memory.artwork
+    var filter by remember(path, document) { mutableStateOf("") }
+    var filtering by remember(path, document) { mutableStateOf(false) }
     val library = path == "/library" || path in collections
     val heading = collections[path] ?: when (path) {
         "/library" -> "Library"
@@ -125,9 +145,11 @@ class CatalogMemory {
         }
     }
     val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.activity.ComponentActivity
-    DisposableEffect(activity, searching) {
-        val back = object : androidx.activity.OnBackPressedCallback(searching) {
-            override fun handleOnBackPressed() { searching = false }
+    DisposableEffect(activity, searching, filtering) {
+        val back = object : androidx.activity.OnBackPressedCallback(searching || filtering) {
+            override fun handleOnBackPressed() {
+                if (searching) searching = false else { filter = ""; filtering = false }
+            }
         }
         activity?.onBackPressedDispatcher?.addCallback(back)
         onDispose { back.remove() }
@@ -176,6 +198,14 @@ class CatalogMemory {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { message = "Music is unavailable. Try the website." }
     }
+    val shown = remember(rows, filter) {
+        val term = filter.trim()
+        if (term.isEmpty()) rows else rows.filter {
+            it.value.optString("title").contains(term, ignoreCase = true) ||
+                it.value.optString("subtitle").contains(term, ignoreCase = true)
+        }
+    }
+    LaunchedEffect(filter) { if (filter.isNotBlank()) list.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Label(heading, Modifier.weight(1f), if (heading.length > 9) 18 else 26, weight = FontWeight.Bold, lines = 2)
@@ -192,6 +222,12 @@ class CatalogMemory {
         }
         if (library) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                if (path in collections && rows.isNotEmpty() && first?.optString("path") != "") {
+                    Action(if (filtering) "Clear filter" else "Filter page") {
+                        filtering = !filtering
+                        filter = ""
+                    }
+                }
                 if (path != "/library") Action("All collections", tone = Tone.PLAIN) { navigate("/library") }
                 if (path == "/library/artists") Action("Subscriptions") { navigate("/library/subscriptions") }
                 if (path == "/library/podcasts") Action("Channels") { navigate("/library/podcast_channels") }
@@ -206,6 +242,12 @@ class CatalogMemory {
                 }
             }
         }
+        if (filtering && !searching) {
+            BasicTextField(filter, { filter = it.take(120) },
+                Modifier.fillMaxWidth().semantics { contentDescription = "Filter loaded page" }.background(surface).padding(14.dp),
+                singleLine = true, textStyle = TextStyle(color = ink, fontSize = 17.sp),
+                decorationBox = { field -> if (filter.isEmpty()) Label("Filter this page by title or artist", color = muted); field() })
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(14.dp)) {
             if (batch > 0) item(key = "previous") {
                 Action("Previous page", Modifier.fillMaxWidth(), enabled = !paging) { turn("back") }
@@ -218,7 +260,11 @@ class CatalogMemory {
                     Action("Retry", Modifier.fillMaxWidth(), tone = Tone.PLAIN) { navigate(path) }
                 }
             }
-            itemsIndexed(rows, key = { _, row -> row.id }) { index, entry ->
+            if (rows.isNotEmpty() && shown.isEmpty()) item {
+                Label("No matches on this page", Modifier.padding(vertical = 16.dp), color = muted)
+                Action("Show all") { filter = ""; filtering = false }
+            }
+            itemsIndexed(shown, key = { _, row -> row.id }) { index, entry ->
                 val item = entry.value
                 if (entry.id == "empty-songs") {
                     Label("No songs saved yet", Modifier.padding(vertical = 24.dp), weight = FontWeight.SemiBold)
@@ -239,7 +285,7 @@ class CatalogMemory {
                     return@itemsIndexed
                 }
                 val section = item.optString("section")
-                if (section.isNotBlank() && rows.getOrNull(index - 1)?.value?.optString("section") != section)
+                if (section.isNotBlank() && shown.getOrNull(index - 1)?.value?.optString("section") != section)
                     Label(section, Modifier.semantics { heading() }.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
                 val target = item.getString("path")
                 if (target.startsWith("mood:")) {
@@ -257,6 +303,7 @@ class CatalogMemory {
                     else -> "Open"
                 }
                 val credits = item.optJSONArray("credits")
+                val link = remember(target) { shareAddress(target) }
                 var expanded by remember(document, entry.id, target) { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth().clickable(onClickLabel = kind) {
                     if (target.startsWith("/watch?")) play(target) else navigate(target)
@@ -268,9 +315,12 @@ class CatalogMemory {
                         Label(listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · "),
                             size = 13, color = muted, lines = 1)
                     }
-                    if (credits != null && credits.length() > 0) {
+                    if (link != null || (credits != null && credits.length() > 0)) {
                         Action(if (expanded) "Hide links" else "Links", tone = Tone.PLAIN) { expanded = !expanded }
                     }
+                }
+                if (expanded && link != null && activity != null) {
+                    key(entry.id, link) { ShareLink(session, canShare, link, activity) }
                 }
                 if (expanded && credits != null) {
                     for (i in 0 until credits.length()) {
@@ -379,4 +429,31 @@ class CatalogMemory {
             }
         }
     }
+}
+
+@Composable private fun ShareLink(session: Session, canShare: (String?) -> Boolean, address: String, activity: androidx.activity.ComponentActivity) {
+    val scope = rememberCoroutineScope()
+    var notice by remember(address) { mutableStateOf("") }
+    var checking by remember(address) { mutableStateOf(false) }
+    Action("Share link…", Modifier.fillMaxWidth(), enabled = !checking) {
+        checking = true
+        scope.launch {
+            try {
+                val owner = session.accountScope("main")
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!canShare(owner) || !activity.hasWindowFocus()) {
+                    notice = "Check the active account and try again."
+                    return@launch
+                }
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, address)
+                activity.startActivity(android.content.Intent.createChooser(send, "Share music link"))
+            } catch (_: ClientFailure) {
+                notice = "Could not verify this account."
+            } catch (_: android.content.ActivityNotFoundException) {
+                notice = "No sharing apps available."
+            } finally { checking = false }
+        }
+    }
+    if (notice.isNotEmpty()) Label(notice, color = muted)
 }

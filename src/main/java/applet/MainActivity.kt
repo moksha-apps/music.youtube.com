@@ -863,7 +863,12 @@ class MainActivity : ComponentActivity() {
                         }
                     } else if (current != null) {
                         key(owner) {
-                            Catalog(current, catalogMemory, path, document, problem, { move(it) }, ::chooseMood,
+                            val source = document
+                            val expected = owner
+                            Catalog(current, { proof ->
+                                proof != null && expected == proof && owner == proof && document == source &&
+                                    foreground && !visiting && !accounts && client === current
+                            }, catalogMemory, path, document, problem, { move(it) }, ::chooseMood,
                                 { play(it) }, ::visit, { accounts = true }, transport, playing, starting,
                                 { request?.cancel(); stopPlayer() }) {
                                 val expected = owner ?: return@Catalog

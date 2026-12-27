@@ -147,10 +147,11 @@ function catalog(doc: Document) {
       : headingOf(shelf);
     const subtitle = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
     const image = item.querySelector('img')?.src ?? '';
-    const occurrence = seen.get(path) ?? 0;
-    seen.set(path, occurrence + 1);
+    const key = keyFor(path);
+    const occurrence = seen.get(key) ?? 0;
+    seen.set(key, occurrence + 1);
     const credits = path.startsWith('/watch?') ? creditsFor(item, path) : undefined;
-    rows.push({ key: `${keyFor(path)}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, image: image.startsWith('https://') ? image : '' } });
+    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, image: image.startsWith('https://') ? image : '' } });
   }
   if (!rows.length && !batch && location.pathname === '/library/songs') {
     const notice = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer, h2, h3'))
