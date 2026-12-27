@@ -89,7 +89,7 @@ class CatalogMemory {
 }
 
 @Composable fun Catalog(session: Session, canShare: (String?) -> Boolean, memory: CatalogMemory, path: String, document: String, problem: String, navigate: (String) -> Unit, mood: (String, String) -> Unit, play: (String) -> Unit,
-                        visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, starting: Boolean, cancelStart: () -> Unit, expand: () -> Unit) {
+                        visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, starting: Boolean, playerUi: PlayerUi, cancelStart: () -> Unit, expand: () -> Unit) {
     val artwork = memory.artwork
     var filter by remember(path, document) { mutableStateOf("") }
     var filtering by remember(path, document) { mutableStateOf(false) }
@@ -221,6 +221,10 @@ class CatalogMemory {
                 .takeIf { group -> group.count { it.value.optString("image").isNotBlank() } >= 2 }.orEmpty()
         }
     }
+    val featured = remember(picks) { picks.map { it.value } }
+    val selection by remember(transport) {
+        derivedStateOf { transport?.track?.takeUnless { it.pauseOnly }?.let { Selection(it.id, it.playing) } }
+    }
     val rest = remember(shown, picks) { shown.drop(picks.size) }
     Column(Modifier.fillMaxSize()) {
         MusicHeader(heading, accounts) {
@@ -285,7 +289,7 @@ class CatalogMemory {
             }
             if (picks.isNotEmpty()) item(key = "featured") {
                 var selected by remember(picks) { mutableStateOf<JSONObject?>(null) }
-                Highlights(artwork, picks.map { it.value }, transport?.track,
+                Highlights(artwork, featured, selection,
                     { selected = if (selected === it) null else it }) {
                     val route = it.getString("path")
                     if (route.startsWith("/watch?")) play(route) else navigate(route)
@@ -348,7 +352,7 @@ class CatalogMemory {
                 val link = remember(target) { shareAddress(target) }
                 var expanded by remember(document, entry.id, target) { mutableStateOf(false) }
                 Box(Modifier.padding(horizontal = if (picks.isEmpty()) 0.dp else 14.dp)) { MusicRow(item, artwork, kind, link != null || (credits != null && credits.length() > 0),
-                    expanded, { expanded = !expanded }, matchesSong(item,transport?.track)) {
+                    expanded, { expanded = !expanded }, matchesSong(item,selection)) {
                     if (target.startsWith("/watch?")) play(target) else navigate(target)
                 } }
                 if (expanded && link != null && activity != null) {
@@ -374,7 +378,7 @@ class CatalogMemory {
                 Action("More on the website", Modifier.fillMaxWidth(), action = visit)
             }
         }
-        PlayerStrip(artwork, session, transport, problem, starting, playing, cancelStart, expand)
+        PlayerStrip(artwork, session, transport, problem, starting, playing, playerUi, cancelStart, expand)
     }
 }
 
@@ -394,14 +398,35 @@ class CatalogMemory {
     }
 }
 
+// Retain only the requested surface. Metadata, menu actions, queue entries and
+// filters are rebuilt under fresh proof. Never persist this through recreation.
+class PlayerUi {
+    var expanded by mutableStateOf(false)
+    var queue by mutableStateOf(false)
+    var options by mutableStateOf(false)
+    val open get() = expanded || queue || options
+    fun close() { expanded = false; queue = false; options = false }
+}
+
+@Composable internal fun CheckingPlayer(ui: PlayerUi, pause: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = ui::close) {
+        Column(Modifier.fillMaxWidth().background(card, RoundedCornerShape(24.dp)).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Label("Checking playback…", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, 20)
+            Action("Pause", Modifier.fillMaxWidth(), Tone.MAIN, action = pause)
+            Action("Collapse player", Modifier.fillMaxWidth(), Tone.PLAIN, action = ui::close)
+        }
+    }
+}
+
 @Composable private fun PlayerStrip(
     artwork: Artwork, session: Session, transport: Transport?, problem: String, starting: Boolean, playing: Boolean,
-    cancelStart: () -> Unit, expand: () -> Unit,
+    ui: PlayerUi, cancelStart: () -> Unit, expand: () -> Unit,
 ) {
-    var queueOpen by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
+    var queueOpen by ui::queue
+    var expanded by ui::expanded
+    var options by ui::options
     val active = transport?.track
-    var options by remember(active?.id) { mutableStateOf(false) }
     val notice = transport?.error?.takeIf { it.isNotBlank() } ?: problem
     if (notice.isNotBlank()) Label(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(12.dp), color = accent)
     if (starting) {
@@ -427,11 +452,17 @@ class CatalogMemory {
             UpNext(artwork, session, active.id, transport, { queueOpen = false }, { queueOpen = false; expanded = false; expand() })
         }
     } else if (playing) {
+        if (active?.ad == true) LaunchedEffect(ui) { ui.close() }
+        else if (ui.open) CheckingPlayer(ui) { transport?.command("pause") }
         Row(Modifier.fillMaxWidth().background(card).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Action(if (active?.ad == true) "Ad controls on website" else "Open website player", Modifier.weight(1f), action = expand)
+            if (active?.ad == true) Action("Ad controls on website", Modifier.weight(1f), action = expand)
+            else Column(Modifier.weight(1f)) {
+                Label("Checking playback…", color = muted)
+                Action("Open website player", tone = Tone.PLAIN, action = expand)
+            }
             Action("Stop", tone = Tone.PLAIN, action = cancelStart)
         }
-    } else LaunchedEffect(Unit) { expanded = false; queueOpen = false; options = false }
+    }
 }
 
 @Composable private fun ShareLink(session: Session, canShare: (String?) -> Boolean, address: String, activity: androidx.activity.ComponentActivity) {
@@ -500,8 +531,10 @@ class CatalogMemory {
     }
 }
 
-private fun matchesSong(item: JSONObject, song: Track?): Boolean {
-    if (song == null || song.pauseOnly) return false
+private data class Selection(val id: String, val playing: Boolean)
+
+private fun matchesSong(item: JSONObject, song: Selection?): Boolean {
+    if (song == null) return false
     val path = item.optString("path")
     return path.startsWith("/watch?") && Uri.parse(path).getQueryParameter("v") == song.id
 }
@@ -515,7 +548,10 @@ private fun matchesSong(item: JSONObject, song: Track?): Boolean {
 }
 
 @Composable internal fun PendingRows() {
-    Loading(Modifier.padding(vertical = 16.dp)) {
+    // Verification and catalog loads can last seconds. Keep placeholders still
+    // while the renderer is doing the work, even when the tab changes twice.
+    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)
+        .clearAndSetSemantics { contentDescription = "Loading music" }) {
         repeat(5) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BoneShape(54.dp,54.dp)
@@ -528,7 +564,7 @@ private fun matchesSong(item: JSONObject, song: Track?): Boolean {
     }
 }
 
-@Composable internal fun Highlights(artwork: Artwork, picks: List<JSONObject>, active: Track?,
+@Composable private fun Highlights(artwork: Artwork, picks: List<JSONObject>, active: Selection?,
     links: (JSONObject) -> Unit, select: (JSONObject) -> Unit) {
     Label(picks.first().optString("section").ifBlank { "Listen now" }, Modifier.semantics { heading() }
         .padding(start = 14.dp, bottom = 12.dp), 23, weight = FontWeight.Bold)
