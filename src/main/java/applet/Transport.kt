@@ -29,6 +29,7 @@ data class Track(val id: String, val title: String, val artist: String, val play
 
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
+                private val restoreSound: suspend () -> Boolean,
                 private val currentOwner: () -> String?) {
     var track by mutableStateOf<Track?>(null)
         private set
@@ -143,6 +144,10 @@ class Transport(private val context: Context, private val browser: Session,
                 if (entry != null) {
                     if (entry.optString("id") != item.id) return@launch
                     args.put("token", entry.getString("token")).put("index", entry.getInt("index"))
+                }
+                if (action in setOf("play", "queuePlay", "next", "previous")) {
+                    if (!restoreSound()) { error = "Could not restore sound. Check the player."; return@launch }
+                    if (token != generation || track?.id != item.id || currentOwner() != expected) return@launch
                 }
                 val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
                 if (token != generation || track?.id != item.id) return@launch

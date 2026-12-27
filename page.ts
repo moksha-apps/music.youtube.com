@@ -354,6 +354,7 @@ startAgent(definePageModule({
   start(page) {
     const doc = page.document;
     let lastState = '';
+    let coverId = '', oldCover = '', lastCover = '';
     let lastQueue = '';
     refreshQueue = () => {
       const id = activeItem(doc);
@@ -395,8 +396,13 @@ startAgent(definePageModule({
       const mode = ['audio', 'video'].find(name => buttons.get(name)?.getAttribute('aria-pressed') === 'true') ?? '';
       const cover = bar?.querySelector<HTMLImageElement>('img.image, .image img, yt-img-shadow img');
       const image = cover?.currentSrc || cover?.src || '';
+      if (coverId !== id) {
+        oldCover = lastCover;
+        coverId = id;
+      }
+      lastCover = image;
       const info = { controls: Array.from(buttons.keys()), mode,
-        image: image.length <= 2048 && image.startsWith('https://') ? image : '',
+        image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
         repeat: buttons.get('repeat')?.getAttribute('aria-label') ?? '',
         shuffle: buttons.get('shuffle')?.getAttribute('aria-label') ?? '',
         tabs: Array.from(playerTabs(doc).keys()), volume: Math.round(media.volume * 100), muted: media.muted,
