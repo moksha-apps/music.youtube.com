@@ -247,6 +247,8 @@ class CatalogMemory {
                     target.startsWith("/playlist") -> "Playlist or show"
                     else -> "Open"
                 }
+                val credits = item.optJSONArray("credits")
+                var expanded by remember(document, entry.id, target) { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth().clickable(onClickLabel = kind) {
                     if (target.startsWith("/watch?")) play(target) else navigate(target)
                 }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -256,6 +258,17 @@ class CatalogMemory {
                         val detail = item.optString("subtitle")
                         Label(listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · "),
                             size = 13, color = muted, lines = 1)
+                    }
+                    if (credits != null && credits.length() > 0) {
+                        Action(if (expanded) "Hide links" else "Links", tone = Tone.PLAIN) { expanded = !expanded }
+                    }
+                }
+                if (expanded && credits != null) {
+                    for (i in 0 until credits.length()) {
+                        val credit = credits.getJSONObject(i)
+                        val destination = credit.getString("path")
+                        val title = credit.getString("title")
+                        Action(title, Modifier.fillMaxWidth(), tone = Tone.PLAIN) { navigate(destination) }
                     }
                 }
             }

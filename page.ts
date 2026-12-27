@@ -35,7 +35,8 @@ function pause(doc: Document) {
   return media.every(item => item.paused);
 }
 
-type Row = { key: string, value: { batch?: number, more?: boolean, continuation?: boolean, title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
+type Credit = { title: string; path: string };
+type Row = { key: string, value: { credits?: Credit[]; batch?: number, more?: boolean, continuation?: boolean, title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
 const clean = (n?: Element | null) => n?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 150) ?? '';
 
 const moodButtons = new WeakMap<HTMLButtonElement, string>();
@@ -49,6 +50,25 @@ const continuationSelector = 'ytmusic-continuation-item-renderer, ytmusic-contin
 function continuation(doc: Document) {
   return Array.from(doc.querySelectorAll(continuationSelector)).find(node => node.getClientRects().length &&
     !node.closest('[hidden],ytmusic-player-page,ytmusic-player-queue') && node.closest('ytmusic-browse-response,ytmusic-search-page'));
+}
+
+// Follow links supplied by the result itself. A subtitle can contain several
+// artists, a release, or unlinked text such as the number of plays.
+function creditsFor(item: Element, target: string): Credit[] {
+  const result: Credit[] = [];
+  const seen = new Set([target]);
+  for (const link of item.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    if (link.origin !== origin || link.username || link.password ||
+        link.closest('[hidden],[inert],[aria-hidden=true]') || !link.getClientRects().length) continue;
+    if (!/^\/(?:channel\/|browse\/|@|playlist\b)/.test(link.pathname)) continue;
+    const path = link.pathname + link.search;
+    const title = clean(link).slice(0, 64);
+    if (!title || seen.has(path) || path.length > 200) continue;
+    result.push({ title, path });
+    seen.add(path);
+    if (result.length === 3) break;
+  }
+  return result;
 }
 
 function catalog(doc: Document) {
@@ -116,7 +136,8 @@ function catalog(doc: Document) {
     const image = item.querySelector('img')?.src ?? '';
     const occurrence = seen.get(path) ?? 0;
     seen.set(path, occurrence + 1);
-    rows.push({ key: `${keyFor(path)}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, image: image.startsWith('https://') ? image : '' } });
+    const credits = path.startsWith('/watch?') ? creditsFor(item, path) : undefined;
+    rows.push({ key: `${keyFor(path)}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, image: image.startsWith('https://') ? image : '' } });
   }
   if (!rows.length && !batch && location.pathname === '/library/songs') {
     const notice = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer, h2, h3'))
