@@ -123,7 +123,7 @@ startAgent(definePageModule({
       switch (args.action) {
         case 'play': {
           if (!media.paused) return true;
-          if (media.played.length > 0) {
+          if (media.played.length > 0 || media.currentTime > 0) {
             blocked = false;
             try { await media.play(); } catch { return false; }
             return !media.paused;

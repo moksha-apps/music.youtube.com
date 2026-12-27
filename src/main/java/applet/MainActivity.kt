@@ -200,6 +200,8 @@ class MainActivity : ComponentActivity() {
         false
     } == true
 
+    private var restorePaused = false
+    private var pausedOwner: String? = null
     private var proofDeadline: Job? = null
 
     private fun guardPlayback() {
@@ -219,6 +221,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopPlayer() {
+        restorePaused = false
         proofDeadline?.cancel()
         proofDeadline = null
         binding?.cancel()
@@ -354,10 +357,27 @@ class MainActivity : ComponentActivity() {
                         pending = pending - slots[selected]
                         prefs.edit().putStringSet("pending", pending).apply()
                     }
+                    if (restorePaused && pausedOwner == key) {
+                        stop?.join()
+                        ensureActive()
+                        val paused = playerReady && session.silence("player")
+                        val matches = paused && runCatching { session.accountScope("player") }.getOrNull() == key
+                        ensureActive()
+                        if (restorePaused && matches && foreground && !visiting &&
+                            runCatching { session.place("player", PagePlace.PICTURE) }.getOrDefault(false)) {
+                            ensureActive()
+                            playing = true
+                        }
+                    }
+                    restorePaused = false
+                    pausedOwner = null
                     checking = false
                     pageFailed = false
                     owner = key
-                    if (playing && playerReady) bindPlayer(key)
+                    if (playing && playerReady) {
+                        guardPlayback()
+                        bindPlayer(key)
+                    }
                     status = if (flushed) "Signed in" else "Signed in for this session"
                     return@launch
                 }
@@ -471,12 +491,19 @@ class MainActivity : ComponentActivity() {
         checkOwner()
     }
 
+    override fun onPause() {
+        pausedOwner = if (playing && playerReady && !visiting && request?.isActive != true) owner else null
+        super.onPause()
+    }
+
     override fun onStop() {
+        val retain = pausedOwner != null && playerReady && !visiting
         foreground = false
         invalidateOwner()
         val session = client
         request?.cancel()
         stopPlayer()
+        restorePaused = retain
         if (session != null) scope.launch { session.silence("main") }
         super.onStop()
     }
