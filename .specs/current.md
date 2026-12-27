@@ -49,3 +49,11 @@ Leaving for Android Settings during playback originally removed the mini player.
 On the assigned emulator an episode advanced from 1:25 to 1:36. After switching to Android Settings and returning, the applet showed Play at 1:38. After an explicit tap it advanced to 1:48. Pause held it at 1:49. This checks foreground restoration only. It does not measure audible output while the app is hidden or prove music playback in the background.
 
 The second profile had no catalog or player from the first profile. Google requested human verification during sign-in. Two authenticated accounts and channel switching still need a separate check.
+
+### Library and transport through 9c47cd4
+
+On the dedicated emulator, Library exposed eight native collections and history. Podcast channels loaded a live row. Android Back restored Library. The official playlist editor created a private test playlist and saved an edited description. The native Library and Playlists lists both showed the playlist. Adding one suggested item raised the track count from zero to one. The native page separated the saved item from other suggestions. Removing only that item restored zero tracks. The empty private playlist remains. Returning from the website now refreshes the native playlist collection.
+
+The native playback panel on a podcast exposed Details, Comments and Related. Player volume went from 100% to 90%. Mute and Unmute changed the observed state. The level was restored to 100%. A forward jump changed 1:57 to 2:27 and rewind changed it to 2:17. Related opened the correct site tab and preserved position. An initial queue action failed because its page button was hidden. The corrected panel omitted the unavailable action. Manage queue on site opened Up next and returned to the paused episode.
+
+Build checks passed with zero Android lint errors and eight warnings. No evidence yet for a multi-item queue transition, shuffle, repeat, autoplay, music lyrics, Bluetooth or a second signed-in account. Profile 2 returned to Finish sign-in after the Google prompt disappeared.

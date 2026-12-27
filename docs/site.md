@@ -59,3 +59,13 @@ The expanded episode player showed Audio and Video. Both were buttons under ytmu
 Up next used ytmusic-player-queue-item. The selected row carried the selected attribute. Child elements supplied .song-title, .byline and .duration. Keep source order and repeated entries. Do not infer that a partial DOM contains the whole station. Player controls and the queue are independent of the library.
 
 On Android a direct episode watch visit can show only Start playback. Duration and queue metadata were available even while playback had never started. Require elapsed time to advance before treating the visit as a playback pass.
+
+## Library and playlist follow-up
+
+The website used /library/playlists, /library/songs, /library/albums, /library/artists, /library/podcasts and /library/profiles. Inside Artists, Subscriptions opened /library/subscriptions. Inside Podcasts, Channels opened /library/podcast_channels. Clear filters returned to the library. The chip anchors carried selection state but lacked usable href values. These paths came from observing the address after selection.
+
+On the emulator, New playlist opened a dialog. Privacy initially read Public. The Public and Unlisted choices required a channel. Private said only the owner could view the playlist. Verify the privacy button again after typing. The title and description fields, switch and footer can move when the keyboard opens. Read a new snapshot for each action. After creation the website navigated to playlist detail. Edit playlist reopened the fields. Verify the changed description on detail after Save.
+
+A playlist with zero tracks can still show several playable suggestions. Only rows inside ytmusic-playlist-shelf-renderer count as entries. The header action menu and the individual track menu are different controls. The track menu exposed Play next, Add to queue, Remove from playlist and Share. Removal showed Undo. Verify the track count again after returning. The native playlist screen now groups separate suggestions outside the saved list.
+
+The queue on an episode may have one selected item. A menu button can have dimensions while its computed visibility is hidden. Do not offer a native action based on geometry alone. Verify queue entry identity again before each gesture. The official player provides the Up next tab when per-item controls are unavailable.
