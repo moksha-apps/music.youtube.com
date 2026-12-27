@@ -124,7 +124,13 @@ class MainActivity : ComponentActivity() {
                                     checkOwner()
                                 } else scope.launch {
                                     session.silence("main")
-                                    checkOwner()
+                                    if (!visiting && foreground && !loading) {
+                                        when {
+                                            path == "/library" || path.startsWith("/library/") -> move(path, false)
+                                            path.startsWith("/playlist?") -> move("/library/playlists", false)
+                                            else -> checkOwner()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -345,10 +351,9 @@ class MainActivity : ComponentActivity() {
                     val flushed = runCatching { session.flushProfile() }.getOrDefault(false)
                     ensureActive()
                     if (lastOwner != null && lastOwner != key) {
-                        history.clear()
-                        path = "/"
-                        stopPlayer()
-                        ensureActive()
+                        lastOwner = null
+                        reloadHome()
+                        return@launch
                     }
                     lastOwner = key
                     document = session.documentKey("main") ?: return@repeat

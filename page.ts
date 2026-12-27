@@ -40,6 +40,16 @@ function catalog(doc: Document) {
   const rows: Row[] = [];
   const route = location.pathname + location.search;
   const seen = new Map<string, number>();
+  const header = Array.from(doc.querySelectorAll('ytmusic-responsive-header-renderer'))
+    .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page'));
+  const heading = clean(header?.querySelector('h1'));
+  if (header && heading && ['/playlist', '/browse/', '/channel/', '/podcast/', '/@'].some(prefix => location.pathname.startsWith(prefix))) {
+    const subtitle = ['.subtitle-wrapper', '.second-subtitle-container'].map(selector => clean(header.querySelector(selector)))
+      .filter(Boolean).join(' · ');
+    const image = header.querySelector('img')?.src ?? '';
+    rows.push({key: 'detail', value: {title: heading, subtitle, path: route, route, section: '', documentKey,
+      image: image.startsWith('https://') ? image : ''}});
+  }
   const episode = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(location.pathname)?.[1];
   if (episode) {
     for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')) {
@@ -68,7 +78,9 @@ function catalog(doc: Document) {
     if (url.origin !== origin || !/^\/(watch|browse|channel|playlist|podcast|new_releases|charts|moods_and_genres|podcasts|@)/.test(url.pathname)) continue;
     const path = url.pathname + url.search;
     const shelf = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-shelf-renderer,ytmusic-grid-renderer');
-    const section = clean(shelf?.querySelector('h2, .header .title, #header .title'));
+    const section = location.pathname === '/playlist'
+      ? item.closest('ytmusic-playlist-shelf-renderer') ? 'In this playlist' : 'More from YouTube Music'
+      : clean(shelf?.querySelector('h2, .header .title, #header .title'));
     const subtitle = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
     const image = item.querySelector('img')?.src ?? '';
     const occurrence = seen.get(path) ?? 0;

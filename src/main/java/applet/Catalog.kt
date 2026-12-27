@@ -22,12 +22,47 @@ import computer.nirvana.moksha.sdk.*
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
+private val collections = linkedMapOf(
+    "/library/playlists" to "Playlists",
+    "/library/songs" to "Songs",
+    "/library/albums" to "Albums",
+    "/library/artists" to "Artists",
+    "/library/podcasts" to "Podcasts",
+    "/library/profiles" to "Profiles",
+    "/library/subscriptions" to "Subscriptions",
+    "/library/podcast_channels" to "Podcast channels",
+)
+
+private val discovery = listOf("Charts" to "/charts", "New releases" to "/new_releases",
+    "Moods" to "/moods_and_genres", "Podcasts" to "/podcasts", "History" to "/history")
+
+@Composable
+private fun CollectionLinks(navigate: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        collections.entries.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { (route, label) ->
+                    Action(label, Modifier.weight(1f)) { navigate(route) }
+                }
+            }
+        }
+        Action("Listening history", Modifier.fillMaxWidth(), tone = Tone.PLAIN) { navigate("/history") }
+    }
+}
+
 @Composable fun Catalog(session: Session, path: String, document: String, problem: String, navigate: (String) -> Unit, play: (String) -> Unit,
                         visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, expand: () -> Unit) {
     val artwork = remember { Artwork() }
+    val library = path == "/library" || path in collections
+    val heading = collections[path] ?: when (path) {
+        "/library" -> "Library"
+        "/explore" -> "Explore"
+        "/history" -> "History"
+        else -> if (path.startsWith("/search?")) "Results" else "Music"
+    }
     var rows by remember(path) { mutableStateOf<List<Item<JSONObject>>>(emptyList()) }
     var message by remember(path) { mutableStateOf("Loading music…") }
-    var term by remember { mutableStateOf("") }
+    var term by remember(path) { mutableStateOf(Uri.parse(path).getQueryParameter("q").orEmpty()) }
     var searching by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
     val active = transport?.track
@@ -53,7 +88,10 @@ import org.json.JSONObject
                 sub.states.collect { state ->
                     when (state) {
                         is FeedState.Rows -> {
-                            rows = state.items.filter { it.value.optString("documentKey") == document }
+                            rows = state.items.filter {
+                                !state.cached && it.value.optString("documentKey") == document &&
+                                    (!library || it.value.optString("route").substringBefore('?') == path)
+                            }
                             message = "Open the website to see this selection."
                         }
                         is FeedState.Failed -> message = "Could not load music. Try the website."
@@ -66,7 +104,7 @@ import org.json.JSONObject
     }
     Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label("Music", Modifier.weight(1f), 26, weight = FontWeight.Bold)
+            Label(heading, Modifier.weight(1f), if (heading.length > 9) 18 else 26, weight = FontWeight.Bold, lines = 2)
             Action("Search", tone = Tone.PLAIN) { searching = !searching }
             Action("Accounts", tone = Tone.PLAIN, action = accounts)
         }
@@ -78,14 +116,22 @@ import org.json.JSONObject
                 decorationBox = { field -> if (term.isBlank()) Label("Songs, artists, podcasts", color = muted); field() })
             Action("Go", tone = Tone.MAIN) { search() }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Charts" to "/charts", "New releases" to "/new_releases", "Moods" to "/moods_and_genres",
-                "Podcasts" to "/podcasts", "History" to "/history").forEach { (label, destination) ->
+        if (library) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                if (path != "/library") Action("All collections", tone = Tone.PLAIN) { navigate("/library") }
+                if (path == "/library/artists") Action("Subscriptions") { navigate("/library/subscriptions") }
+                if (path == "/library/podcasts") Action("Channels") { navigate("/library/podcast_channels") }
+                Action(if (path == "/library/playlists") "Manage playlists on site" else "Open library on site",
+                    tone = Tone.PLAIN, action = visit)
+            }
+        } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            discovery.forEach { (label, destination) ->
                 Action(label, Modifier.semantics { selected = path == destination }, tone = if (path == destination) Tone.MAIN else Tone.SOFT) { navigate(destination) }
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
-            if (rows.isEmpty()) item {
+            if (path == "/library") item(key = "collections") { CollectionLinks(navigate) }
+            if (rows.isEmpty() && (path != "/library" || message != "Open the website to see this selection.")) item {
                 Label(message, Modifier.padding(vertical = 24.dp), color = muted)
                 if (message != "Loading music…") {
                     Action("Open this page", Modifier.fillMaxWidth(), tone = Tone.MAIN, action = visit)
@@ -94,6 +140,19 @@ import org.json.JSONObject
             }
             itemsIndexed(rows, key = { _, row -> row.id }) { index, entry ->
                 val item = entry.value
+                if (entry.id == "detail") {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        artwork.Cover(item.optString("image"))
+                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                            Label(item.optString("title"), size = 23, weight = FontWeight.Bold, lines = 3)
+                            val summary = item.optString("subtitle")
+                            if (summary.isNotBlank()) Label(summary, color = muted, size = 14, lines = 3)
+                        }
+                    }
+                    Action(if (path.startsWith("/playlist?")) "Playlist options on site" else "More on YouTube Music",
+                        Modifier.fillMaxWidth().padding(bottom = 12.dp), action = visit)
+                    return@itemsIndexed
+                }
                 val section = item.optString("section")
                 if (section.isNotBlank() && rows.getOrNull(index - 1)?.value?.optString("section") != section)
                     Label(section, Modifier.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
@@ -165,7 +224,10 @@ import org.json.JSONObject
         }
         Row(Modifier.fillMaxWidth().background(card), horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Home" to "/", "Explore" to "/explore", "Library" to "/library").forEach { (label, destination) ->
-                Action(label, Modifier.semantics { selected = path == destination }, tone = if (path == destination) Tone.MAIN else Tone.PLAIN) { navigate(destination) }
+                val current = path == destination || (library && destination == "/library")
+                Action(label, Modifier.semantics { selected = current }, tone = if (current) Tone.MAIN else Tone.PLAIN) {
+                    if (path != destination) navigate(destination)
+                }
             }
             Action("Site", tone = Tone.PLAIN, action = visit)
         }
