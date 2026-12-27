@@ -37,7 +37,10 @@ class Transport(private val context: Context, private val browser: Session,
         private set
     private var media: MediaSession? = null
     private var watch: Job? = null
+    // A queue selection or skip can start audio, even while the current item is paused.
     private var starting: Job? = null
+    private var pauseRequest: Job? = null
+    private var startCheck: Job? = null
     private var generation = 0
     private var owner: String? = null
 
@@ -46,6 +49,8 @@ class Transport(private val context: Context, private val browser: Session,
         error = ""
         starting?.cancel()
         starting = null
+        startCheck?.cancel()
+        startCheck = null
         watch?.cancel()
         watch = null
         owner = null
@@ -116,8 +121,10 @@ class Transport(private val context: Context, private val browser: Session,
                 tab: String? = null, entry: JSONObject? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             starting?.cancel()
+            startCheck?.cancel()
             val token = generation
-            scope.launch {
+            if (pauseRequest?.isActive == true) return
+            pauseRequest = scope.launch {
                 val paused = withTimeoutOrNull(1200) {
                     try {
                         browser.control("player", "transport", JSONObject().put("action", "pause"), Arguments) { it == "true" }
@@ -131,7 +138,10 @@ class Transport(private val context: Context, private val browser: Session,
         val item = track ?: return
         val token = generation
         if (item.pauseOnly || currentOwner() != expected) return
-        if (action == "play" && (item.playing || starting?.isActive == true)) return
+        val startsPlayback = action == "play" || action == "queuePlay" || action == "next" || action == "previous"
+        if (action == "play" && item.playing) return
+        if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
+        if (startsPlayback) startCheck?.cancel()
         val operation = scope.launch {
             try {
                 if (browser.accountScope("player") != expected || currentOwner() != expected ||
@@ -145,15 +155,16 @@ class Transport(private val context: Context, private val browser: Session,
                     if (entry.optString("id") != item.id) return@launch
                     args.put("token", entry.getString("token")).put("index", entry.getInt("index"))
                 }
-                if (action in setOf("play", "queuePlay", "next", "previous")) {
+                if (startsPlayback) {
                     if (!restoreSound()) { error = "Could not restore sound. Check the player."; return@launch }
                     if (token != generation || track?.id != item.id || currentOwner() != expected) return@launch
                 }
+                ensureActive()
                 val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
                 if (token != generation || track?.id != item.id) return@launch
                 error = if (accepted) "" else "Use the site player for this control."
                 if (accepted) onAccepted?.invoke()
-                if (action == "play" && accepted) {
+                if (action == "play" && accepted) startCheck = scope.launch {
                     delay(2500)
                     val live = track
                     if (token == generation && live?.id == item.id && !live.playing && !live.ad)
@@ -162,7 +173,7 @@ class Transport(private val context: Context, private val browser: Session,
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (token == generation) error = "Could not confirm playback." }
         }
-        if (action == "play") starting = operation
+        if (startsPlayback) starting = operation
     }
 
     private fun update(next: Track, token: Int) {
@@ -196,6 +207,7 @@ class Transport(private val context: Context, private val browser: Session,
                 }
                 override fun onPlay() = send("play")
                 override fun onPause() { if (generation == token) command("pause") }
+                override fun onStop() = onPause()
                 override fun onSkipToNext() = send("next")
                 override fun onSkipToPrevious() = send("previous")
                 override fun onRewind() = send("rewind")
@@ -203,7 +215,7 @@ class Transport(private val context: Context, private val browser: Session,
                 override fun onSeekTo(pos: Long) = send("seek", pos / 1000)
             })
         }
-        var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE
+        var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP
         if (next.duration > 0) actions = actions or PlaybackState.ACTION_SEEK_TO
         if ("next" in next.controls) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
         if ("previous" in next.controls) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
