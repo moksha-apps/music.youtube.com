@@ -15,7 +15,7 @@ import computer.nirvana.moksha.sdk.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-private object Arguments : Codec<JSONObject> {
+internal object Arguments : Codec<JSONObject> {
     override fun encode(value: JSONObject) = value.toString()
     override fun decode(json: String) = JSONObject(json)
 }

@@ -51,7 +51,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
     }
 }
 
-@Composable fun Catalog(session: Session, path: String, document: String, problem: String, navigate: (String) -> Unit, play: (String) -> Unit,
+@Composable fun Catalog(session: Session, path: String, document: String, problem: String, navigate: (String) -> Unit, mood: (String, String) -> Unit, play: (String) -> Unit,
                         visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, expand: () -> Unit) {
     val artwork = remember { Artwork() }
     val library = path == "/library" || path in collections
@@ -59,6 +59,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
         "/library" -> "Library"
         "/explore" -> "Explore"
         "/history" -> "History"
+        "/moods_and_genres" -> "Moods & genres"
         else -> if (path.startsWith("/search?")) "Results" else "Music"
     }
     var rows by remember(path) { mutableStateOf<List<Item<JSONObject>>>(emptyList()) }
@@ -164,6 +165,13 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                 if (section.isNotBlank() && rows.getOrNull(index - 1)?.value?.optString("section") != section)
                     Label(section, Modifier.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
                 val target = item.getString("path")
+                if (target.startsWith("mood:")) {
+                    val label = item.getString("title")
+                    Action(label, Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        mood(target.removePrefix("mood:"), label)
+                    }
+                    return@itemsIndexed
+                }
                 val kind = when {
                     target.startsWith("/watch?") -> "Play"
                     target.startsWith("/channel/") || target.startsWith("/@") -> "Artist or profile"

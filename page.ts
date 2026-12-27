@@ -36,6 +36,8 @@ function pause(doc: Document) {
 type Row = { key: string, value: { title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
 const clean = (n?: Element | null) => n?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 150) ?? '';
 
+const moodButtons = new WeakMap<HTMLButtonElement, string>();
+
 function catalog(doc: Document) {
   const rows: Row[] = [];
   const route = location.pathname + location.search;
@@ -71,6 +73,16 @@ function catalog(doc: Document) {
       item.querySelector<HTMLAnchorElement>('a[href^="watch?"], a[href^="/watch?"]') ??
       item.querySelector<HTMLAnchorElement>('a[href]');
     const title = clean(item.querySelector('.title')) || clean(link) || clean(item);
+    if (route === '/moods_and_genres' && title && item.matches('ytmusic-navigation-button-renderer')) {
+      const button = item.querySelector('button');
+      if (!button || button.disabled || !button.getClientRects().length) continue;
+      const token = moodButtons.get(button) ?? crypto.randomUUID();
+      moodButtons.set(button, token);
+      const grid = item.closest('ytmusic-grid-renderer');
+      const section = clean(grid?.querySelector('ytmusic-grid-header-renderer, #header .title, h2'));
+      rows.push({key: token, value: { title, subtitle: '', path: 'mood:' + token, route, section, documentKey, image: '' }});
+      continue;
+    }
     const shortcuts: Record<string,string> = {'New releases':'/new_releases', Charts:'/charts', 'Moods & genres':'/moods_and_genres', Podcasts:'/podcasts'};
     const href = link?.href ?? shortcuts[title];
     if (!href || !title) continue;
@@ -161,6 +173,16 @@ startAgent(definePageModule({
     queue: feed({ max: 100 }),
   },
   controls: {
+    mood: (args, doc) => {
+      if (!principal() || args.document !== documentKey || location.pathname !== '/moods_and_genres') return false;
+      for (const button of doc.querySelectorAll<HTMLButtonElement>('ytmusic-navigation-button-renderer button')) {
+        if (moodButtons.get(button) !== args.token || !button.getClientRects().length || button.disabled ||
+            button.closest('[hidden],[aria-disabled=true]') || clean(button) !== args.title) continue;
+        button.click();
+        return true;
+      }
+      return false;
+    },
     pause: (_, doc) => { blocked = true; return pause(doc); },
     transport: async (args, doc) => {
       if (args.action === 'pause') return pause(doc);

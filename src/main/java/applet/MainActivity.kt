@@ -403,10 +403,28 @@ class MainActivity : ComponentActivity() {
         move("/", false)
     }
 
+    private fun chooseMood(token: String, title: String) {
+        val session = client ?: return
+        val expected = owner ?: return
+        val source = document
+        if (path != "/moods_and_genres" || navigation?.isActive == true) return
+        navigation = scope.launch {
+            try {
+                if (session.accountScope("main") != expected || owner != expected || document != source) return@launch
+                val args = org.json.JSONObject().put("token", token).put("title", title).put("document", source)
+                val accepted = session.control("main", "mood", args, Arguments) { it == "true" }
+                if (expected != lastOwner || !foreground || visiting) return@launch
+                if (accepted && history.lastOrNull() != path) history.addLast(path)
+                problem = if (accepted) "" else "Category changed. Reopen Moods to refresh."
+            } catch (_: ClientFailure) { problem = "Could not confirm the category. Check the website." }
+        }
+    }
+
     private fun move(destination: String, remember: Boolean = true) {
         if (!destination.startsWith("/") || destination.startsWith("//") || destination.contains('\\')) return
         val session = client ?: return
-        if (remember && path != destination) history.addLast(path)
+        if (remember && path != destination && history.lastOrNull() != path) history.addLast(path)
+        problem = ""
         path = destination
         navigation?.cancel()
         invalidateOwner()
@@ -533,7 +551,7 @@ class MainActivity : ComponentActivity() {
         val current = client
         if (current != null && owner != null && !accounts) {
             key(owner) {
-                Catalog(current, path, document, problem, { move(it) }, { play(it) }, ::visit, { accounts = true },
+                Catalog(current, path, document, problem, { move(it) }, ::chooseMood, { play(it) }, ::visit, { accounts = true },
                     transport, playing) {
                     val expected = owner ?: return@Catalog
                     scope.launch {
