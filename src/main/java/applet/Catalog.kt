@@ -506,10 +506,10 @@ private fun matchesSong(item: JSONObject, song: Track?): Boolean {
     return path.startsWith("/watch?") && Uri.parse(path).getQueryParameter("v") == song.id
 }
 
-@Composable internal fun Category(name: String, current: Boolean = false, action: () -> Unit) {
+@Composable internal fun Category(name: String, current: Boolean = false, onGradient: Boolean = false, action: () -> Unit) {
     Box(Modifier.heightIn(min = 48.dp).semantics { selected = current }.clickable(role = Role.Button,onClick = action),
         contentAlignment = Alignment.Center) {
-        Label(name,Modifier.background(if (current) ink else surface, RoundedCornerShape(10.dp))
+        Label(name,Modifier.background(if (current) ink else if (onGradient) line else surface, RoundedCornerShape(10.dp))
             .padding(horizontal = 14.dp,vertical = 8.dp),14,if (current) paper else ink, FontWeight.Medium)
     }
 }
@@ -536,13 +536,13 @@ private fun matchesSong(item: JSONObject, song: Track?): Boolean {
         items(picks) { song ->
             val current = matchesSong(song,active)
             val playable = song.optString("path").startsWith("/watch?")
-            val edge = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) 184.dp else 160.dp
+            val edge = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) 168.dp else 160.dp
             Column(Modifier.width(edge).clickable(onClickLabel = if (playable) "Play" else "Open") { select(song) }) {
                 Box {
                     artwork.Cover(song.optString("image"), Modifier.size(edge))
                     if (playable) Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp)
                         .background(Color.Black.copy(alpha = .74f), CircleShape), Alignment.Center) {
-                        if (current) Mark(Symbol.Playing, accent, 22) else Mark(Symbol.Play, Color.White, 20)
+                        if (current && active?.playing == true) Mark(Symbol.Playing, accent, 22) else Mark(Symbol.Play, Color.White, 20)
                     }
                 }
                 Row(Modifier.padding(top = 7.dp),verticalAlignment = Alignment.Top) {

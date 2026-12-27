@@ -918,6 +918,7 @@ class MainActivity : ComponentActivity() {
             if (owner != null) Action("Return to music") { accounts = false }
             if (playing) Action("Pause", action = ::stopPlayer)
             if (packageName.endsWith(".dev")) Action("Preview layout") { previewMusic(this@MainActivity) }
+            if (packageName.endsWith(".dev")) Action("Preview normal") { previewMusic(this@MainActivity, false) }
             Heading("Accounts")
             slots.indices.forEach { index ->
                 val detail = if (slots[index] in pending) " · Finish sign-in" else ""

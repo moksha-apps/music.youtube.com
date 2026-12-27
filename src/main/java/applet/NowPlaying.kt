@@ -38,12 +38,12 @@ import androidx.compose.ui.unit.dp
     command: (String) -> Unit, seek: (Long) -> Unit) {
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(Color(0xff28282e), paper, paper))).safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Tool(Symbol.Collapse, "Collapse player", press = collapse)
             Box(Modifier.weight(1f), Alignment.Center) {
                 if (song.mode.isNotBlank() && "audio" in song.controls && "video" in song.controls) {
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
-                        for (mode in listOf("audio","video")) Category(mode.replaceFirstChar { it.uppercase() },song.mode == mode) {
+                        for (mode in listOf("audio","video")) Category(mode.replaceFirstChar { it.uppercase() },song.mode == mode, onGradient = true) {
                             if (song.mode != mode) command(mode)
                         }
                     }

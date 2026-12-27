@@ -28,7 +28,7 @@ import org.json.JSONObject
     }
 }
 
-internal fun previewMusic(host: MainActivity) {
+internal fun previewMusic(host: MainActivity, large: Boolean = true) {
     val sample = ComponentDialog(host, android.R.style.Theme_Material_NoActionBar)
     val view = ComposeView(sample.context)
     fun render(name: String) {
@@ -47,7 +47,7 @@ internal fun previewMusic(host: MainActivity) {
     view.setContent {
         val density = androidx.compose.ui.platform.LocalDensity.current
         CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
-            androidx.compose.ui.unit.Density(density.density, 1.45f)) {
+            androidx.compose.ui.unit.Density(density.density, if (large) 1.45f else 1f)) {
         Themed(Night) {
             val artwork = remember { Artwork() }
             val rows = remember {
@@ -58,7 +58,7 @@ internal fun previewMusic(host: MainActivity) {
                 }
             }
             var expanded by remember { mutableStateOf(false) }
-            val song = Track("example1230","Night Crossing","North Quay",true,106,257,false,false,
+            val song = Track("example1230","Night Crossing","North Quay",large,106,257,false,false,
                 setOf("next","previous","audio","video"),"audio",listOf("Lyrics","Related"),60,false,"Repeat one","Shuffle on","sample:0")
             LaunchedEffect(expanded) { render(if (expanded) "playing" else "music") }
             if (expanded) PlayingScreen(artwork,song,"",{expanded=false},{},{},{},{})
