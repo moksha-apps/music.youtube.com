@@ -29,6 +29,7 @@ class Artwork {
         cache.get(address)?.let { return@withContext it }
         if (address.isBlank()) return@withContext null
         downloads.withPermit {
+            cache.get(address)?.let { return@withPermit it }
             val url = URL(address)
             if (url.protocol != "https" || url.port != -1 || url.userInfo != null ||
                 url.host !in setOf("lh3.googleusercontent.com", "yt3.googleusercontent.com", "i.ytimg.com", "i9.ytimg.com", "yt3.ggpht.com")) return@withPermit null

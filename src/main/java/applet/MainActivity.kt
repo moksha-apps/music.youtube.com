@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
                     when (event) {
                         is SessionSignal.Website -> {
                             visiting = event.visible
+                            if (visiting) catalogMemory = CatalogMemory()
                             if (event.context == "player") {
                                 if (visiting) {
                                     verifyPlayerReturn = true
@@ -385,6 +386,7 @@ class MainActivity : ComponentActivity() {
                         verifyPlayerReturn = false
                     }
                     if (lastOwner != null && lastOwner != key) {
+                        catalogMemory = CatalogMemory()
                         lastOwner = null
                         reloadHome()
                         return@launch
@@ -468,7 +470,10 @@ class MainActivity : ComponentActivity() {
     private fun move(destination: String, remember: Boolean = true) {
         if (!destination.startsWith("/") || destination.startsWith("//") || destination.contains('\\')) return
         val session = client ?: return
-        if (remember && path != destination && history.lastOrNull() != path) history.addLast(path)
+        if (remember && path != destination && history.lastOrNull() != path) {
+            if (history.size == 24) history.removeFirst()
+            history.addLast(path)
+        }
         problem = ""
         path = destination
         request?.cancel()
@@ -494,6 +499,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var playerRoot: FrameLayout
     private var transport: Transport? = null
     private var lastOwner: String? = null
+    private var catalogMemory = CatalogMemory()
     private var playerReady = false
     private var playing by mutableStateOf(false)
     private var request: Job? = null
@@ -589,6 +595,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         val retain = pausedOwner != null && playerReady && !visiting
         foreground = false
+        catalogMemory = CatalogMemory()
         invalidateOwner()
         val session = client
         request?.cancel()
@@ -618,7 +625,7 @@ class MainActivity : ComponentActivity() {
         val current = client
         if (current != null && owner != null && !accounts) {
             key(owner) {
-                Catalog(current, path, document, problem, { move(it) }, ::chooseMood, { play(it) }, ::visit, { accounts = true },
+                Catalog(current, catalogMemory, path, document, problem, { move(it) }, ::chooseMood, { play(it) }, ::visit, { accounts = true },
                     transport, playing, starting, { request?.cancel(); stopPlayer() }) {
                     val expected = owner ?: return@Catalog
                     scope.launch {

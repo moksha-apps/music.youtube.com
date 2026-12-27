@@ -9,7 +9,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -54,9 +54,21 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
     }
 }
 
-@Composable fun Catalog(session: Session, path: String, document: String, problem: String, navigate: (String) -> Unit, mood: (String, String) -> Unit, play: (String) -> Unit,
+// The activity owns this only while the same verified account browses native pages.
+class CatalogMemory {
+    val artwork = Artwork()
+    private val positions = LinkedHashMap<String, Pair<Int, Int>>()
+    fun position(path: String) = positions[path]
+    fun rememberPosition(path: String, index: Int, offset: Int) {
+        positions.remove(path)
+        positions[path] = index to offset
+        if (positions.size > 24) positions.remove(positions.keys.first())
+    }
+}
+
+@Composable fun Catalog(session: Session, memory: CatalogMemory, path: String, document: String, problem: String, navigate: (String) -> Unit, mood: (String, String) -> Unit, play: (String) -> Unit,
                         visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, starting: Boolean, cancelStart: () -> Unit, expand: () -> Unit) {
-    val artwork = remember { Artwork() }
+    val artwork = memory.artwork
     val library = path == "/library" || path in collections
     val heading = collections[path] ?: when (path) {
         "/library" -> "Library"
@@ -70,14 +82,27 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
     var message by remember(document, path) { mutableStateOf("Loading music…") }
     var term by remember(path) { mutableStateOf(path.toUri().getQueryParameter("q").orEmpty()) }
     var searching by remember { mutableStateOf(false) }
-    var queueOpen by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val pageScope = rememberCoroutineScope()
     val first = rows.firstOrNull()?.value
     val batch = first?.optInt("batch") ?: 0
     var paging by remember(document) { mutableStateOf(false) }
     var pageNotice by remember(document) { mutableStateOf("") }
-    LaunchedEffect(batch) { list.scrollToItem(0) }
+    val ready = first != null
+    LaunchedEffect(memory, path, batch, ready) {
+        if (!ready) return@LaunchedEffect
+        val restored = if (batch == 0) memory.position(path) else null
+        val index = restored?.first ?: 0
+        if (index < list.layoutInfo.totalItemsCount || index < rows.size) {
+            list.scrollToItem(index, restored?.second ?: 0)
+        } else list.scrollToItem(0)
+    }
+    DisposableEffect(memory, path, batch, ready) {
+        onDispose {
+            if (ready && batch == 0)
+                memory.rememberPosition(path, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+        }
+    }
     fun turn(direction: String) {
         if (paging || first == null) return
         val args = JSONObject().put("document", document).put("route", first.optString("route"))
@@ -97,18 +122,6 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                 }
             } catch (_: ClientFailure) { pageNotice = "Could not load more entries." }
             finally { paging = false }
-        }
-    }
-    val active = transport?.track
-    var options by remember(active?.id) { mutableStateOf(false) }
-    if (options && active != null && !active.pauseOnly) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { options = false }) {
-            PlaybackOptions(active, transport, { options = false }, { options = false; expand() })
-        }
-    }
-    if (queueOpen && active != null && !active.pauseOnly) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
-            UpNext(session, active.id, transport, { queueOpen = false }, { queueOpen = false; expand() })
         }
     }
     val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.activity.ComponentActivity
@@ -143,7 +156,10 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                             partial = !state.complete || state.total > rows.size
                             message = "Open the website to see this selection."
                         }
-                        is FeedState.Failed -> message = "Could not load music. Try the website."
+                        is FeedState.Failed -> {
+                            rows = emptyList()
+                            message = "Could not load music. Try the website."
+                        }
                         else -> rows = emptyList()
                     }
                 }
@@ -215,7 +231,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                 }
                 val section = item.optString("section")
                 if (section.isNotBlank() && rows.getOrNull(index - 1)?.value?.optString("section") != section)
-                    Label(section, Modifier.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
+                    Label(section, Modifier.semantics { heading() }.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
                 val target = item.getString("path")
                 if (target.startsWith("mood:")) {
                     val label = item.getString("title")
@@ -254,55 +270,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                 Action("More on YouTube Music", Modifier.fillMaxWidth(), action = visit)
             }
         }
-        val notice = transport?.error?.takeIf { it.isNotBlank() } ?: problem
-        if (notice.isNotBlank()) Label(notice, Modifier.padding(12.dp), color = accent)
-        if (starting) Action("Cancel playback start", Modifier.fillMaxWidth(), action = cancelStart)
-        else if (playing) {
-            val current = transport?.track
-            if (current != null) {
-                if (!current.pauseOnly) {
-                    Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())) {
-                        Action("Up next", tone = Tone.PLAIN) { queueOpen = true }
-                        Action("Controls", tone = Tone.PLAIN) { options = true }
-                        val modes = listOf("audio", "video")
-                        for (mode in modes.filter { current.mode.isNotBlank() && it in current.controls }) {
-                            Action(mode.replaceFirstChar { it.uppercase() }, Modifier.semantics { selected = current.mode == mode },
-                                tone = if (current.mode == mode) Tone.MAIN else Tone.PLAIN) {
-                                if (current.mode != mode) transport.command(mode)
-                            }
-                        }
-                        Action("Open player", tone = Tone.PLAIN, action = expand)
-                    }
-                }
-                Scrubber(current, transport)
-            }
-            Row(Modifier.fillMaxWidth().background(surface).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).clickable(onClick = expand).padding(vertical = 12.dp)) {
-                    Label(if (current?.ad == true) "Open ad controls" else current?.title?.ifBlank { null } ?: "Open player",
-                        lines = 1, weight = FontWeight.Bold)
-                    if (current != null && !current.pauseOnly) {
-                        Label(if (current.buffering) "Buffering…" else current.artist, size = 13, color = muted, lines = 1)
-
-                    }
-                }
-                if (current == null || current.pauseOnly) {
-                    Action("Pause", tone = Tone.PLAIN) { transport?.command("pause") }
-                } else {
-                    if ("rewind" in current.controls)
-                        Action("−10s", tone = Tone.PLAIN) { transport.command("rewind") }
-                    else if ("previous" in current.controls)
-                        Action("Prev", tone = Tone.PLAIN) { transport.command("previous") }
-                    Action(if (current.playing) "Pause" else "Play", tone = Tone.PLAIN) {
-                        transport.command(if (current.playing) "pause" else "play")
-                    }
-                    if ("forward" in current.controls)
-                        Action("+30s", tone = Tone.PLAIN) { transport.command("forward") }
-                    else if ("next" in current.controls)
-                        Action("Next", tone = Tone.PLAIN) { transport.command("next") }
-                }
-            }
-        }
+        PlayerStrip(session, transport, problem, starting, playing, cancelStart, expand)
         Row(Modifier.fillMaxWidth().background(card), horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Home" to "/", "Explore" to "/explore", "Library" to "/library").forEach { (label, destination) ->
                 val current = path == destination || (library && destination == "/library")
@@ -311,6 +279,75 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                 }
             }
             Action("Site", tone = Tone.PLAIN, action = visit)
+        }
+    }
+}
+
+
+@Composable private fun PlayerStrip(
+    session: Session, transport: Transport?, problem: String, starting: Boolean, playing: Boolean,
+    cancelStart: () -> Unit, expand: () -> Unit,
+) {
+    var queueOpen by remember { mutableStateOf(false) }
+    val active = transport?.track
+    var options by remember(active?.id) { mutableStateOf(false) }
+    if (options && active != null && !active.pauseOnly) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { options = false }) {
+            PlaybackOptions(active, transport, { options = false }, { options = false; expand() })
+        }
+    }
+    if (queueOpen && active != null && !active.pauseOnly) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
+            UpNext(session, active.id, transport, { queueOpen = false }, { queueOpen = false; expand() })
+        }
+    }
+    val notice = transport?.error?.takeIf { it.isNotBlank() } ?: problem
+    if (notice.isNotBlank()) Label(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(12.dp), color = accent)
+    if (starting) Action("Cancel playback start", Modifier.fillMaxWidth(), action = cancelStart)
+    else if (playing) {
+        val current = transport?.track
+        if (current != null) {
+            if (!current.pauseOnly) {
+                Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())) {
+                    Action("Up next", tone = Tone.PLAIN) { queueOpen = true }
+                    Action("Controls", tone = Tone.PLAIN) { options = true }
+                    val modes = listOf("audio", "video")
+                    for (mode in modes.filter { current.mode.isNotBlank() && it in current.controls }) {
+                        Action(mode.replaceFirstChar { it.uppercase() }, Modifier.semantics { selected = current.mode == mode },
+                            tone = if (current.mode == mode) Tone.MAIN else Tone.PLAIN) {
+                            if (current.mode != mode) transport.command(mode)
+                        }
+                    }
+                    Action("Open player", tone = Tone.PLAIN, action = expand)
+                }
+            }
+            Scrubber(current, transport)
+        }
+        Row(Modifier.fillMaxWidth().background(surface).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Open player", onClick = expand).padding(vertical = 12.dp)) {
+                Label(if (current?.ad == true) "Open ad controls" else current?.title?.ifBlank { null } ?: "Open player",
+                    lines = 1, weight = FontWeight.Bold)
+                if (current != null && !current.pauseOnly) {
+                    Label(if (current.buffering) "Buffering…" else current.artist, size = 13, color = muted, lines = 1)
+
+                }
+            }
+            if (current == null || current.pauseOnly) {
+                Action("Pause", tone = Tone.PLAIN) { transport?.command("pause") }
+            } else {
+                if ("rewind" in current.controls)
+                    Action("−10s", tone = Tone.PLAIN) { transport.command("rewind") }
+                else if ("previous" in current.controls)
+                    Action("Prev", tone = Tone.PLAIN) { transport.command("previous") }
+                Action(if (current.playing) "Pause" else "Play", tone = Tone.PLAIN) {
+                    transport.command(if (current.playing) "pause" else "play")
+                }
+                if ("forward" in current.controls)
+                    Action("+30s", tone = Tone.PLAIN) { transport.command("forward") }
+                else if ("next" in current.controls)
+                    Action("Next", tone = Tone.PLAIN) { transport.command("next") }
+            }
         }
     }
 }

@@ -23,3 +23,7 @@ See [site observations](site.md) and [plan](plan.md). Site means a visible hando
 Search for piano returned live items. One selection showed a 5:11 local media duration. The clock advanced from 0:18 to 0:55 across opening and closing Up next. Returning to Home stopped it at 1:07. Play resumed it, Library kept advancing to 1:27 and Home paused it again at 1:37. No independent acoustic check. The website showed No songs where the native collection showed Retry. Check both cases after the fix.
 
 Three idle native Home samples over 5.26, 5.23 and 5.27 seconds reported 57.0, 26.8 and 26.6 app CPU ms/s, with PSS 205482, 204194 and 196381 KiB. The earlier sign-in samples measure a different screen.
+
+## Samsung on 9081e60
+
+Revision 096bb20 left the selected item at zero. After waiting for the verified item, the same result advanced from 0:05 in Search to 0:20 on Home, 0:37 in Library and 0:57 back on Home. Native Pause changed to Play at 1:14. This single successful journey does not establish uninterrupted sound, behavior on slower connections or automatic transitions.
