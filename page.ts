@@ -116,6 +116,16 @@ function available(doc: Document) {
   return buttons;
 }
 
+function playerTabs(doc: Document) {
+  const tabs = new Map<string, HTMLElement>();
+  for (const node of doc.querySelectorAll<HTMLElement>('ytmusic-player-page [role="tab"]')) {
+    if (!node.getClientRects().length || node.closest('[hidden],[disabled],[aria-disabled=true]')) continue;
+    const name = clean(node);
+    if (['Lyrics', 'Related', 'Details', 'Comments'].includes(name)) tabs.set(name, node);
+  }
+  return tabs;
+}
+
 startAgent(definePageModule({
   readers: {
     principal: value(principal),
@@ -144,6 +154,18 @@ startAgent(definePageModule({
           if (!play || play.disabled || !play.getClientRects().length || play.closest('[hidden],[disabled]')) return false;
           blocked = false;
           play.click();
+          break;
+        }
+        case 'volume':
+          if (!Number.isInteger(args.percent) || args.percent < 0 || args.percent > 100) return false;
+          media.volume = args.percent / 100;
+          break;
+        case 'mute': media.muted = true; break;
+        case 'unmute': media.muted = false; break;
+        case 'tab': {
+          const tab = playerTabs(doc).get(args.tab);
+          if (!tab) return false;
+          if (tab.getAttribute('aria-selected') !== 'true') tab.click();
           break;
         }
         case 'seek':
@@ -193,7 +215,9 @@ startAgent(definePageModule({
       const bar = doc.querySelector('ytmusic-player-bar');
       const buttons = available(doc);
       const mode = ['audio', 'video'].find(name => buttons.get(name)?.getAttribute('aria-pressed') === 'true') ?? '';
-      const info = { controls: Array.from(buttons.keys()), mode, buffering: !media.paused && media.readyState < 3, id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
+      const info = { controls: Array.from(buttons.keys()), mode,
+        tabs: Array.from(playerTabs(doc).keys()), volume: Math.round(media.volume * 100), muted: media.muted,
+        buffering: !media.paused && media.readyState < 3, id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
         playing: !media.paused && !media.ended, position: Math.floor(media.currentTime || 0),
         duration: Number.isFinite(media.duration) ? Math.floor(media.duration) : 0, ad: !!doc.querySelector('.ad-showing') };
       const next = JSON.stringify(info);
@@ -207,7 +231,7 @@ startAgent(definePageModule({
       const second = Math.floor((event.target as HTMLMediaElement).currentTime);
       if (lastTick !== second) { lastTick = second; state(); }
     }, true);
-    for (const event of ['waiting','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
+    for (const event of ['volumechange','waiting','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
     let timer = 0;
     let last = '';
     const schedule = () => {

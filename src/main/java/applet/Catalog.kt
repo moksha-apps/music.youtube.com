@@ -17,6 +17,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.net.Uri
+import androidx.core.net.toUri
 import computer.nirvana.moksha.contracts.*
 import computer.nirvana.moksha.sdk.*
 import kotlinx.coroutines.CancellationException
@@ -62,10 +63,16 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
     }
     var rows by remember(path) { mutableStateOf<List<Item<JSONObject>>>(emptyList()) }
     var message by remember(path) { mutableStateOf("Loading music…") }
-    var term by remember(path) { mutableStateOf(Uri.parse(path).getQueryParameter("q").orEmpty()) }
+    var term by remember(path) { mutableStateOf(path.toUri().getQueryParameter("q").orEmpty()) }
     var searching by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
     val active = transport?.track
+    var options by remember(active?.id) { mutableStateOf(false) }
+    if (options && active != null && !active.ad) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { options = false }) {
+            PlaybackOptions(active, transport, { options = false }, { options = false; expand() })
+        }
+    }
     if (queueOpen && active != null && !active.ad) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
             UpNext(session, active.id, { queueOpen = false }, { queueOpen = false; expand() })
@@ -185,6 +192,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                 if (!current.ad) {
                     Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())) {
                         Action("Up next", tone = Tone.PLAIN) { queueOpen = true }
+                        Action("Controls", tone = Tone.PLAIN) { options = true }
                         val modes = listOf("audio", "video")
                         for (mode in modes.filter { current.mode.isNotBlank() && it in current.controls }) {
                             Action(mode.replaceFirstChar { it.uppercase() }, Modifier.semantics { selected = current.mode == mode },

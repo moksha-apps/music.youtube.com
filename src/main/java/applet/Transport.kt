@@ -22,7 +22,8 @@ private object Arguments : Codec<JSONObject> {
 
 data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
                  val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
-                 val controls: Set<String>, val mode: String)
+                 val controls: Set<String>, val mode: String, val tabs: List<String>,
+                 val volume: Int, val muted: Boolean)
 
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
@@ -89,9 +90,13 @@ class Transport(private val context: Context, private val browser: Session,
                             val buttons = data.optJSONArray("controls")
                             val controls = if (buttons == null) emptySet() else
                                 (0 until buttons.length()).map { buttons.optString(it) }.toSet()
+                            val labels = data.optJSONArray("tabs")
+                            val tabs = if (labels == null) emptyList() else
+                                (0 until labels.length()).map { labels.optString(it) }
                             val next = Track(data.getString("id"), data.optString("title"), data.optString("artist"),
                                 data.optBoolean("playing"), data.optLong("position"), data.optLong("duration"), data.optBoolean("ad"),
-                                data.optBoolean("buffering"), controls, data.optString("mode"))
+                                data.optBoolean("buffering"), controls, data.optString("mode"), tabs,
+                                data.optInt("volume", 100).coerceIn(0, 100), data.optBoolean("muted"))
                             if (next != track) update(next, token)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
@@ -102,7 +107,8 @@ class Transport(private val context: Context, private val browser: Session,
         }
     }
 
-    fun command(action: String, seconds: Long = 0) {
+    fun command(action: String, seconds: Long = 0, percent: Int? = null,
+                tab: String? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             starting?.cancel()
             val token = generation
@@ -126,9 +132,12 @@ class Transport(private val context: Context, private val browser: Session,
                 if (browser.accountScope("player") != expected || currentOwner() != expected ||
                     token != generation || track?.id != item.id) return@launch
                 val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
+                if (percent != null) args.put("percent", percent)
+                if (tab != null) args.put("tab", tab)
                 val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
                 if (token != generation || track?.id != item.id) return@launch
                 error = if (accepted) "" else "Use the site player for this control."
+                if (accepted) onAccepted?.invoke()
                 if (action == "play" && accepted) {
                     delay(2500)
                     val live = track
