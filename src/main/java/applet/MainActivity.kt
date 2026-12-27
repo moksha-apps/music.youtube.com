@@ -151,15 +151,23 @@ class MainActivity : ComponentActivity() {
     private var binding: Job? = null
     private var document by mutableStateOf("")
     private var loading by mutableStateOf(false)
+    private var pageFailed by mutableStateOf(false)
     private var problem by mutableStateOf("")
     private var stop: Job? = null
 
-    private suspend fun Session.documentKey(context: String): String? = try {
+    private suspend fun Session.documentKey(context: String, previous: String? = null): String? = try {
         val feed = if (context == "main") "browseDocument" else "playerDocument"
         val query = Query(context, feed, emptyMap(), "memory", listOf("value"), "memory")
         withTimeoutOrNull(2300) {
             observeObjects(query, Bounds(0, 1)).use { watch ->
-                val reply = watch.states.first { it !is FeedState.Loading }
+                val reply = watch.states.first { state ->
+                    when (state) {
+                        is FeedState.Rows -> !state.cached && state.items.firstOrNull()?.value
+                            ?.optString("value")?.let { it.length == 36 && it != previous } == true
+                        FeedState.Loading -> false
+                        else -> true
+                    }
+                }
                 if (reply is FeedState.Rows && !reply.cached)
                     reply.items.firstOrNull()?.value?.optString("value")?.takeIf { it.length == 36 }
                 else null
@@ -175,8 +183,8 @@ class MainActivity : ComponentActivity() {
         } ?: return false
         if (!loadPath(context, target)) return false
         return withTimeoutOrNull(15000) {
-            var key = documentKey(context)
-            while (key == null || key == before) { delay(250); key = documentKey(context) }
+            var key = documentKey(context, before)
+            while (key == null) { delay(250); key = documentKey(context, before) }
             if (context == "main") document = key
             true
         } == true
@@ -347,6 +355,7 @@ class MainActivity : ComponentActivity() {
                         prefs.edit().putStringSet("pending", pending).apply()
                     }
                     checking = false
+                    pageFailed = false
                     owner = key
                     if (playing && playerReady) bindPlayer(key)
                     status = if (flushed) "Signed in" else "Signed in for this session"
@@ -376,12 +385,14 @@ class MainActivity : ComponentActivity() {
         path = destination
         navigation?.cancel()
         invalidateOwner()
+        pageFailed = false
         loading = true
         navigation = scope.launch {
             try {
                 if (!session.replacePage("main", destination)) {
                     stopPlayer()
-                    status = "Could not confirm this page. Open the site to retry."
+                    pageFailed = true
+                    status = "This page took too long to load. Reload Home or open the website."
                     return@launch
                 }
                 loading = false
@@ -497,7 +508,7 @@ class MainActivity : ComponentActivity() {
                         try {
                             if (current.accountScope("player") == expected && owner == expected)
                                 current.showWebsite("player")
-                        } catch (_: ClientFailure) { playing = false }
+                        } catch (_: ClientFailure) { stopPlayer() }
                     }
                 }
             }
@@ -531,7 +542,7 @@ class MainActivity : ComponentActivity() {
             } else Action("Remove this profile", tone = Tone.PLAIN, enabled = mounted) { confirmingRemoval = true }
             Label("Each profile keeps its own Google sign-in. Choose a YouTube channel from the site's account menu.",
                 color = muted, size = 14)
-            Action(if (mounted) "Check sign-in" else "Reconnect", tone = Tone.PLAIN) {
+            Action(if (!mounted) "Reconnect" else if (pageFailed) "Check page again" else "Check sign-in", tone = Tone.PLAIN) {
                 if (mounted) checkOwner() else recreate()
             }
         }
