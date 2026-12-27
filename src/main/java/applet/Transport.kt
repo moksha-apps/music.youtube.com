@@ -64,6 +64,9 @@ class Transport(private val context: Context, private val browser: Session,
     }
 
     fun pauseOnly() {
+        // Navigation, owner verification and feed binding can request the same
+        // metadata-free session in succession. Keep Stop available between them.
+        if (owner == null && watch == null && track == null && media != null) return
         clear()
         val token = generation
         media = MediaSession(context, "Music").apply {
