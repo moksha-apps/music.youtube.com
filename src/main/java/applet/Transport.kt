@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.*
 import computer.nirvana.moksha.client.Codec
+import computer.nirvana.moksha.client.ClientFailure
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
 import computer.nirvana.moksha.sdk.*
@@ -24,7 +25,8 @@ data class Track(val id: String, val title: String, val artist: String, val play
                  val controls: Set<String>, val mode: String)
 
 class Transport(private val context: Context, private val browser: Session,
-                private val scope: CoroutineScope, private val currentOwner: () -> String?) {
+                private val scope: CoroutineScope, private val interrupt: () -> Unit,
+                private val currentOwner: () -> String?) {
     var track by mutableStateOf<Track?>(null)
         private set
     var error by mutableStateOf("")
@@ -52,8 +54,23 @@ class Transport(private val context: Context, private val browser: Session,
         media = null
     }
 
-    fun observe(expected: String) {
+    fun pauseOnly() {
         clear()
+        val token = generation
+        media = MediaSession(context, "Music").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPause() { if (generation == token) interrupt() }
+                override fun onStop() = onPause()
+            })
+            setPlaybackState(PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+                .setState(PlaybackState.STATE_CONNECTING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f).build())
+            isActive = true
+        }
+    }
+
+    fun observe(expected: String, bound: () -> Unit) {
+        pauseOnly()
         val token = generation
         owner = expected
         watch = scope.launch {
@@ -64,7 +81,11 @@ class Transport(private val context: Context, private val browser: Session,
                     subscription.states.collect { state ->
                         if (token != generation || currentOwner() != expected) return@collect
                         if (state is FeedState.Rows && !state.cached) {
-                            val data = state.items.firstOrNull()?.value ?: return@collect
+                            val data = state.items.firstOrNull()?.value
+                            if (data == null) {
+                                interrupt()
+                                return@collect
+                            }
                             val buttons = data.optJSONArray("controls")
                             val controls = if (buttons == null) emptySet() else
                                 (0 until buttons.length()).map { buttons.optString(it) }.toSet()
@@ -72,21 +93,34 @@ class Transport(private val context: Context, private val browser: Session,
                                 data.optBoolean("playing"), data.optLong("position"), data.optLong("duration"), data.optBoolean("ad"),
                                 data.optBoolean("buffering"), controls, data.optString("mode"))
                             if (next != track) update(next, token)
-                        } else if (state is FeedState.Closed || state is FeedState.Failed) clear()
+                            bound()
+                        } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
                     }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { if (token == generation) clear() }
+            catch (_: Exception) { if (token == generation) interrupt() }
         }
     }
 
     fun command(action: String, seconds: Long = 0) {
+        if (action == "pause") {
+            starting?.cancel()
+            val token = generation
+            scope.launch {
+                val paused = withTimeoutOrNull(1200) {
+                    try {
+                        browser.control("player", "transport", JSONObject().put("action", "pause"), Arguments) { it == "true" }
+                    } catch (_: ClientFailure) { false }
+                }
+                if (token == generation && paused != true) interrupt()
+            }
+            return
+        }
         val expected = owner ?: return
         val item = track ?: return
         val token = generation
         if (item.ad || currentOwner() != expected) return
         if (action == "play" && (item.playing || starting?.isActive == true)) return
-        if (action == "pause") starting?.cancel()
         val operation = scope.launch {
             try {
                 if (browser.accountScope("player") != expected || currentOwner() != expected ||
@@ -128,7 +162,7 @@ class Transport(private val context: Context, private val browser: Session,
                     if (generation == token && track?.id == next.id) command(action, position)
                 }
                 override fun onPlay() = send("play")
-                override fun onPause() = send("pause")
+                override fun onPause() { if (generation == token) command("pause") }
                 override fun onSkipToNext() = send("next")
                 override fun onSkipToPrevious() = send("previous")
                 override fun onRewind() = send("rewind")

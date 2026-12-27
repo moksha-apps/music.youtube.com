@@ -115,20 +115,25 @@ startAgent(definePageModule({
   },
   controls: {
     pause: (_, doc) => { blocked = true; return pause(doc); },
-    transport: (args, doc) => {
+    transport: async (args, doc) => {
+      if (args.action === 'pause') return pause(doc);
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = new URL(location.href).searchParams.get('v');
       if (!id || !media || !principal() || id !== args.id || doc.querySelector('.ad-showing')) return false;
       switch (args.action) {
         case 'play': {
           if (!media.paused) return true;
+          if (media.played.length > 0) {
+            blocked = false;
+            try { await media.play(); } catch { return false; }
+            return !media.paused;
+          }
           const play = doc.querySelector<HTMLButtonElement>('ytmusic-player-bar #play-pause-button button');
           if (!play || play.disabled || !play.getClientRects().length || play.closest('[hidden],[disabled]')) return false;
           blocked = false;
           play.click();
           break;
         }
-        case 'pause': media.pause(); break;
         case 'seek':
           if (!Number.isFinite(args.seconds) || !Number.isFinite(media.duration)) return false;
           media.currentTime = Math.max(0, Math.min(media.duration, args.seconds));
@@ -164,7 +169,15 @@ startAgent(definePageModule({
     const state = () => {
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = new URL(location.href).searchParams.get('v');
-      if (!media || !id || !principal()) return;
+      if (!media || !id || !principal()) {
+        if (lastState) {
+          lastState = '';
+          lastQueue = '';
+          page.feed('playback').publish([], {complete: true});
+          page.feed('queue').publish([], {complete: true});
+        }
+        return;
+      }
       const bar = doc.querySelector('ytmusic-player-bar');
       const buttons = available(doc);
       const mode = ['audio', 'video'].find(name => buttons.get(name)?.getAttribute('aria-pressed') === 'true') ?? '';
@@ -189,6 +202,7 @@ startAgent(definePageModule({
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
+        if (lastState) state();
         if (!principal()) { last = ''; return; }
         if (location.pathname === '/watch') { state(); queue(); return; }
         const rows = catalog(doc);
@@ -203,7 +217,7 @@ startAgent(definePageModule({
     observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','disabled','selected'] });
     schedule();
     window.setTimeout(schedule, 1500);
-    page.onDocument(schedule);
+    page.onDocument(() => { state(); schedule(); });
     doc.addEventListener('pointerdown', e => {
       if (e.isTrusted && !doc.hidden) blocked = false;
     }, true);

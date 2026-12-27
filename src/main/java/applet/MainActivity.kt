@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = slots[selected])
                 client = session
-                transport = Transport(this@MainActivity, session, scope) { owner }
+                transport = Transport(this@MainActivity, session, scope, ::stopPlayer) { owner }
                 session.onSignal { event ->
                     when (event) {
                         is SessionSignal.Website -> {
@@ -119,15 +119,17 @@ class MainActivity : ComponentActivity() {
                             }
                             invalidateOwner()
                             if (!visiting) {
-                                if (event.context == "player") checkOwner()
-                                else scope.launch {
+                                if (event.context == "player") {
+                                    if (!playing) stopPlayer()
+                                    checkOwner()
+                                } else scope.launch {
                                     session.silence("main")
                                     checkOwner()
                                 }
                             }
                         }
                         is SessionSignal.Account -> if (!event.verified && event.context == "player") {
-                            transport?.clear()
+                            guardPlayback()
                             owner?.let { bindPlayer(it) }
                         } else if (!event.verified && event.context == "main") {
                             invalidateOwner()
@@ -190,7 +192,27 @@ class MainActivity : ComponentActivity() {
         false
     } == true
 
+    private var proofDeadline: Job? = null
+
+    private fun guardPlayback() {
+        if (!playing || visiting || !foreground) {
+            proofDeadline?.cancel()
+            proofDeadline = null
+            transport?.clear()
+            return
+        }
+        transport?.pauseOnly()
+        if (proofDeadline?.isActive == true) return
+        proofDeadline = scope.launch {
+            delay(4500)
+            val session = client ?: return@launch
+            if (!session.silence("player")) stopPlayer()
+        }
+    }
+
     private fun stopPlayer() {
+        proofDeadline?.cancel()
+        proofDeadline = null
         binding?.cancel()
         transport?.clear()
         playing = false
@@ -214,7 +236,10 @@ class MainActivity : ComponentActivity() {
                 val confirmed = try { session.accountScope("player") } catch (_: ClientFailure) { null }
                 if (!foreground || visiting || owner != expected) return@launch
                 if (confirmed == expected) {
-                    transport?.observe(expected)
+                    transport?.observe(expected) {
+                        proofDeadline?.cancel()
+                        proofDeadline = null
+                    }
                     return@launch
                 }
                 if (confirmed != null) { stopPlayer(); return@launch }
@@ -277,7 +302,7 @@ class MainActivity : ComponentActivity() {
         proof?.cancel()
         checking = false
         binding?.cancel()
-        transport?.clear()
+        guardPlayback()
         owner = null
         status = "Open YouTube Music to sign in or choose a channel."
     }
@@ -311,8 +336,7 @@ class MainActivity : ComponentActivity() {
                     if (lastOwner != null && lastOwner != key) {
                         history.clear()
                         path = "/"
-                        playing = false
-                        if (playerReady) runCatching { session.place("player", PagePlace.COVERED); session.control("player", "pause", Unit, Empty) { it == "true" } }
+                        stopPlayer()
                         ensureActive()
                     }
                     lastOwner = key
@@ -390,15 +414,24 @@ class MainActivity : ComponentActivity() {
                     session.mount("player", playerRoot, cover, Night.paper.toArgb(), SiteOptions(autoplay = true)) { problem = "Player unavailable. Try again."; stopPlayer() }
                     playerReady = true
                 }
+                if (!foreground || owner != expected || session.accountScope("main") != expected) return@launch
+                if (!foreground || visiting || owner != expected) return@launch
+                if (!session.place("player", PagePlace.PICTURE)) return@launch
                 if (!session.replacePage("player", destination)) return@launch
                 repeat(16) {
                     delay(500)
                     if (!foreground || expected != owner) return@launch
                     if (session.accountScope("player") == expected && session.accountScope("main") == expected) {
-                        if (session.place("player", PagePlace.PICTURE)) {
-                            playing = true
-                            opened = session.showWebsite("player")
+                        if (!foreground || visiting || owner != expected) return@launch
+                        playing = true
+                        problem = ""
+                        guardPlayback()
+                        bindPlayer(expected)
+                        val running = withTimeoutOrNull(1800) {
+                            snapshotFlow { transport?.track }.first { it?.playing == true }
                         }
+                        if (!foreground || visiting || !playing || owner != expected) return@launch
+                        opened = if (running != null && !running.ad) true else session.showWebsite("player")
                         return@launch
                     }
                 }
@@ -447,7 +480,11 @@ class MainActivity : ComponentActivity() {
 
     @Composable private fun Dashboard() {
         if (loading || (checking && owner == null && !accounts)) {
-            Box(Modifier.fillMaxSize().background(paper), Alignment.Center) { Label("Loading music…") }
+            Column(Modifier.fillMaxSize().background(paper), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                Label("Loading music…")
+                if (playing) Action("Pause", tone = Tone.MAIN, action = ::stopPlayer)
+            }
             return
         }
         val current = client
@@ -478,6 +515,7 @@ class MainActivity : ComponentActivity() {
             if (mounted && owner == null && slots[selected] !in pending)
                 Action("Reload Home", Modifier.fillMaxWidth()) { reloadHome() }
             if (owner != null) Action("Return to music") { accounts = false }
+            if (playing) Action("Pause", action = ::stopPlayer)
             Heading("Accounts")
             slots.indices.forEach { index ->
                 val detail = if (slots[index] in pending) " · Finish sign-in" else ""
