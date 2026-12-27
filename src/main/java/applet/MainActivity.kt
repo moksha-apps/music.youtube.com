@@ -261,8 +261,10 @@ class MainActivity : ComponentActivity() {
                     // Both pages now prove the same owner. A delayed first row is a
                     // separate failure from a lost account and gets its own deadline.
                     proofDeadline?.cancel()
-                    proofDeadline = scope.launch {
+                    // play() owns the initial row deadline and website fallback.
+                    proofDeadline = if (starting) null else scope.launch {
                         delay(3500)
+                        problem = "Player status unavailable. Try the website."
                         stopPlayer()
                     }
                     transport?.observe(expected) {
@@ -393,7 +395,7 @@ class MainActivity : ComponentActivity() {
                     }
                     val needsFlush = lastOwner == null || slots[selected] in pending
                     lastOwner = key
-                    val verifiedDocument = arrival ?: session.documentKey("main") ?: return@repeat
+                    val verifiedDocument = arrival?.takeIf { attempt == 0 } ?: session.documentKey("main") ?: return@repeat
                     ensureActive()
                     document = verifiedDocument
                     if (restorePaused && pausedOwner == key) {

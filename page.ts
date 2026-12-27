@@ -3,6 +3,7 @@ import { definePageModule, feed, startAgent, value } from '@moksha/page';
 const documentKey = crypto.randomUUID();
 // A new watch document has no verified native playback request yet.
 let blocked = true;
+let refreshQueue: (() => void) | undefined;
 const origin = 'https://music.youtube.com';
 type Config = { ytcfg?: { get(key: string): unknown } };
 let pending: string | undefined;
@@ -271,6 +272,7 @@ startAgent(definePageModule({
           try { await media.play(); } catch { blocked = true; return false; }
           return !blocked && !media.paused;
         }
+        case 'refreshQueue': refreshQueue?.(); break;
         case 'queuePlay':
         case 'queueMenu': {
           if (!Number.isInteger(args.index) || args.index < 0 || args.index >= 100) return false;
@@ -307,6 +309,10 @@ startAgent(definePageModule({
           if (args.action === 'shuffle' || args.action === 'repeat') {
             if (!args.label || button.getAttribute('aria-label') !== args.label) return false;
           } else if (button.getAttribute('aria-pressed') === 'true') return false;
+          if (args.action === 'next' || args.action === 'previous') {
+            if (doc.hidden) return false;
+            blocked = false;
+          }
           button.click();
         }
       }
@@ -317,7 +323,7 @@ startAgent(definePageModule({
     const doc = page.document;
     let lastState = '';
     let lastQueue = '';
-    const queue = () => {
+    refreshQueue = () => {
       const id = activeItem(doc);
       if (!id || !principal()) return;
       const items = doc.querySelectorAll('ytmusic-player-queue-item');
@@ -380,7 +386,7 @@ startAgent(definePageModule({
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
-        if (lastState || activeItem(doc)) { state(); queue(); }
+        if (lastState || activeItem(doc)) state();
         if (!principal()) { last = ''; return; }
         if (location.pathname === '/watch') return;
         const rows = catalog(doc);
@@ -396,7 +402,7 @@ startAgent(definePageModule({
     observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','aria-label','disabled','selected'] });
     schedule();
     window.setTimeout(schedule, 1500);
-    page.onDocument(() => { state(); queue(); schedule(); });
+    page.onDocument(() => { lastQueue = ''; state(); schedule(); });
     doc.addEventListener('pointerdown', e => {
       if (e.isTrusted && !doc.hidden) blocked = false;
     }, true);

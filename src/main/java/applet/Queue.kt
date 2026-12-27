@@ -31,6 +31,17 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { rows = emptyList() }
     }
+    // Only inspect queue rows while this item’s sheet is visible.
+    LaunchedEffect(session, id) {
+        val args = JSONObject().put("action", "refreshQueue").put("id", id)
+        while (true) {
+            try {
+                session.control("player", "transport", args, Arguments) { it == "true" }
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { rows = emptyList() }
+            kotlinx.coroutines.delay(1500)
+        }
+    }
     Column(Modifier.fillMaxWidth().fillMaxHeight(.76f).background(paper, RoundedCornerShape(24.dp)).padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Label("Up next", Modifier.weight(1f), 22, weight = FontWeight.Bold)
