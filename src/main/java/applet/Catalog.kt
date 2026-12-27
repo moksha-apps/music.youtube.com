@@ -1,6 +1,10 @@
 package applet
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.BasicTextField
@@ -268,6 +272,10 @@ class CatalogMemory {
                 Label("No matches on this page", Modifier.padding(vertical = 16.dp), color = muted)
                 Action("Show all") { filter = ""; filtering = false }
             }
+            if (path == "/" && batch == 0 && shown.size >= 3) item(key = "featured") {
+                val picks = shown.map { it.value }.filter { it.optString("path").startsWith("/watch?") && it.optString("image").isNotBlank() }.take(8)
+                if (picks.size >= 3) Highlights(artwork, picks) { play(it.getString("path")) }
+            }
             itemsIndexed(shown, key = { _, row -> row.id }) { index, entry ->
                 val item = entry.value
                 if (entry.id == "empty-songs") {
@@ -341,14 +349,18 @@ class CatalogMemory {
 }
 
 @Composable internal fun MusicTabs(path: String, navigate: (String) -> Unit, visit: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth().background(card), horizontalArrangement = Arrangement.SpaceEvenly) {
-        listOf("Home" to "/", "Explore" to "/explore", "Library" to "/library").forEach { (label, destination) ->
-            val current = path == destination || (destination == "/library" && path.startsWith("/library/"))
-            Action(label, Modifier.semantics { selected = current }, tone = if (current) Tone.MAIN else Tone.PLAIN) {
-                if (path != destination) navigate(destination)
+    Row(Modifier.fillMaxWidth().background(paper).padding(vertical = 4.dp)) {
+        for ((icon, route) in listOf(Symbol.Home to "/", Symbol.Explore to "/explore", Symbol.Library to "/library")) {
+            val active = route == path || route == "/library" && path.startsWith("/library/")
+            val color = if (active) ink else muted
+            Column(Modifier.weight(1f).semantics { selected = active }
+                .clickable(role = Role.Tab) { if (path != route) navigate(route) }
+                .padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Mark(icon, if (active) accent else color, 22)
+                Label(icon.name, Modifier.padding(top = 3.dp), 12, color, weight = FontWeight.Medium)
             }
         }
-        Action("Site", tone = Tone.PLAIN, enabled = visit != null) { visit?.invoke() }
+        if (visit != null) Tool(Symbol.Site, "Open website", tint = muted, press = visit)
     }
 }
 
@@ -357,72 +369,40 @@ class CatalogMemory {
     cancelStart: () -> Unit, expand: () -> Unit,
 ) {
     var queueOpen by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
     val active = transport?.track
     var options by remember(active?.id) { mutableStateOf(false) }
-    if (options && active != null && !active.pauseOnly) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { options = false }) {
-            PlaybackOptions(active, transport, { options = false }, { options = false; expand() })
-        }
-    }
-    if (queueOpen && active != null && !active.pauseOnly) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
-            UpNext(session, active.id, transport, { queueOpen = false }, { queueOpen = false; expand() })
-        }
-    }
     val notice = transport?.error?.takeIf { it.isNotBlank() } ?: problem
     if (notice.isNotBlank()) Label(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(12.dp), color = accent)
-    if (starting) Action("Cancel playback start", Modifier.fillMaxWidth(), action = cancelStart)
-    else if (playing) {
-        val current = transport?.track
-        if (current != null) {
-            if (!current.pauseOnly) {
-                Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())) {
-                    Action("Up next", tone = Tone.PLAIN) { queueOpen = true }
-                    Action("Controls", tone = Tone.PLAIN) { options = true }
-                    val modes = listOf("audio", "video")
-                    for (mode in modes.filter { current.mode.isNotBlank() && it in current.controls }) {
-                        Action(mode.replaceFirstChar { it.uppercase() }, Modifier.semantics { selected = current.mode == mode },
-                            tone = if (current.mode == mode) Tone.MAIN else Tone.PLAIN) {
-                            if (current.mode != mode) transport.command(mode)
-                        }
-                    }
-                    Action("Open player", tone = Tone.PLAIN, action = expand)
-                }
-            }
-            Scrubber(current, transport)
+    if (starting) {
+        Row(Modifier.fillMaxWidth().background(card).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label("Starting playback…", Modifier.weight(1f))
+            Action("Cancel", tone = Tone.PLAIN, action = cancelStart)
         }
-        Row(Modifier.fillMaxWidth().background(surface).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (current != null && !current.pauseOnly && current.image.isNotBlank() &&
-                androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 400) {
-                artwork.Cover(current.image)
-                Spacer(Modifier.width(8.dp))
-            }
-            Column(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Open player", onClick = expand).padding(vertical = 12.dp)) {
-                Label(if (current?.ad == true) "Open ad controls" else current?.title?.ifBlank { null } ?: "Open player",
-                    lines = 1, weight = FontWeight.Bold)
-                if (current != null && !current.pauseOnly) {
-                    Label(if (current.buffering) "Buffering…" else current.artist, size = 13, color = muted, lines = 1)
-
-                }
-            }
-            if (current == null || current.pauseOnly) {
-                Action("Pause", tone = Tone.PLAIN) { transport?.command("pause") }
-            } else {
-                if ("rewind" in current.controls)
-                    Action("−10s", tone = Tone.PLAIN) { transport.command("rewind") }
-                else if ("previous" in current.controls)
-                    Action("Prev", tone = Tone.PLAIN) { transport.command("previous") }
-                Action(if (current.playing) "Pause" else "Play", tone = Tone.PLAIN) {
-                    transport.command(if (current.playing) "pause" else "play")
-                }
-                if ("forward" in current.controls)
-                    Action("+30s", tone = Tone.PLAIN) { transport.command("forward") }
-                else if ("next" in current.controls)
-                    Action("Next", tone = Tone.PLAIN) { transport.command("next") }
-            }
+    } else if (playing && active != null && !active.pauseOnly) {
+        CompactPlayer(artwork, active, { expanded = true }, { queueOpen = true }) {
+            transport.command(if (active.playing) "pause" else "play")
         }
-    }
+        if (expanded) androidx.compose.ui.window.Dialog(onDismissRequest = { expanded = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false)) {
+            PlayingScreen(artwork, active, notice, { expanded = false }, { queueOpen = true }, { options = true },
+                { expanded = false; expand() }, { transport.command(it) },
+                { if (transport.track?.id == active.id) transport.command("seek", it) },
+                { tab -> transport.command("tab", tab = tab, onAccepted = { expanded = false; expand() }) })
+        }
+        if (options) androidx.compose.ui.window.Dialog(onDismissRequest = { options = false }) {
+            PlaybackOptions(active, transport, { options = false }, { options = false; expanded = false; expand() })
+        }
+        if (queueOpen) androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
+            UpNext(session, active.id, transport, { queueOpen = false }, { queueOpen = false; expanded = false; expand() })
+        }
+    } else if (playing) {
+        Row(Modifier.fillMaxWidth().background(card).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Action(if (active?.ad == true) "Ad controls on website" else "Open website player", Modifier.weight(1f), action = expand)
+            Action("Stop", tone = Tone.PLAIN, action = cancelStart)
+        }
+    } else LaunchedEffect(Unit) { expanded = false; queueOpen = false; options = false }
 }
 
 @Composable private fun ShareLink(session: Session, canShare: (String?) -> Boolean, address: String, activity: androidx.activity.ComponentActivity) {
@@ -455,9 +435,14 @@ class CatalogMemory {
 
 @Composable internal fun MusicHeader(heading: String, accounts: () -> Unit, search: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label(heading, Modifier.weight(1f), if (heading.length > 9) 18 else 26, weight = FontWeight.Bold, lines = 2)
-        Action("Search", tone = Tone.PLAIN) { search() }
-        Action("Accounts", tone = Tone.PLAIN, action = accounts)
+        Box(Modifier.size(30.dp).background(Color(0xffff2244), CircleShape), Alignment.Center) {
+            Box(Modifier.size(21.dp).border(1.dp,Color.White,CircleShape), Alignment.Center) {
+                Mark(Symbol.Play, Color.White, 14)
+            }
+        }
+        Label(heading, Modifier.weight(1f).padding(start = 9.dp), if (heading.length > 9) 19 else 25, weight = FontWeight.Bold, lines = 2)
+        Tool(Symbol.Search, press = search)
+        Tool(Symbol.Accounts, press = accounts)
     }
 }
 
@@ -468,7 +453,7 @@ class CatalogMemory {
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Label(item.optString("title"), weight = FontWeight.SemiBold, lines = 2)
             val detail = item.optString("subtitle")
-            Label(listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · "),
+            Label(if (kind == "Play") detail.ifBlank { "Song" } else listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · "),
                 size = 13, color = muted, lines = 1)
         }
         if (links) {
@@ -480,7 +465,24 @@ class CatalogMemory {
                 }
                 .clickable(role = Role.Button) { toggle() }.padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center) {
-                Label(if (expanded) "Hide links" else "Links", color = accent, weight = FontWeight.Medium)
+                Mark(if (expanded) Symbol.Collapse else Symbol.More)
+            }
+        }
+    }
+}
+
+@Composable internal fun Highlights(artwork: Artwork, picks: List<JSONObject>, select: (JSONObject) -> Unit) {
+    Label("Listen now", Modifier.semantics { heading() }.padding(bottom = 12.dp), 23, weight = FontWeight.Bold)
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(picks) { song ->
+            Column(Modifier.width(154.dp).clickable(onClickLabel = "Play") { select(song) }) {
+                Box {
+                    artwork.Cover(song.optString("image"), Modifier.size(154.dp))
+                    Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp)
+                        .background(Color.Black.copy(alpha = .74f), CircleShape), Alignment.Center) { Mark(Symbol.Play, Color.White, 20) }
+                }
+                Label(song.optString("title"), Modifier.padding(top = 7.dp), 15, weight = FontWeight.SemiBold, lines = 2)
+                Label(song.optString("subtitle"), size = 13, color = muted, lines = 1)
             }
         }
     }

@@ -385,7 +385,7 @@ class MainActivity : ComponentActivity() {
                     // Both pages now prove the same owner. A delayed first row is a
                     // separate failure from a lost account and gets its own deadline.
                     proofDeadline?.cancel()
-                    // play() owns the initial row deadline and website fallback.
+                    // play() owns the initial row deadline and ad handoff.
                     proofDeadline = if (starting) null else scope.launch {
                         delay(3500)
                         problem = "Player status unavailable. Try the website."
@@ -394,6 +394,7 @@ class MainActivity : ComponentActivity() {
                     transport?.observe(expected) {
                         proofDeadline?.cancel()
                         proofDeadline = null
+                        if (transport?.track != null && problem.startsWith("Waiting for the player.")) problem = ""
                         if (transport?.track?.playing == true && problem == "Playback paused while checking the account.") problem = ""
                     }
                     return@launch
@@ -707,7 +708,12 @@ class MainActivity : ComponentActivity() {
                             snapshotFlow { transport?.track }.first { it?.playing == true }
                         }
                         if (!foreground || visiting || !playing || owner != expected) return@launch
-                        opened = if (running != null && !running.ad) true else session.showWebsite("player")
+                        // A slow clock is not consent to leave the app. Keep the guarded
+                        // player mounted and offer the website explicitly if interaction is needed.
+                        opened = if (running?.ad == true || transport?.track?.ad == true)
+                            session.showWebsite("player") else true
+                        if (running == null && transport?.track == null)
+                            problem = "Waiting for the player. You can stop or open the website."
                         return@launch
                     }
                 }
@@ -869,7 +875,7 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.fillMaxSize()) {
                             Label("YouTube Music", Modifier.padding(16.dp), 22, weight = FontWeight.Bold)
                             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                Label("Loading music…")
+                                Label(if (checking) "Checking your profile…" else "Loading music…")
                             }
                             if (playing) Action("Pause", Modifier.fillMaxWidth(), tone = Tone.MAIN) { transport?.command("pause") }
                         }

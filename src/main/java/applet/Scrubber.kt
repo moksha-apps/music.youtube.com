@@ -21,16 +21,20 @@ private fun timestamp(seconds: Long): String {
 }
 
 @Composable fun Scrubber(track: Track, player: Transport) {
+    Timeline(track) { second -> if (player.track?.id == track.id) player.command("seek", second) }
+}
+
+@Composable internal fun Timeline(track: Track, commit: (Long) -> Unit) {
     val length = track.duration
     if (length <= 0 || track.ad) return
     var preview by remember(track.id, length) { mutableStateOf<Long?>(null) }
     val position = (preview ?: track.position).coerceIn(0, length)
     val fraction = position.toFloat() / length
     fun seek(second: Long) {
-        if (player.track?.id == track.id) player.command("seek", second.coerceIn(0, length))
+        commit(second.coerceIn(0, length))
         preview = null
     }
-    Row(Modifier.fillMaxWidth().background(surface).padding(horizontal = 12.dp),
+    Row(Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically) {
         Label(timestamp(position), size = 12, color = muted)
         Box(Modifier.weight(1f).height(48.dp).padding(horizontal = 12.dp)
@@ -52,7 +56,7 @@ private fun timestamp(seconds: Long): String {
                     preview = (length * change.position.x / size.width.coerceAtLeast(1)).roundToLong()
                 }
             }, contentAlignment = Alignment.CenterStart) {
-            Box(Modifier.fillMaxWidth().height(4.dp).background(card, CircleShape))
+            Box(Modifier.fillMaxWidth().height(4.dp).background(line, CircleShape))
             Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(accent, CircleShape))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (fraction > 0f) Spacer(Modifier.weight(fraction))

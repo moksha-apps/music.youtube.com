@@ -31,6 +31,19 @@ import org.json.JSONObject
 internal fun previewMusic(host: MainActivity) {
     val sample = ComponentDialog(host, android.R.style.Theme_Material_NoActionBar)
     val view = ComposeView(sample.context)
+    fun render(name: String) {
+        view.postDelayed({
+            if (!sample.isShowing || view.width == 0) return@postDelayed
+            val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
+            val out = java.io.File(host.cacheDir, "fiction-$name.png")
+            kotlin.concurrent.thread {
+                try { out.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+                catch (_: java.io.IOException) { }
+                finally { bitmap.recycle() }
+            }
+        }, 800)
+    }
     view.setContent {
         Themed(Night) {
             val artwork = remember { Artwork() }
@@ -41,31 +54,27 @@ internal fun previewMusic(host: MainActivity) {
                         .put("subtitle", listOf("North Quay", "August Echo", "Mira Park")[index % 3])
                 }
             }
-            Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
+            var expanded by remember { mutableStateOf(false) }
+            val song = Track("example","Night Crossing","North Quay",true,106,257,false,false,
+                setOf("next","previous","audio","video"),"audio",listOf("Lyrics","Related"),60,false,"Repeat off","Shuffle off","sample:0")
+            LaunchedEffect(expanded) { render(if (expanded) "playing" else "music") }
+            if (expanded) PlayingScreen(artwork,song,"",{expanded=false},{},{},{},{},{},{})
+            else Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
                 MusicHeader("Music", { sample.dismiss() }) {}
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (name in listOf("Charts", "New releases", "Moods", "Podcasts", "History")) Action(name) {}
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(14.dp)) {
+                    Highlights(artwork, rows.take(3)) { expanded = true }
                     Label("Quick picks", Modifier.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
                     rows.forEach { MusicRow(it, artwork, "Play", true, false, {}) {} }
                 }
+                CompactPlayer(artwork,song,{expanded=true},{},{})
                 MusicTabs("/", {}, {})
             }
         }
     }
     sample.setContentView(view)
     sample.show()
-    view.postDelayed({
-        if (!sample.isShowing || view.width == 0) return@postDelayed
-        val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
-        view.draw(android.graphics.Canvas(bitmap))
-        val out = java.io.File(host.cacheDir, "fiction-music.png")
-        kotlin.concurrent.thread {
-            try { out.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
-            catch (_: java.io.IOException) { }
-            finally { bitmap.recycle() }
-        }
-    }, 800)
 }

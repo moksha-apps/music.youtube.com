@@ -57,7 +57,7 @@ class Artwork {
                 BitmapFactory.decodeByteArray(buffer, 0, count, opts)
                 if (opts.outWidth !in 1..4096 || opts.outHeight !in 1..4096) return@withPermit null
                 opts.inJustDecodeBounds = false
-                while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 256)
+                while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 512)
                     opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
                 val image = BitmapFactory.decodeByteArray(buffer, 0, count, opts)
                 ensureActive()
@@ -66,9 +66,9 @@ class Artwork {
         }
     }
 
-    @Composable fun Cover(address: String) {
+    @Composable fun Cover(address: String, geometry: Modifier = Modifier.size(54.dp)) {
         if (address.startsWith("sample:")) {
-            SampleCover(address, Modifier.size(54.dp))
+            SampleCover(address, geometry)
             return
         }
         val bitmap by key(this, address) {
@@ -78,7 +78,7 @@ class Artwork {
                 }
             }
         }
-        Box(Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)).background(surface), Alignment.Center) {
+        Box(geometry.clip(RoundedCornerShape(8.dp)).background(surface), Alignment.Center) {
             val cover = bitmap
             if (cover == null) Label("♪", size = 24, color = accent)
             else Image(cover.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

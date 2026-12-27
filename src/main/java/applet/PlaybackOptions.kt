@@ -58,6 +58,6 @@ fun PlaybackOptions(track: Track, player: Transport, close: () -> Unit, openPlay
             }
         }
         if (player.error.isNotBlank()) Label(player.error, color = accent)
-        Action("Open player", Modifier.fillMaxWidth(), tone = Tone.PLAIN, action = openPlayer)
+        Action("Website player", Modifier.fillMaxWidth(), tone = Tone.PLAIN, action = openPlayer)
     }
 }

@@ -148,6 +148,6 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
             Action("Manage queue on site", Modifier.fillMaxWidth(), tone = Tone.MAIN) {
                 player.command("tab", tab = "Up next", onAccepted = openPlayer)
             }
-        } else Action("Open player", Modifier.fillMaxWidth(), tone = Tone.MAIN, action = openPlayer)
+        } else Action("Website player", Modifier.fillMaxWidth(), tone = Tone.MAIN, action = openPlayer)
     }
 }
