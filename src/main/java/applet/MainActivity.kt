@@ -222,6 +222,7 @@ class MainActivity : ComponentActivity() {
         proofDeadline = scope.launch {
             delay(4500)
             val session = client ?: return@launch
+            problem = "Playback paused while checking the account. Press Play once it’s verified."
             if (!session.silence("player")) stopPlayer()
         }
     }
@@ -370,22 +371,16 @@ class MainActivity : ComponentActivity() {
                         }
                         verifyPlayerReturn = false
                     }
-                    val flushed = try {
-                        withTimeoutOrNull(2000) { session.flushProfile() } == true
-                    } catch (_: ClientFailure) { false }
-                    ensureActive()
                     if (lastOwner != null && lastOwner != key) {
                         lastOwner = null
                         reloadHome()
                         return@launch
                     }
+                    val needsFlush = lastOwner == null || slots[selected] in pending
                     lastOwner = key
-                    document = session.documentKey("main") ?: return@repeat
+                    val verifiedDocument = session.documentKey("main") ?: return@repeat
                     ensureActive()
-                    if (flushed && slots[selected] in pending) {
-                        pending = pending - slots[selected]
-                        prefs.edit().putStringSet("pending", pending).apply()
-                    }
+                    document = verifiedDocument
                     if (restorePaused && pausedOwner == key) {
                         stop?.join()
                         ensureActive()
@@ -406,6 +401,14 @@ class MainActivity : ComponentActivity() {
                     if (playing && playerReady) {
                         guardPlayback()
                         bindPlayer(key)
+                    }
+                    val flushed = !needsFlush || try {
+                        withTimeoutOrNull(2000) { session.flushProfile() } == true
+                    } catch (_: ClientFailure) { false }
+                    ensureActive()
+                    if (flushed && slots[selected] in pending) {
+                        pending = pending - slots[selected]
+                        prefs.edit().putStringSet("pending", pending).apply()
                     }
                     status = if (flushed) "Signed in" else "Signed in for this session"
                     return@launch

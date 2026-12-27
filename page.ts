@@ -116,6 +116,13 @@ function catalog(doc: Document) {
     seen.set(path, occurrence + 1);
     rows.push({ key: `${keyFor(path)}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, image: image.startsWith('https://') ? image : '' } });
   }
+  if (!rows.length && !batch && location.pathname === '/library/songs') {
+    const notice = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer, h2, h3'))
+      .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]') &&
+        /^No songs\b/i.test(clean(node)));
+    if (notice) rows.push({ key: 'empty-songs', value: { title: 'No songs saved yet', subtitle: '', path: '',
+      image: '', section: '', route, documentKey } });
+  }
   if (!rows.length && batch) {
     batch = 0;
     return catalog(doc);

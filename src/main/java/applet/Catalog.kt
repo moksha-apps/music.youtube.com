@@ -66,8 +66,8 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
         else -> if (path.startsWith("/search?")) "Results" else "Music"
     }
     var partial by remember(document) { mutableStateOf(false) }
-    var rows by remember(path) { mutableStateOf<List<Item<JSONObject>>>(emptyList()) }
-    var message by remember(path) { mutableStateOf("Loading music…") }
+    var rows by remember(document, path) { mutableStateOf<List<Item<JSONObject>>>(emptyList()) }
+    var message by remember(document, path) { mutableStateOf("Loading music…") }
     var term by remember(path) { mutableStateOf(path.toUri().getQueryParameter("q").orEmpty()) }
     var searching by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
@@ -110,6 +110,14 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
             UpNext(session, active.id, transport, { queueOpen = false }, { queueOpen = false; expand() })
         }
+    }
+    val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.activity.ComponentActivity
+    DisposableEffect(activity, searching) {
+        val back = object : androidx.activity.OnBackPressedCallback(searching) {
+            override fun handleOnBackPressed() { searching = false }
+        }
+        activity?.onBackPressedDispatcher?.addCallback(back)
+        onDispose { back.remove() }
     }
     fun search() {
         if (term.isNotBlank()) {
@@ -167,7 +175,10 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
             }
         } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             discovery.forEach { (label, destination) ->
-                Action(label, Modifier.semantics { selected = path == destination }, tone = if (path == destination) Tone.MAIN else Tone.SOFT) { navigate(destination) }
+                Action(label, Modifier.semantics { selected = path == destination }, tone = if (path == destination) Tone.MAIN else Tone.SOFT) {
+                    if (path != destination) navigate(destination)
+                    else pageScope.launch { list.scrollToItem(0) }
+                }
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(14.dp)) {
@@ -184,6 +195,11 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
             }
             itemsIndexed(rows, key = { _, row -> row.id }) { index, entry ->
                 val item = entry.value
+                if (entry.id == "empty-songs") {
+                    Label("No songs saved yet", Modifier.padding(vertical = 24.dp), weight = FontWeight.SemiBold)
+                    Action("Explore music", tone = Tone.MAIN) { navigate("/explore") }
+                    return@itemsIndexed
+                }
                 if (entry.id == "detail") {
                     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         artwork.Cover(item.optString("image"))
@@ -227,7 +243,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                     }
                 }
             }
-            if (partial && rows.isNotEmpty()) item(key = "continuation") {
+            if (partial && rows.isNotEmpty() && rows.first().id != "empty-songs") item(key = "continuation") {
                 if (first?.optBoolean("more") == true) {
                     Action("Next page", Modifier.fillMaxWidth(), tone = Tone.MAIN, enabled = !paging) { turn("next") }
                 } else if (first?.optBoolean("continuation") == true) {
