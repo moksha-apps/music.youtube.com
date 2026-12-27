@@ -33,19 +33,33 @@ function pause(doc: Document) {
   return media.every(item => item.paused);
 }
 
-type Row = { key: string, value: { title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
+type Row = { key: string, value: { batch?: number, more?: boolean, continuation?: boolean, title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
 const clean = (n?: Element | null) => n?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 150) ?? '';
 
 const moodButtons = new WeakMap<HTMLButtonElement, string>();
 
+const batchSize = 50;
+let batch = 0;
+let batchScope = '';
+let scheduleCatalog = () => {};
+const continuationSelector = 'ytmusic-continuation-item-renderer, ytmusic-continuation-renderer, ytd-continuation-item-renderer';
+
+function continuation(doc: Document) {
+  return Array.from(doc.querySelectorAll(continuationSelector)).find(node => node.getClientRects().length &&
+    !node.closest('[hidden],ytmusic-player-page,ytmusic-player-queue') && node.closest('ytmusic-browse-response,ytmusic-search-page'));
+}
+
 function catalog(doc: Document) {
   const rows: Row[] = [];
   const route = location.pathname + location.search;
+  const scope = principal() + ':' + route;
+  if (scope !== batchScope) { batchScope = scope; batch = 0; }
   const seen = new Map<string, number>();
+  let skip = batch * batchSize;
   const header = Array.from(doc.querySelectorAll('ytmusic-responsive-header-renderer'))
     .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page'));
   const heading = clean(header?.querySelector('h1'));
-  if (header && heading && ['/playlist', '/browse/', '/channel/', '/podcast/', '/@'].some(prefix => location.pathname.startsWith(prefix))) {
+  if (!batch && header && heading && ['/playlist', '/browse/', '/channel/', '/podcast/', '/@'].some(prefix => location.pathname.startsWith(prefix))) {
     const subtitle = ['.subtitle-wrapper', '.second-subtitle-container'].map(selector => clean(header.querySelector(selector)))
       .filter(Boolean).join(' · ');
     const image = header.querySelector('img')?.src ?? '';
@@ -53,7 +67,7 @@ function catalog(doc: Document) {
       image: image.startsWith('https://') ? image : ''}});
   }
   const episode = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(location.pathname)?.[1];
-  if (episode) {
+  if (!batch && episode) {
     for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')) {
       if (!link.getClientRects().length || link.closest('[hidden],ytmusic-player-page,ytmusic-player-bar')) continue;
       const url = new URL(link.href);
@@ -66,8 +80,9 @@ function catalog(doc: Document) {
     }
   }
   const items = doc.querySelectorAll('ytmusic-responsive-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-navigation-button-renderer');
+  const fixed = rows.length;
   for (const item of items) {
-    if (rows.length === 100) break;
+    if (rows.length > batchSize + fixed) break;
     if (!item.getClientRects().length || item.closest('[hidden],ytmusic-player-page,ytmusic-player-queue')) continue;
     const link = item.querySelector<HTMLAnchorElement>('.title a[href]') ??
       item.querySelector<HTMLAnchorElement>('a[href^="watch?"], a[href^="/watch?"]') ??
@@ -76,6 +91,7 @@ function catalog(doc: Document) {
     if (route === '/moods_and_genres' && title && item.matches('ytmusic-navigation-button-renderer')) {
       const button = item.querySelector('button');
       if (!button || button.disabled || !button.getClientRects().length) continue;
+      if (skip > 0) { skip--; continue; }
       const token = moodButtons.get(button) ?? crypto.randomUUID();
       moodButtons.set(button, token);
       const grid = item.closest('ytmusic-grid-renderer');
@@ -88,6 +104,7 @@ function catalog(doc: Document) {
     if (!href || !title) continue;
     const url = new URL(href, origin);
     if (url.origin !== origin || !/^\/(watch|browse|channel|playlist|podcast|new_releases|charts|moods_and_genres|podcasts|@)/.test(url.pathname)) continue;
+    if (skip > 0) { skip--; continue; }
     const path = url.pathname + url.search;
     const shelf = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-shelf-renderer,ytmusic-grid-renderer');
     const section = location.pathname === '/playlist'
@@ -98,6 +115,15 @@ function catalog(doc: Document) {
     const occurrence = seen.get(path) ?? 0;
     seen.set(path, occurrence + 1);
     rows.push({ key: `${keyFor(path)}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, image: image.startsWith('https://') ? image : '' } });
+  }
+  if (!rows.length && batch) {
+    batch = 0;
+    return catalog(doc);
+  }
+  if (rows.length) {
+    const more = rows.length > batchSize + fixed;
+    if (more) rows.pop();
+    Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc)});
   }
   return rows;
 }
@@ -184,6 +210,21 @@ startAgent(definePageModule({
     queue: feed({ max: 100 }),
   },
   controls: {
+    pageCatalog: (args, doc) => {
+      const route = location.pathname + location.search;
+      const owner = principal();
+      if (!owner || args.document !== documentKey || args.route !== route ||
+          batchScope !== owner + ':' + route || args.batch !== batch) return false;
+      if (args.direction === 'more') {
+        const marker = continuation(doc);
+        if (!marker) return false;
+        marker.scrollIntoView({block: 'center'});
+      } else if (args.direction === 'next' && catalog(doc)[0]?.value.more) batch++;
+      else if (args.direction === 'back' && batch > 0) batch--;
+      else return false;
+      scheduleCatalog();
+      return true;
+    },
     mood: (args, doc) => {
       if (!principal() || args.document !== documentKey || location.pathname !== '/moods_and_genres') return false;
       for (const button of doc.querySelectorAll<HTMLButtonElement>('ytmusic-navigation-button-renderer button')) {
@@ -329,11 +370,12 @@ startAgent(definePageModule({
         const rows = catalog(doc);
         const data = JSON.stringify(rows);
         if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
-          page.feed('catalog').publish(rows, { complete: rows.length === 0, truncated: rows.length >= 100 });
+          page.feed('catalog').publish(rows, { complete: rows.length === 0, truncated: rows[0]?.value.more === true });
           last = data;
         }
       }, 350);
     };
+    scheduleCatalog = schedule;
     const observer = new MutationObserver(schedule);
     observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','aria-label','disabled','selected'] });
     schedule();

@@ -21,6 +21,9 @@ import androidx.core.net.toUri
 import computer.nirvana.moksha.contracts.*
 import computer.nirvana.moksha.sdk.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import computer.nirvana.moksha.client.ClientFailure
 import org.json.JSONObject
 
 private val collections = linkedMapOf(
@@ -68,6 +71,34 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
     var term by remember(path) { mutableStateOf(path.toUri().getQueryParameter("q").orEmpty()) }
     var searching by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    val pageScope = rememberCoroutineScope()
+    val first = rows.firstOrNull()?.value
+    val batch = first?.optInt("batch") ?: 0
+    var paging by remember(document) { mutableStateOf(false) }
+    var pageNotice by remember(document) { mutableStateOf("") }
+    LaunchedEffect(batch) { list.scrollToItem(0) }
+    fun turn(direction: String) {
+        if (paging || first == null) return
+        val args = JSONObject().put("document", document).put("route", first.optString("route"))
+            .put("batch", batch).put("direction", direction)
+        paging = true
+        pageNotice = ""
+        pageScope.launch {
+            try {
+                val previous = rows.lastOrNull()?.id
+                val accepted = session.control("main", "pageCatalog", args, Arguments) { it == "true" }
+                if (!accepted) pageNotice = "This list changed. Check the website for more."
+                else {
+                    val updated = kotlinx.coroutines.withTimeoutOrNull(4500) {
+                        snapshotFlow { rows.lastOrNull()?.id }.first { it != null && it != previous }
+                    }
+                    if (updated == null) pageNotice = "No new entries appeared. Check the website for more."
+                }
+            } catch (_: ClientFailure) { pageNotice = "Could not load more entries." }
+            finally { paging = false }
+        }
+    }
     val active = transport?.track
     var options by remember(active?.id) { mutableStateOf(false) }
     if (options && active != null && !active.pauseOnly) {
@@ -139,8 +170,11 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                 Action(label, Modifier.semantics { selected = path == destination }, tone = if (path == destination) Tone.MAIN else Tone.SOFT) { navigate(destination) }
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
-            if (path == "/library") item(key = "collections") { CollectionLinks(navigate) }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(14.dp)) {
+            if (batch > 0) item(key = "previous") {
+                Action("Previous page", Modifier.fillMaxWidth(), enabled = !paging) { turn("back") }
+            }
+            if (path == "/library" && batch == 0) item(key = "collections") { CollectionLinks(navigate) }
             if (rows.isEmpty() && (path != "/library" || message != "Open the website to see this selection.")) item {
                 Label(message, Modifier.padding(vertical = 24.dp), color = muted)
                 if (message != "Loading music…") {
@@ -194,7 +228,13 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                 }
             }
             if (partial && rows.isNotEmpty()) item(key = "continuation") {
-                Label("Showing the items loaded so far.", Modifier.padding(vertical = 12.dp), color = muted)
+                if (first?.optBoolean("more") == true) {
+                    Action("Next page", Modifier.fillMaxWidth(), tone = Tone.MAIN, enabled = !paging) { turn("next") }
+                } else if (first?.optBoolean("continuation") == true) {
+                    Action("Load more", Modifier.fillMaxWidth(), tone = Tone.MAIN, enabled = !paging) { turn("more") }
+                }
+                Label(if (paging) "Loading…" else pageNotice.ifEmpty { "Showing the items loaded so far." },
+                    Modifier.padding(vertical = 12.dp), color = muted)
                 Action("More on YouTube Music", Modifier.fillMaxWidth(), action = visit)
             }
         }
