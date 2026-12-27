@@ -9,6 +9,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -79,7 +81,7 @@ import org.json.JSONObject
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Charts" to "/charts", "New releases" to "/new_releases", "Moods" to "/moods_and_genres",
                 "Podcasts" to "/podcasts", "History" to "/history").forEach { (label, destination) ->
-                Action(label, tone = if (path == destination) Tone.MAIN else Tone.SOFT) { navigate(destination) }
+                Action(label, Modifier.semantics { selected = path == destination }, tone = if (path == destination) Tone.MAIN else Tone.SOFT) { navigate(destination) }
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
@@ -125,8 +127,8 @@ import org.json.JSONObject
                     Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())) {
                         Action("Up next", tone = Tone.PLAIN) { queueOpen = true }
                         val modes = listOf("audio", "video")
-                        for (mode in modes.filter { current.mode.isNotBlank() && current.controls.containsAll(modes) }) {
-                            Action(mode.replaceFirstChar { it.uppercase() },
+                        for (mode in modes.filter { current.mode.isNotBlank() && it in current.controls }) {
+                            Action(mode.replaceFirstChar { it.uppercase() }, Modifier.semantics { selected = current.mode == mode },
                                 tone = if (current.mode == mode) Tone.MAIN else Tone.PLAIN) {
                                 if (current.mode != mode) transport.command(mode)
                             }
@@ -163,7 +165,7 @@ import org.json.JSONObject
         }
         Row(Modifier.fillMaxWidth().background(card), horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Home" to "/", "Explore" to "/explore", "Library" to "/library").forEach { (label, destination) ->
-                Action(label, tone = if (path == destination) Tone.MAIN else Tone.PLAIN) { navigate(destination) }
+                Action(label, Modifier.semantics { selected = path == destination }, tone = if (path == destination) Tone.MAIN else Tone.PLAIN) { navigate(destination) }
             }
             Action("Site", tone = Tone.PLAIN, action = visit)
         }
