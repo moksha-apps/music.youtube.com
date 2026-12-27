@@ -57,4 +57,15 @@ internal fun previewMusic(host: MainActivity) {
     }
     sample.setContentView(view)
     sample.show()
+    view.postDelayed({
+        if (!sample.isShowing || view.width == 0) return@postDelayed
+        val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bitmap))
+        val out = java.io.File(host.cacheDir, "fiction-music.png")
+        kotlin.concurrent.thread {
+            try { out.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+            catch (_: java.io.IOException) { }
+            finally { bitmap.recycle() }
+        }
+    }, 800)
 }
