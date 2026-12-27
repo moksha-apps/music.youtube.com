@@ -39,7 +39,11 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("Connecting…")
     private var mounted by mutableStateOf(false)
     private var foreground = false
-    private var visiting = false
+    private var visibleSite: String? = null
+    private val visiting get() = visibleSite != null
+    private var interruptedPlayer = false
+    private var returnToCatalog = false
+    private var soundDialog: android.app.AlertDialog? = null
     private var siteExposed = false
     private var verifyPlayerReturn = false
     private var proof: Job? = null
@@ -117,7 +121,9 @@ class MainActivity : ComponentActivity() {
                 session.onSignal { event ->
                     when (event) {
                         is SessionSignal.Website -> {
-                            visiting = event.visible
+                            visibleSite = event.context.takeIf { event.visible }
+                            soundDialog?.dismiss()
+                            if (!event.visible && event.context == "player") interruptedPlayer = false
                             if (visiting && event.context == "main") siteExposed = true
                             if (visiting) catalogMemory = CatalogMemory()
                             if (event.context == "player") {
@@ -129,19 +135,17 @@ class MainActivity : ComponentActivity() {
                             invalidateOwner()
                             if (!visiting) {
                                 if (event.context == "player") {
-                                    if (!playing) stopPlayer()
+                                    if (!playing && !restorePaused) stopPlayer()
                                     checkOwner()
-                                } else scope.launch {
-                                    if (!session.silence("main")) {
-                                        mutedSite = session.browserMute("main", true) || mutedSite
-                                        problem = "Could not confirm the website paused."
-                                    }
-                                    if (!visiting && foreground && !loading) {
-                                        when {
-                                            path == "/library" || path.startsWith("/library/") -> move(path, false)
-                                            path.startsWith("/playlist?") -> move("/library/playlists", false)
-                                            else -> checkOwner()
+                                } else {
+                                    checking = true
+                                    returnToCatalog = true
+                                    scope.launch {
+                                        if (!session.silence("main")) {
+                                            mutedSite = session.browserMute("main", true) || mutedSite
+                                            problem = "Could not confirm the website paused."
                                         }
+                                        resumeCatalog()
                                     }
                                 }
                             }
@@ -324,7 +328,10 @@ class MainActivity : ComponentActivity() {
         val session = client ?: return
         if (!mounted) return
         scope.launch {
-            if (siteExposed && session.browserMute("main", true)) mutedSite = true
+            if (siteExposed && session.browserMute("main", true)) {
+                mutedSite = true
+                if (visibleSite == "main") recoverVisit()
+            }
             if (!session.silence("main") && siteExposed && !mutedSite)
                 problem = "Could not confirm the website paused. Check the site."
         }
@@ -390,7 +397,14 @@ class MainActivity : ComponentActivity() {
     private val unplugged = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
             request?.cancel()
+            val resume = if (visibleSite == "player") lastOwner else null
             stopPlayer()
+            if (resume != null) {
+                interruptedPlayer = true
+                pausedOwner = resume
+                restorePaused = true
+                recoverVisit()
+            }
             interruptSite()
         }
     }
@@ -469,7 +483,7 @@ class MainActivity : ComponentActivity() {
 
     private fun checkOwner(arrival: String? = null) {
         val session = client ?: return
-        if (!mounted || visiting || !foreground || loading) return
+        if (!mounted || visiting || !foreground || loading || returnToCatalog) return
         proof?.cancel()
         checking = true
         proof = scope.launch {
@@ -584,6 +598,7 @@ class MainActivity : ComponentActivity() {
     private fun move(destination: String, remember: Boolean = true) {
         if (!destination.startsWith("/") || destination.startsWith("//") || destination.contains('\\')) return
         val session = client ?: return
+        returnToCatalog = false
         if (remember && path != destination && history.lastOrNull() != path) {
             if (history.size == 24) history.removeFirst()
             history.addLast(path)
@@ -725,7 +740,14 @@ class MainActivity : ComponentActivity() {
             stopPlayer()
             stop?.join()
             if (!foreground || client !== session) return@launch
-            if (restore && session.browserMute("main", false)) mutedSite = false
+            if (restore) {
+                if (!session.browserMute("main", false)) {
+                    problem = "Could not restore website sound. Try again."
+                    checkOwner()
+                    return@launch
+                }
+                mutedSite = false
+            }
             if (!foreground || client !== session) return@launch
             siteExposed = true
             if (!runCatching { session.showWebsite("main") }.getOrDefault(false)) {
@@ -736,10 +758,48 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun resumeCatalog() {
+        if (!returnToCatalog || !foreground || visiting || !mounted) return
+        returnToCatalog = false
+        move(path, false)
+    }
+
+    private fun recoverVisit() {
+        val session = client ?: return
+        if (!foreground || !visiting || soundDialog?.isShowing == true) return
+        if (visibleSite == "player" && interruptedPlayer) {
+            scope.launch {
+                stop?.join()
+                if (foreground && visibleSite == "player" && interruptedPlayer) {
+                    // Return under fresh proof. Never unmute an interrupted website automatically.
+                    if (!runCatching { session.showWebsite("player", false) }.getOrDefault(false) &&
+                        foreground && visibleSite == "player") {
+                        soundDialog = android.app.AlertDialog.Builder(this@MainActivity)
+                            .setMessage("Playback interrupted. Close the player to check your account and sound.")
+                            .setPositiveButton("Close player") { _, _ -> window.decorView.post { recoverVisit() } }
+                            .setNegativeButton("Stay muted", null).show()
+                    }
+                }
+            }
+        } else if (visibleSite == "main" && mutedSite) {
+            // Do not dismiss sign-in, drafts or other website interactions on interruption.
+            soundDialog = android.app.AlertDialog.Builder(this)
+                .setMessage("Website muted after interruption. Restore browser sound?")
+                .setNegativeButton("Keep muted", null)
+                .setPositiveButton("Restore sound") { _, _ ->
+                    scope.launch {
+                        if (!foreground || visibleSite != "main") return@launch
+                        if (session.browserMute("main", false)) mutedSite = false
+                        else android.widget.Toast.makeText(this@MainActivity, "Sound could not be restored.", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }.show()
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         foreground = true
-        checkOwner()
+        if (visiting) recoverVisit() else if (returnToCatalog) resumeCatalog() else checkOwner()
     }
 
     override fun onPause() {
@@ -748,7 +808,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        val retain = pausedOwner != null && playerReady && !visiting
+        soundDialog?.dismiss()
+        if (visibleSite == "player") {
+            interruptedPlayer = true
+            pausedOwner = lastOwner
+        }
+        val retain = pausedOwner != null && playerReady && (interruptedPlayer || !visiting)
         foreground = false
         catalogMemory = CatalogMemory()
         invalidateOwner()
@@ -761,6 +826,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         transport?.clear()
+        soundDialog?.dismiss()
         unregisterReceiver(unplugged)
         scope.cancel()
         client?.close()

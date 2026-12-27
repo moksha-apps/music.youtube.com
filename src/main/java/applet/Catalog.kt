@@ -143,6 +143,15 @@ class CatalogMemory {
         if (rows.isEmpty() && message == "Loading music…") message = "This page is taking a while. Open it in YouTube Music or retry."
     }
     LaunchedEffect(session, document, path) {
+        val requested = Uri.parse(path)
+        fun matches(route: String): Boolean {
+            if (route == path) return true
+            val arrived = Uri.parse(route)
+            if (requested.encodedPath != arrived.encodedPath) return false
+            return requested.queryParameterNames.all {
+                requested.getQueryParameters(it) == arrived.getQueryParameters(it)
+            }
+        }
         try {
             val query = Query("main", "catalog", emptyMap(), "account", emptyList(), "private")
             session.observeObjects(query, Bounds(0, 100)).use { sub ->
@@ -151,7 +160,7 @@ class CatalogMemory {
                         is FeedState.Rows -> {
                             rows = state.items.filter {
                                 !state.cached && it.value.optString("documentKey") == document &&
-                                    (!library || it.value.optString("route").substringBefore('?') == path)
+                                    matches(it.value.optString("route"))
                             }
                             partial = !state.complete || state.total > rows.size
                             message = "Open the website to see this selection."

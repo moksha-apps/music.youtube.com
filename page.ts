@@ -23,7 +23,9 @@ function principal() {
     digest = null;
     pending = id;
     crypto.subtle.digest('SHA-256', new TextEncoder().encode(id)).then(bytes => {
-      if (pending === id) digest = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+      if (pending !== id) return;
+      digest = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+      if (location.pathname !== '/watch') scheduleCatalog();
     }).catch(() => { if (pending === id) pending = undefined; });
   }
   return digest;
