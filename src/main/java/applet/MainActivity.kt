@@ -309,10 +309,29 @@ class MainActivity : ComponentActivity() {
         navigation?.cancel()
         request?.cancel()
         mounted = false
-        client?.close()
-        client = null
-        prefs.edit().putInt("selected", index).apply()
-        recreate()
+        val previous = client
+        scope.launch {
+            try {
+                withTimeoutOrNull(2000) { previous?.flushProfile() }
+            } catch (_: ClientFailure) {
+                // A disconnected session may not be able to persist cookies.
+            }
+            ensureActive()
+            if (client !== previous) return@launch
+            val saved = withContext(Dispatchers.IO) {
+                val ok = prefs.edit().putInt("selected", index).commit()
+                if (!ok) prefs.edit().putInt("selected", selected).commit()
+                ok
+            }
+            if (!saved) {
+                mounted = previous != null
+                status = "Could not save this selection. Check device storage and retry."
+                return@launch
+            }
+            previous?.close()
+            client = null
+            recreate()
+        }
     }
 
     private fun invalidateOwner() {
@@ -331,7 +350,10 @@ class MainActivity : ComponentActivity() {
         checking = true
         proof = scope.launch {
             status = "Checking sign-in…"
-            repeat(10) {
+            repeat(10) { attempt ->
+                if (attempt > 0 && slots[selected] in pending) {
+                    status = "Still checking. You can open YouTube Music to finish signing in."
+                }
                 val key = runCatching { session.accountScope("main") }.getOrNull()
                 ensureActive()
                 if (key != null) {
@@ -348,7 +370,9 @@ class MainActivity : ComponentActivity() {
                         }
                         verifyPlayerReturn = false
                     }
-                    val flushed = runCatching { session.flushProfile() }.getOrDefault(false)
+                    val flushed = try {
+                        withTimeoutOrNull(2000) { session.flushProfile() } == true
+                    } catch (_: ClientFailure) { false }
                     ensureActive()
                     if (lastOwner != null && lastOwner != key) {
                         lastOwner = null
@@ -545,7 +569,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun Dashboard() {
-        if (loading || (checking && owner == null && !accounts)) {
+        if (loading || (checking && owner == null && !accounts && slots[selected] !in pending)) {
             Column(Modifier.fillMaxSize().background(paper), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center) {
                 Label("Loading music…")
