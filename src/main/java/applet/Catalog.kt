@@ -55,7 +55,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
 }
 
 @Composable fun Catalog(session: Session, path: String, document: String, problem: String, navigate: (String) -> Unit, mood: (String, String) -> Unit, play: (String) -> Unit,
-                        visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, expand: () -> Unit) {
+                        visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, starting: Boolean, cancelStart: () -> Unit, expand: () -> Unit) {
     val artwork = remember { Artwork() }
     val library = path == "/library" || path in collections
     val heading = collections[path] ?: when (path) {
@@ -256,7 +256,8 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
         }
         val notice = transport?.error?.takeIf { it.isNotBlank() } ?: problem
         if (notice.isNotBlank()) Label(notice, Modifier.padding(12.dp), color = accent)
-        if (playing) {
+        if (starting) Action("Cancel playback start", Modifier.fillMaxWidth(), action = cancelStart)
+        else if (playing) {
             val current = transport?.track
             if (current != null) {
                 if (!current.pauseOnly) {

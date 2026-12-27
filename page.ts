@@ -1,7 +1,8 @@
 import { definePageModule, feed, startAgent, value } from '@moksha/page';
 
 const documentKey = crypto.randomUUID();
-let blocked = false;
+// A new watch document has no verified native playback request yet.
+let blocked = true;
 const origin = 'https://music.youtube.com';
 type Config = { ytcfg?: { get(key: string): unknown } };
 let pending: string | undefined;
@@ -243,8 +244,22 @@ startAgent(definePageModule({
       return false;
     },
     pause: (_, doc) => { blocked = true; return pause(doc); },
+    startItem: async (args, doc) => {
+      if (!principal() || args.document !== documentKey || !args.id || args.id !== activeItem(doc) ||
+          doc.hidden || doc.querySelector('.ad-showing')) return false;
+      const item = doc.querySelector<HTMLMediaElement>('video,audio');
+      if (!item) return false;
+      blocked = false;
+      try {
+        await item.play();
+        return !blocked && !item.paused;
+      } catch {
+        blocked = true;
+        return false;
+      }
+    },
     transport: async (args, doc) => {
-      if (args.action === 'pause') return pause(doc);
+      if (args.action === 'pause') { blocked = true; return pause(doc); }
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = activeItem(doc);
       if (!id || !media || !principal() || id !== args.id || doc.querySelector('.ad-showing')) return false;
@@ -391,7 +406,9 @@ startAgent(definePageModule({
     doc.addEventListener('pointerdown', e => {
       if (e.isTrusted && !doc.hidden) blocked = false;
     }, true);
-    doc.addEventListener('visibilitychange', () => { if (doc.hidden) pause(doc); });
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.hidden) { blocked = true; pause(doc); }
+    });
     doc.addEventListener('play', () => { if (doc.hidden || blocked) pause(doc); }, true);
   },
 }));

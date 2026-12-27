@@ -78,7 +78,8 @@ class Transport(private val context: Context, private val browser: Session,
         owner = expected
         watch = scope.launch {
             try {
-                if (browser.accountScope("player") != expected || currentOwner() != expected) return@launch
+                // bindPlayer has just verified this scope. The private feed enforces its epoch.
+                if (currentOwner() != expected) return@launch
                 val query = Query("player", "playback", emptyMap(), "account", emptyList(), "private")
                 browser.observeObjects(query, Bounds(0, 1)).use { subscription ->
                     subscription.states.collect { state ->

@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
 
     private var binding: Job? = null
     private var document by mutableStateOf("")
+    private var playerDocument = ""
     private var loading by mutableStateOf(false)
     private var pageFailed by mutableStateOf(false)
     private var problem by mutableStateOf("")
@@ -191,7 +192,7 @@ class MainActivity : ComponentActivity() {
         return withTimeoutOrNull(15000) {
             var key = documentKey(context, before)
             while (key == null) { delay(250); key = documentKey(context, before) }
-            if (context == "main") document = key
+            if (context == "main") document = key else playerDocument = key
             true
         } == true
     }
@@ -222,8 +223,10 @@ class MainActivity : ComponentActivity() {
         proofDeadline = scope.launch {
             delay(4500)
             val session = client ?: return@launch
-            problem = "Playback paused while checking the account. Press Play once it’s verified."
-            if (!session.silence("player")) stopPlayer()
+            if (!session.silence("player")) {
+                stopPlayer()
+                problem = "Couldn’t confirm playback. Open the player to retry."
+            } else problem = "Playback paused while checking the account."
         }
     }
 
@@ -254,9 +257,17 @@ class MainActivity : ComponentActivity() {
                 val confirmed = try { session.accountScope("player") } catch (_: ClientFailure) { null }
                 if (!foreground || visiting || owner != expected) return@launch
                 if (confirmed == expected) {
+                    // Both pages now prove the same owner. A delayed first row is a
+                    // separate failure from a lost account and gets its own deadline.
+                    proofDeadline?.cancel()
+                    proofDeadline = scope.launch {
+                        delay(3500)
+                        stopPlayer()
+                    }
                     transport?.observe(expected) {
                         proofDeadline?.cancel()
                         proofDeadline = null
+                        if (transport?.track?.playing == true && problem == "Playback paused while checking the account.") problem = ""
                     }
                     return@launch
                 }
@@ -308,6 +319,7 @@ class MainActivity : ComponentActivity() {
     private fun switchTo(index: Int) {
         invalidateOwner()
         navigation?.cancel()
+        loading = false
         request?.cancel()
         mounted = false
         val previous = client
@@ -326,6 +338,7 @@ class MainActivity : ComponentActivity() {
             }
             if (!saved) {
                 mounted = previous != null
+                checkOwner()
                 status = "Could not save this selection. Check device storage and retry."
                 return@launch
             }
@@ -344,7 +357,7 @@ class MainActivity : ComponentActivity() {
         status = "Open YouTube Music to sign in or choose a channel."
     }
 
-    private fun checkOwner() {
+    private fun checkOwner(arrival: String? = null) {
         val session = client ?: return
         if (!mounted || visiting || !foreground || loading) return
         proof?.cancel()
@@ -378,7 +391,7 @@ class MainActivity : ComponentActivity() {
                     }
                     val needsFlush = lastOwner == null || slots[selected] in pending
                     lastOwner = key
-                    val verifiedDocument = session.documentKey("main") ?: return@repeat
+                    val verifiedDocument = arrival ?: session.documentKey("main") ?: return@repeat
                     ensureActive()
                     document = verifiedDocument
                     if (restorePaused && pausedOwner == key) {
@@ -458,6 +471,7 @@ class MainActivity : ComponentActivity() {
         if (remember && path != destination && history.lastOrNull() != path) history.addLast(path)
         problem = ""
         path = destination
+        request?.cancel()
         navigation?.cancel()
         invalidateOwner()
         pageFailed = false
@@ -471,7 +485,7 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 loading = false
-                checkOwner()
+                checkOwner(document)
             } catch (_: ClientFailure) { stopPlayer(); status = "Could not load music." }
             finally { if (isActive) loading = false }
         }
@@ -483,12 +497,16 @@ class MainActivity : ComponentActivity() {
     private var playerReady = false
     private var playing by mutableStateOf(false)
     private var request: Job? = null
+    private var starting by mutableStateOf(false)
 
     private fun play(destination: String) {
         val session = client ?: return
         val expected = owner ?: return
         if (!destination.startsWith("/watch?") || request?.isActive == true) return
+        val id = android.net.Uri.parse(destination).getQueryParameter("v") ?: return
+        if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return
         stopPlayer()
+        starting = true
         request = scope.launch {
             var opened = false
             try {
@@ -513,6 +531,10 @@ class MainActivity : ComponentActivity() {
                         problem = ""
                         guardPlayback()
                         bindPlayer(expected)
+                        val args = org.json.JSONObject().put("id", id).put("document", playerDocument)
+                        withTimeoutOrNull(2500) {
+                            session.control("player", "startItem", args, Arguments) { it == "true" }
+                        }
                         val running = withTimeoutOrNull(1800) {
                             snapshotFlow { transport?.track }.first { it?.playing == true }
                         }
@@ -523,7 +545,11 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (_: ClientFailure) { playing = false }
             finally {
-                if (!opened) { stopPlayer(); problem = "Could not start playback. Try the site." }
+                starting = false
+                if (!opened) {
+                    stopPlayer()
+                    if (isActive) problem = "Could not start playback. Try the site."
+                }
             }
         }
     }
@@ -535,8 +561,11 @@ class MainActivity : ComponentActivity() {
             request?.cancelAndJoin()
             stopPlayer()
             stop?.join()
-            if (!runCatching { session.showWebsite("main") }.getOrDefault(false))
+            if (!runCatching { session.showWebsite("main") }.getOrDefault(false)) {
+                ensureActive()
+                checkOwner()
                 status = "Could not open the site. Try again."
+            }
         }
     }
 
@@ -584,7 +613,7 @@ class MainActivity : ComponentActivity() {
         if (current != null && owner != null && !accounts) {
             key(owner) {
                 Catalog(current, path, document, problem, { move(it) }, ::chooseMood, { play(it) }, ::visit, { accounts = true },
-                    transport, playing) {
+                    transport, playing, starting, { request?.cancel(); stopPlayer() }) {
                     val expected = owner ?: return@Catalog
                     scope.launch {
                         try {
@@ -602,7 +631,7 @@ class MainActivity : ComponentActivity() {
             Label("YouTube Music", size = 32, weight = FontWeight.Bold)
             Group("Profile ${selected + 1}") {
                 Label(status, Modifier.padding(16.dp), color = muted)
-                Action(if (owner == null) "Open YouTube Music" else "Browse music", Modifier.fillMaxWidth(),
+                Action(if (owner == null) "Open YouTube Music" else "Open website", Modifier.fillMaxWidth(),
                     Tone.MAIN, mounted) { visit() }
             }
             if (mounted && owner == null && slots[selected] !in pending)
