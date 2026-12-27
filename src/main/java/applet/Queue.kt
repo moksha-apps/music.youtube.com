@@ -49,7 +49,7 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
     LaunchedEffect(session, id, requested) {
         val query = Query("player", "queue", emptyMap(), "account", emptyList(), "private")
         try {
-            session.observeObjects(query, Bounds(0, 100)).use { subscription ->
+            session.observeObjects(query, Bounds(0, 25)).use { subscription ->
                 subscription.states.collect { state ->
                     rows = if (state is FeedState.Rows && !state.cached)
                         state.items.map { it.value }.filter { it.optString("id") == id && it.optInt("requested", -2) == requested }
@@ -115,6 +115,9 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
                 }
             }
             Label("Showing " + shown.size + " of " + rows.size + " entries on this page", size = 13, color = muted)
+            if (last > 0 && term.isNotEmpty()) {
+                Label("Use Previous and Next to search other pages.", size = 13, color = muted)
+            }
         }
         LazyColumn(Modifier.weight(1f), state = list) {
             if (rows.isEmpty()) item {

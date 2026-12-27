@@ -3,7 +3,8 @@ import { definePageModule, feed, startAgent, value } from '@moksha/page';
 const documentKey = crypto.randomUUID();
 // A new watch document has no verified native playback request yet.
 let blocked = true;
-const queueSize = 100;
+// Keep a refresh bounded even when a radio station loads dozens of entries.
+const queueSize = 25;
 let refreshQueue: ((pageIndex: number) => void) | undefined;
 const origin = 'https://music.youtube.com';
 type Config = { ytcfg?: { get(key: string): unknown } };
