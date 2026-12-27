@@ -67,3 +67,9 @@ Four paused pairs after warm-up reached the native Library controls and the live
 The same 5:11 item advanced from 0:00 through Home 0:12, Library 0:25 and Home 0:37. Pause held at 0:42. The first four measured navigation pairs after a warm-up reached both screens with Play and Up next. Medians were 6328 ms for native Library controls and 8581.5 ms for Home with a playable group. The original c54226e medians were 5767.5 ms and 8945 ms. Six measured pairs gave medians of 6498 and 7675 ms. On the last Home visit playable content appeared before both paused controls were observed. The next check found the paused position unchanged. Frame deadlines and Library performance remain open.
 
 The app now begins the owner digest during document observation. A document key alone never unlocks the catalog. The player proof gap stays bounded at 4.5 seconds. An unplug requests a fresh owner check before restoring the paused strip. A category reset after leaving Moods is disclosed. A physical disconnect and the category reset still need verification.
+
+## Samsung on 1abd1ed
+
+Home displayed Links on playable rows. Expanding the first showed Share link. No recipient was selected and the Android chooser remains unverified. The chooser accepts only a canonical watch, channel or podcast address after a fresh owner check. Playlist links, tracking parameters, queue context and search terms stay out of the share payload.
+
+Library → Playlists showed Filter page. A synthetic unmatched term displayed Show all and Clear filter. Clear filter accepted a tap. This is a local title and subtitle filter over the loaded page. Verify a positive match with duplicates and the next page separately. No saved items were changed.
