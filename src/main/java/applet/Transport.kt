@@ -62,7 +62,7 @@ class Transport(private val context: Context, private val browser: Session,
         val token = generation
         media = MediaSession(context, "Music").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPause() { if (generation == token) interrupt() }
+                override fun onPause() { if (generation == token) command("pause") }
                 override fun onStop() = onPause()
             })
             setPlaybackState(PlaybackState.Builder()

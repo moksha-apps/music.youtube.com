@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 when {
                     confirmingRemoval -> confirmingRemoval = false
                     accounts -> accounts = false
-                    history.isNotEmpty() && (owner != null || loading) -> move(history.removeLast(), false)
+                    history.isNotEmpty() && (owner != null || loading || checking) -> move(history.removeLast(), false)
                     else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
                 }
             }
@@ -136,7 +136,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         is SessionSignal.Account -> if (!event.verified && event.context == "player") {
-                            if (browseGuard?.isActive == true) stopPlayer() else guardPlayback()
+                            if (browseGuard?.isActive == true) {
+                                // A same-document advance also retires proof. Wake the bounded check.
+                                recheck.trySend(Unit)
+                            } else guardPlayback()
                             owner?.let { bindPlayer(it) }
                         } else if (!event.verified && event.context == "main") {
                             invalidateOwner(browsing = loading)
@@ -215,25 +218,42 @@ class MainActivity : ComponentActivity() {
     // Only a native browse navigation can enter this state. The player document
     // stays mounted. No metadata or commands other than Pause survive the move.
     private var browseGuard: Job? = null
+    private var movingOwner: String? = null
+    private val recheck = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    private suspend fun Session.readPlayerOwner(): String? {
+        val current = try { accountScope("player") } catch (_: ClientFailure) { null }
+        if (current != null) return current
+        // A closed private watch can miss a new address in the same document.
+        // Observe the public document before retrying proof on that turn.
+        if (documentKey("player") == null) return null
+        return try { accountScope("player") } catch (_: ClientFailure) { null }
+    }
+
 
     private fun monitorPlayer(session: Session, expected: String) {
         proofDeadline?.cancel()
         binding?.cancel()
         transport?.pauseOnly()
+        movingOwner = expected
         browseGuard = scope.launch {
-            // Bound even a hung provider call. A definite mismatch stops immediately.
-            withTimeoutOrNull(21_000) {
+            // Allow one page replacement plus a bounded check of its owner.
+            // Never let player proof go unchecked for more than 4.5 seconds.
+            withTimeoutOrNull(25_500) {
+                var lastMatch = android.os.SystemClock.elapsedRealtime()
                 while (isActive && foreground && !visiting && playing) {
-                    val matches = withTimeoutOrNull(1500) {
-                        var key: String? = null
-                        while (key == null) {
-                            key = try { session.accountScope("player") } catch (_: ClientFailure) { null }
-                            if (key == null) delay(200)
+                    val remaining = 4500 - (android.os.SystemClock.elapsedRealtime() - lastMatch)
+                    val key = withTimeoutOrNull(remaining) {
+                        var verified = session.readPlayerOwner()
+                        while (verified == null) {
+                            delay(200)
+                            verified = session.readPlayerOwner()
                         }
-                        key == expected
+                        verified
                     }
-                    if (matches != true) break
-                    delay(900)
+                    if (key != expected) break
+                    lastMatch = android.os.SystemClock.elapsedRealtime()
+                    withTimeoutOrNull(900) { recheck.receive() }
                 }
             }
             ensureActive()
@@ -247,6 +267,7 @@ class MainActivity : ComponentActivity() {
     private fun endBrowseGuard() {
         browseGuard?.cancel()
         browseGuard = null
+        movingOwner = null
     }
 
     private fun guardPlayback() {
@@ -293,7 +314,7 @@ class MainActivity : ComponentActivity() {
         if (!playing || !foreground || visiting || owner != expected) return
         binding = scope.launch {
             repeat(8) {
-                val confirmed = try { session.accountScope("player") } catch (_: ClientFailure) { null }
+                val confirmed = session.readPlayerOwner()
                 if (!foreground || visiting || owner != expected) return@launch
                 if (confirmed == expected) {
                     // Both pages now prove the same owner. A delayed first row is a
@@ -410,11 +431,16 @@ class MainActivity : ComponentActivity() {
                 if (attempt > 0 && slots[selected] in pending) {
                     status = "Still checking. You can open YouTube Music to finish signing in."
                 }
+                val arrived = arrival?.takeIf { attempt == 0 } ?: session.documentKey("main")
+                if (arrived == null) {
+                    delay(200)
+                    return@repeat
+                }
                 val key = runCatching { session.accountScope("main") }.getOrNull()
                 ensureActive()
                 if (key != null) {
                     if (verifyPlayerReturn) {
-                        val activePlayer = runCatching { session.accountScope("player") }.getOrNull()
+                        val activePlayer = session.readPlayerOwner()
                         ensureActive()
                         if (activePlayer == null) {
                             delay(500)
@@ -434,9 +460,8 @@ class MainActivity : ComponentActivity() {
                     }
                     val needsFlush = lastOwner == null || slots[selected] in pending
                     lastOwner = key
-                    val verifiedDocument = arrival?.takeIf { attempt == 0 } ?: session.documentKey("main") ?: return@repeat
                     ensureActive()
-                    document = verifiedDocument
+                    document = arrived
                     if (restorePaused && pausedOwner == key) {
                         stop?.join()
                         ensureActive()
@@ -634,7 +659,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        pausedOwner = if (playing && playerReady && !visiting && request?.isActive != true) owner else null
+        pausedOwner = if (playing && playerReady && !visiting && request?.isActive != true) owner ?: movingOwner else null
         super.onPause()
     }
 
@@ -666,8 +691,8 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Label("Loading music…")
                 }
-                if (playing) Action("Pause", Modifier.fillMaxWidth(), tone = Tone.MAIN, action = ::stopPlayer)
-                if (loading && mounted && foreground && !visiting) {
+                if (playing) Action("Pause", Modifier.fillMaxWidth(), tone = Tone.MAIN) { transport?.command("pause") }
+                if ((loading || checking) && mounted && foreground && !visiting && lastOwner != null) {
                     MusicTabs(path, { move(it) }, null)
                 }
             }

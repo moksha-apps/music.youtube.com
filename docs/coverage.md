@@ -31,3 +31,7 @@ Revision 096bb20 left the selected item at zero. After waiting for the verified 
 ## Samsung on 424d56a
 
 The signed-in native piano search returned rows. After selecting a result, the 5:11 player reached 0:11, Up next showed the current item and seven more durations, then Library showed 0:55 and 1:10. Pause changed the action to Play at 1:17. No acoustic or hardware evidence. Check keyboard and accessibility activation in the visible player, Next after Pause and automatic advance separately.
+
+## Samsung on 26b3ed1
+
+Piano search and Play reached 0:03 of 5:11, then Home at 0:20, Library at 0:35 and Home at 0:46. Pause changed to Play at 0:52. This establishes a moving player across those tabs only. Recheck automatic advance during a move, Back while checking the account, account mismatches, transient verification failure and acoustic output. Main website visits still stop playback.

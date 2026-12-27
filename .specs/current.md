@@ -12,7 +12,7 @@ Only music.youtube.com supplies application data. Use a named browser per login.
 
 ## Evidence
 
-The default Dev APK compiled, passed provider verification and opened the site on an emulator. One sign-in attempt terminated in the Chromium GPU process. A retry showed an Android responsiveness warning. Login and playback remain unverified.
+The default Dev APK compiled, passed provider verification and opened the site on an emulator. One sign-in attempt terminated in the Chromium GPU process. A retry showed an Android responsiveness warning. Login and playback were unverified at that point.
 
 ### Emulator follow-up
 
@@ -65,3 +65,7 @@ Charts and New releases returned native items on the emulator. The initial Moods
 The minimized website episode continued playing, but a return to native controls failed account proof. With the recovery change, the paused case restored a newly verified Home and explained why the player stopped. Continuity on this route remains unresolved. The source now gives ads and unknown items a pause-only Android session. No ad or headset test has confirmed it. The proposed hidden audio and video queue counterpart issue remains unconfirmed. Preserve genuine repeated entries.
 
 Profile 2 still showed Finish sign-in, with no rows or player from Profile 1. The Google sign-in flow presented its human-verification prompt again. No challenge was submitted.
+
+## Physical phone
+
+The signed-in Samsung reached native results and a moving player across repeated tab changes. See [Android coverage](../docs/coverage.md) for the exact build and remaining proof, transition and audio checks.
