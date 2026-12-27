@@ -35,3 +35,23 @@ The signed-in native piano search returned rows. After selecting a result, the 5
 ## Samsung on 26b3ed1
 
 Piano search and Play reached 0:03 of 5:11, then Home at 0:20, Library at 0:35 and Home at 0:46. Pause changed to Play at 0:52. This establishes a moving player across those tabs only. Recheck automatic advance during a move, Back while checking the account, account mismatches, transient verification failure and acoustic output. Main website visits still stop playback.
+
+## Samsung on f15f2ff
+
+Native piano search returned results. One item showed 0:04 of 5:11, Home 0:19, Library 0:36 and Home 0:51. Pause changed to Play at 0:58. This covers the single-item journey through verified navigation. A moving clock does not identify the physical output. No proof of automatic advance, playback during slow verification, headset events or audio focus recovery. The player keeps Pause available during navigation but requires fresh account proof before restoring other controls.
+
+On a20dc3c the verified strip can reuse the current cover on screens at least 400 dp wide. No image when the current item is uncertain or an ad is showing. Recheck transitions, narrow screens and stale artwork.
+
+## Samsung on a20dc3c
+
+The same search reached the 5:11 item. Seven +30s taps in Controls moved the timer through 2:54 and 4:49. After closing Controls and choosing Home it showed another item at 0:09 of 3:14 without choosing Next. Pause held at 0:14. This supports a transition around navigation. The panel cannot time exactly when it happened or establish seamless audio.
+
+On c54226e the public tab bar survives navigation. Main-only route changes enter a bounded player check. An interruption requests a browser mute before page pause. A fresh user playback request can restore player sound after verification. Check actual output, delayed proof and a route change while a new item loads. Showing the site and backgrounding are separate journeys.
+
+## Foreground playback through d71aa49
+
+On c54226e the 5:11 music item moved from 0:01 to Home 0:14, Library 0:33 and Home 0:45. Pause held at 0:53. On e052550 the corresponding positions were 0:00, 0:12, 0:25, 0:38 and 0:44. That build's catalog update filter could miss recovery after an owner check. Removed it on d71aa49. The single opaque foreground remains.
+
+On d71aa49, the same music item reached Home 0:11, Library 0:25 and Home 0:35. Pause held at 0:42. The paused player remained available across one warm-up and four measured Library and Home pairs. Library reached Listening history and Home showed a playable group. The median tap-to-inspection samples were 6249 ms and 8957.5 ms. The earlier c54226e medians were 5767.5 and 8945 ms. The panel and network are part of those samples. Missed frame deadlines remain high.
+
+After switching apps and returning at 0:42, Controls and Open player showed a choice to restore browser sound. Restore and open reached the website. Back returned to the same paused position. Native Play advanced to 0:49 and Pause held at 0:54. This verifies the explicit restore flow and playback state only. Sound, Bluetooth, audio focus, lock screen controls and a deliberately delayed account check still need independent evidence. A covered catalog still requests pause. A failed pause blocks a new item only if that document was exposed and its browser mute is unconfirmed.
