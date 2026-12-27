@@ -79,3 +79,11 @@ Library → Playlists showed Filter page. A synthetic unmatched term displayed S
 After one warmup pair, four Library and Home pairs reached the static collection controls and live Home play rows without an active player. Library missed 20 deadlines in 86 frames. Home missed 32 in 108. Earlier 1abd1ed measured 23 in 90 and 35 in 121 respectively. High variability and panel overhead prevent a speed claim.
 
 Home → Links → Share link opened a system overlay. The panel could not identify its contents. Back returned to the expanded row without sending. Library → Playlists → Filter page showed Show all for one letter and a playlist row for another after clearing the first filter. No playlist modification. Check scroll restoration with enough entries to span multiple screens.
+
+## Queue and playback on Samsung through 8abd4d8
+
+On 555646b, a paused seek moved from 0:47 to 1:17. Opening and closing Up next kept playback paused. On fe48dd0 and 26c4372, an unmatched queue filter returned no rows. Clearing it restored Current item and Now playing. On 26c4372 the keyboard closed. A physical headset pause racing a queue selection still needs verification.
+
+With the same 5:11 selection, Home, Library, Home and Pause showed 0:12, 0:25, 0:36 and 0:44 on 26c4372 and 0:13, 0:27, 0:41 and 0:46 on 8abd4d8. These clocks do not confirm audible output.
+
+After one warmup pair and four measured pairs, the first checks showed paused controls 5 of 8 times on 26c4372 and 7 of 8 times on 8abd4d8. Library and Home medians changed from 6683 and 6639 ms to 6732.5 and 8352.5 ms. Frame deadline misses rose from 75 of 211 to 96 of 227. Library measures native controls. Home includes live groups. Both include panel latency. Session reuse has no demonstrated speed benefit.
