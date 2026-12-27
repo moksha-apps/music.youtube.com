@@ -243,7 +243,10 @@ function queueEntry(item: Element, index: number) {
   const menu = item.querySelector<HTMLButtonElement>('ytmusic-menu-renderer button');
   const playable = !!title && !selected && availableInQueue(play);
   const options = !!title && availableInQueue(menu);
-  return { index, title, artist, duration, selected, token, playable, options };
+  const cover = item.querySelector<HTMLImageElement>('yt-img-shadow img,img.image');
+  const src = cover?.currentSrc || cover?.src || '';
+  const image = src.startsWith('https://') && src.length <= 1024 ? src : '';
+  return { index, title, artist, duration, selected, token, playable, options, image };
 }
 
 startAgent(definePageModule({

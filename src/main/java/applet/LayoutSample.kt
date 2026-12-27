@@ -50,28 +50,30 @@ internal fun previewMusic(host: MainActivity) {
             val rows = remember {
                 listOf("Night Crossing", "Daylight Radio", "Nocturne for a Rainy Morning", "Colour Theory",
                     "Far from Here", "All the Small Hours", "Low Light").mapIndexed { index, title ->
-                    JSONObject().put("title", title).put("image", "sample:$index")
+                    JSONObject().put("path","/watch?v=example$index").put("title", title).put("image", "sample:$index")
                         .put("subtitle", listOf("North Quay", "August Echo", "Mira Park")[index % 3])
                 }
             }
             var expanded by remember { mutableStateOf(false) }
-            val song = Track("example","Night Crossing","North Quay",true,106,257,false,false,
-                setOf("next","previous","audio","video"),"audio",listOf("Lyrics","Related"),60,false,"Repeat off","Shuffle off","sample:0")
+            val song = Track("example0","Night Crossing","North Quay",true,106,257,false,false,
+                setOf("next","previous","audio","video"),"audio",listOf("Lyrics","Related"),60,false,"Repeat one","Shuffle on","sample:0")
             LaunchedEffect(expanded) { render(if (expanded) "playing" else "music") }
-            if (expanded) PlayingScreen(artwork,song,"",{expanded=false},{},{},{},{},{},{})
+            if (expanded) PlayingScreen(artwork,song,"",{expanded=false},{},{},{},{})
             else Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
                 MusicHeader("Music", { sample.dismiss() }) {}
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (name in listOf("Charts", "New releases", "Moods", "Podcasts", "History")) Action(name) {}
+                    for (name in listOf("Charts", "New releases", "Moods", "Podcasts", "History")) Category(name) {}
                 }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(14.dp)) {
-                    Highlights(artwork, rows.take(3)) { expanded = true }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical=14.dp)) {
+                    Highlights(artwork, rows.take(3),song,{}) { expanded = true }
+                    Column(Modifier.padding(horizontal=14.dp)) {
                     Label("Quick picks", Modifier.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
-                    rows.forEach { MusicRow(it, artwork, "Play", true, false, {}) {} }
+                    rows.drop(3).forEach { MusicRow(it, artwork, "Play", true, false, {}) {} }
+                    }
                 }
                 CompactPlayer(artwork,song,{expanded=true},{},{})
-                MusicTabs("/", {}, {})
+                MusicTabs("/", {})
             }
         }
     }

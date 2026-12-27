@@ -23,7 +23,7 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 @Composable
-fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, openPlayer: () -> Unit) {
+fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, close: () -> Unit, openPlayer: () -> Unit) {
     var requested by remember(session, id) { mutableIntStateOf(-1) }
     var fresh by remember(session, id, requested) { mutableStateOf(false) }
     var rows by remember(session, id, requested) { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -76,6 +76,15 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Label("Up next", Modifier.weight(1f), 22, weight = FontWeight.Bold)
             Action("Close", tone = Tone.PLAIN, action = close)
+        }
+        player.track?.takeIf { it.id == id && !it.pauseOnly }?.let { song ->
+            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                artwork.Cover(song.image, Modifier.size(42.dp))
+                Column(Modifier.weight(1f).padding(start=12.dp)) {
+                    Label("Now playing",color=accent,size=12)
+                    Label(song.title,weight=FontWeight.Bold,lines=1)
+                }
+            }
         }
         if (!fresh && rows.isNotEmpty()) Label("Checking queue…", size = 13, color = muted)
         val first = rows.firstOrNull()
@@ -132,22 +141,26 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
                 val tap = if (fresh && row.optBoolean("playable")) Modifier.clickable(onClickLabel = "Play this entry") {
                     player.command("queuePlay", entry = row)
                 } else Modifier
-                Column(Modifier.fillMaxWidth().then(tap).padding(vertical = 10.dp)) {
-                    Label(if (selected) "Now playing" else (index + 1).toString(), color = if (selected) accent else muted, size = 12)
-                    Label(row.optString("title").ifBlank { "Unavailable entry" }, weight = FontWeight.SemiBold, lines = 2)
-                    Label(listOf(row.optString("artist"), row.optString("duration"))
-                        .filter { it.isNotBlank() }.joinToString(" · "), size = 13, color = muted, lines = 1)
-                }
-                if (fresh && row.optBoolean("options")) Action("Options for item ${index + 1}", tone = Tone.PLAIN) {
-                    player.command("queueMenu", entry = row, onAccepted = openPlayer)
+                Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).then(tap).heightIn(min=52.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                        if (row.optString("image").isNotBlank()) artwork.Cover(row.optString("image"),Modifier.size(40.dp))
+                        else Label((index+1).toString(),Modifier.width(38.dp),color=muted,size=13)
+                        Column(Modifier.weight(1f).padding(start=10.dp)) {
+                            Label(row.optString("title").ifBlank { "Unavailable entry" },color=if (selected) accent else ink,weight=FontWeight.SemiBold,lines=2)
+                            Label(listOf(row.optString("artist"),row.optString("duration")).filter { it.isNotBlank() }.joinToString(" · "),size=13,color=muted,lines=1)
+                        }
+                    }
+                    if (fresh && row.optBoolean("options")) Tool(Symbol.More,"Options for item ${index+1} on website") {
+                        player.command("queueMenu", entry = row, onAccepted = openPlayer)
+                    }
                 }
             }
         }
         if (player.error.isNotBlank()) Label(player.error, color = accent)
         if (player.track?.tabs?.contains("Up next") == true) {
-            Action("Manage queue on site", Modifier.fillMaxWidth(), tone = Tone.MAIN) {
+            Action("Manage queue on site", Modifier.fillMaxWidth(), tone = Tone.PLAIN) {
                 player.command("tab", tab = "Up next", onAccepted = openPlayer)
             }
-        } else Action("Website player", Modifier.fillMaxWidth(), tone = Tone.MAIN, action = openPlayer)
+        } else Action("Website player", Modifier.fillMaxWidth(), tone = Tone.PLAIN, action = openPlayer)
     }
 }

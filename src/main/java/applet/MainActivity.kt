@@ -875,7 +875,10 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.fillMaxSize()) {
                             Label("YouTube Music", Modifier.padding(16.dp), 22, weight = FontWeight.Bold)
                             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                Label(if (checking) "Checking your profile…" else "Loading music…")
+                                Column(Modifier.fillMaxSize().padding(16.dp)) {
+                                    Label(if (checking) "Checking your profile…" else "Loading music…",color=muted)
+                                    PendingRows()
+                                }
                             }
                             if (playing) Action("Pause", Modifier.fillMaxWidth(), tone = Tone.MAIN) { transport?.command("pause") }
                         }
@@ -896,7 +899,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (available || (mounted && foreground && !visiting && lastOwner != null)) {
-                    MusicTabs(path, { move(it) }, if (available) ::visit else null)
+                    MusicTabs(path) { move(it) }
                 }
             }
             return

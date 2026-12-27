@@ -52,7 +52,7 @@ fun PlaybackOptions(track: Track, player: Transport, close: () -> Unit, openPlay
         if (track.tabs.isNotEmpty()) {
             Label("In the YouTube Music player", size = 14, color = muted)
             track.tabs.forEach { tab ->
-                Action(tab, Modifier.fillMaxWidth()) {
+                Action("Open $tab on YouTube Music", Modifier.fillMaxWidth()) {
                     player.command("tab", tab = tab, onAccepted = openPlayer)
                 }
             }

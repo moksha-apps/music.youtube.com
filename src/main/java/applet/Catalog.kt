@@ -212,6 +212,15 @@ class CatalogMemory {
         }
     }
     LaunchedEffect(filter, batch) { if (filter.isNotBlank()) filteredList.scrollToItem(0) }
+    // Preserve occurrences. Only the first contiguous service group becomes a shelf.
+    val picks = remember(shown, path, batch) {
+        val section = shown.firstOrNull()?.value?.optString("section")
+        if (path == "/" && batch == 0) shown.take(6).takeWhile {
+            it.value.optString("path").startsWith("/watch?") && it.value.optString("image").isNotBlank() &&
+                it.value.optString("section") == section
+        }.takeIf { it.size >= 3 }.orEmpty() else emptyList()
+    }
+    val rest = remember(shown, picks) { shown.drop(picks.size) }
     Column(Modifier.fillMaxSize()) {
         MusicHeader(heading, accounts) {
             filter = ""
@@ -243,7 +252,7 @@ class CatalogMemory {
             }
         } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             discovery.forEach { (label, destination) ->
-                Action(label, Modifier.semantics { selected = path == destination }, tone = if (path == destination) Tone.MAIN else Tone.SOFT) {
+                Category(label, path == destination) {
                     if (path != destination) navigate(destination)
                     else pageScope.launch { list.scrollToItem(0) }
                 }
@@ -256,27 +265,41 @@ class CatalogMemory {
                 decorationBox = { field -> if (filter.isEmpty()) Label("Filter this page by title or artist", color = muted); field() })
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = if (filter.isBlank()) list else filteredList,
-            contentPadding = PaddingValues(14.dp)) {
+            contentPadding = if (picks.isEmpty()) PaddingValues(14.dp) else PaddingValues(vertical = 14.dp)) {
             if (batch > 0) item(key = "previous") {
                 Action("Previous page", Modifier.fillMaxWidth(), enabled = !paging) { turn("back") }
             }
             if (path == "/library" && batch == 0) item(key = "collections") { CollectionLinks(navigate) }
             if (rows.isEmpty() && (path != "/library" || message != "Open the website to see this selection.")) item {
-                Label(message, Modifier.padding(vertical = 24.dp), color = muted)
+                if (message == "Loading music…") PendingRows()
+                else Label(message, Modifier.padding(vertical = 24.dp), color = muted)
                 if (message != "Loading music…") {
-                    Action("Open this page", Modifier.fillMaxWidth(), tone = Tone.MAIN, action = visit)
-                    Action("Retry", Modifier.fillMaxWidth(), tone = Tone.PLAIN) { navigate(path) }
+                    Action("Retry", Modifier.fillMaxWidth(), tone = Tone.MAIN) { navigate(path) }
+                    Action("Open on website", Modifier.fillMaxWidth(), tone = Tone.PLAIN, action = visit)
                 }
             }
             if (rows.isNotEmpty() && shown.isEmpty()) item {
                 Label("No matches on this page", Modifier.padding(vertical = 16.dp), color = muted)
                 Action("Show all") { filter = ""; filtering = false }
             }
-            if (path == "/" && batch == 0 && shown.size >= 3) item(key = "featured") {
-                val picks = shown.map { it.value }.filter { it.optString("path").startsWith("/watch?") && it.optString("image").isNotBlank() }.take(8)
-                if (picks.size >= 3) Highlights(artwork, picks) { play(it.getString("path")) }
+            if (picks.isNotEmpty()) item(key = "featured") {
+                var selected by remember(picks) { mutableStateOf<JSONObject?>(null) }
+                Highlights(artwork, picks.map { it.value }, transport?.track,
+                    { selected = if (selected === it) null else it }) { play(it.getString("path")) }
+                selected?.let { song ->
+                    val link = shareAddress(song.getString("path"))
+                    if (activity != null && link != null) key(link) { ShareLink(session,canShare,link,activity) }
+                    song.optJSONArray("credits")?.let { credits ->
+                        for (i in 0 until credits.length()) {
+                            val credit = credits.getJSONObject(i)
+                            Action(credit.getString("title"), Modifier.fillMaxWidth(), tone = Tone.PLAIN) {
+                                navigate(credit.getString("path"))
+                            }
+                        }
+                    }
+                }
             }
-            itemsIndexed(shown, key = { _, row -> row.id }) { index, entry ->
+            itemsIndexed(rest, key = { _, row -> row.id }) { index, entry ->
                 val item = entry.value
                 if (entry.id == "empty-songs") {
                     Label("No songs saved yet", Modifier.padding(vertical = 24.dp), weight = FontWeight.SemiBold)
@@ -285,7 +308,8 @@ class CatalogMemory {
                 }
                 if (entry.id == "detail") {
                     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        artwork.Cover(item.optString("image"))
+                        artwork.Cover(item.optString("image"), Modifier.size(116.dp)
+                            .then(if (path.startsWith("/channel/") || path.startsWith("/@")) Modifier.clip(CircleShape) else Modifier))
                         Column(Modifier.weight(1f).padding(start = 14.dp)) {
                             Label(item.optString("title"), size = 23, weight = FontWeight.Bold, lines = 3)
                             val summary = item.optString("subtitle")
@@ -297,8 +321,10 @@ class CatalogMemory {
                     return@itemsIndexed
                 }
                 val section = item.optString("section")
-                if (section.isNotBlank() && shown.getOrNull(index - 1)?.value?.optString("section") != section)
-                    Label(section, Modifier.semantics { heading() }.padding(top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
+                if (index == 0 && picks.isNotEmpty() && section == picks[0].value.optString("section"))
+                    Label("More picks", Modifier.padding(start=14.dp,top = 18.dp,bottom = 10.dp),21,weight=FontWeight.Bold)
+                else if (section.isNotBlank() && rest.getOrNull(index - 1)?.value?.optString("section") != section)
+                    Label(section, Modifier.semantics { heading() }.padding(start=if (picks.isEmpty()) 0.dp else 14.dp, top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
                 val target = item.getString("path")
                 if (target.startsWith("mood:")) {
                     val label = item.getString("title")
@@ -317,10 +343,10 @@ class CatalogMemory {
                 val credits = item.optJSONArray("credits")
                 val link = remember(target) { shareAddress(target) }
                 var expanded by remember(document, entry.id, target) { mutableStateOf(false) }
-                MusicRow(item, artwork, kind, link != null || (credits != null && credits.length() > 0),
-                    expanded, { expanded = !expanded }) {
+                Box(Modifier.padding(horizontal = if (picks.isEmpty()) 0.dp else 14.dp)) { MusicRow(item, artwork, kind, link != null || (credits != null && credits.length() > 0),
+                    expanded, { expanded = !expanded }, matchesSong(item,transport?.track)) {
                     if (target.startsWith("/watch?")) play(target) else navigate(target)
-                }
+                } }
                 if (expanded && link != null && activity != null) {
                     key(entry.id, link) { ShareLink(session, canShare, link, activity) }
                 }
@@ -348,7 +374,7 @@ class CatalogMemory {
     }
 }
 
-@Composable internal fun MusicTabs(path: String, navigate: (String) -> Unit, visit: (() -> Unit)?) {
+@Composable internal fun MusicTabs(path: String, navigate: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().background(paper).padding(vertical = 4.dp)) {
         for ((icon, route) in listOf(Symbol.Home to "/", Symbol.Explore to "/explore", Symbol.Library to "/library")) {
             val active = route == path || route == "/library" && path.startsWith("/library/")
@@ -360,7 +386,7 @@ class CatalogMemory {
                 Label(icon.name, Modifier.padding(top = 3.dp), 12, color, weight = FontWeight.Medium)
             }
         }
-        if (visit != null) Tool(Symbol.Site, "Open website", tint = muted, press = visit)
+
     }
 }
 
@@ -387,15 +413,14 @@ class CatalogMemory {
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false)) {
             PlayingScreen(artwork, active, notice, { expanded = false }, { queueOpen = true }, { options = true },
-                { expanded = false; expand() }, { transport.command(it) },
-                { if (transport.track?.id == active.id) transport.command("seek", it) },
-                { tab -> transport.command("tab", tab = tab, onAccepted = { expanded = false; expand() }) })
+                { transport.command(it) },
+                { if (transport.track?.id == active.id) transport.command("seek", it) })
         }
         if (options) androidx.compose.ui.window.Dialog(onDismissRequest = { options = false }) {
             PlaybackOptions(active, transport, { options = false }, { options = false; expanded = false; expand() })
         }
         if (queueOpen) androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
-            UpNext(session, active.id, transport, { queueOpen = false }, { queueOpen = false; expanded = false; expand() })
+            UpNext(artwork, session, active.id, transport, { queueOpen = false }, { queueOpen = false; expanded = false; expand() })
         }
     } else if (playing) {
         Row(Modifier.fillMaxWidth().background(card).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -447,11 +472,11 @@ class CatalogMemory {
 }
 
 @Composable internal fun MusicRow(item: JSONObject, artwork: Artwork, kind: String, links: Boolean,
-    expanded: Boolean, toggle: () -> Unit, choose: () -> Unit) {
+    expanded: Boolean, toggle: () -> Unit, current: Boolean = false, choose: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = kind, onClick = choose).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        artwork.Cover(item.optString("image"))
+        artwork.Cover(item.optString("image"),Modifier.size(54.dp).then(if (kind == "Artist or profile") Modifier.clip(CircleShape) else Modifier))
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Label(item.optString("title"), weight = FontWeight.SemiBold, lines = 2)
+            Label(item.optString("title"), color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 2)
             val detail = item.optString("subtitle")
             Label(if (kind == "Play") detail.ifBlank { "Song" } else listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · "),
                 size = 13, color = muted, lines = 1)
@@ -471,18 +496,56 @@ class CatalogMemory {
     }
 }
 
-@Composable internal fun Highlights(artwork: Artwork, picks: List<JSONObject>, select: (JSONObject) -> Unit) {
-    Label("Listen now", Modifier.semantics { heading() }.padding(bottom = 12.dp), 23, weight = FontWeight.Bold)
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+private fun matchesSong(item: JSONObject, song: Track?): Boolean {
+    if (song == null || song.pauseOnly) return false
+    val path = item.optString("path")
+    return path.startsWith("/watch?") && Uri.parse(path).getQueryParameter("v") == song.id
+}
+
+@Composable internal fun Category(name: String, current: Boolean = false, action: () -> Unit) {
+    Box(Modifier.heightIn(min = 48.dp).semantics { selected = current }.clickable(role = Role.Button,onClick = action),
+        contentAlignment = Alignment.Center) {
+        Label(name,Modifier.background(if (current) ink else surface, RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp,vertical = 8.dp),14,if (current) paper else ink, FontWeight.Medium)
+    }
+}
+
+@Composable internal fun PendingRows() {
+    Loading(Modifier.padding(vertical = 16.dp)) {
+        repeat(5) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BoneShape(54.dp,54.dp)
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Bone(.7f)
+                    Bone(.42f,size = 13)
+                }
+            }
+        }
+    }
+}
+
+@Composable internal fun Highlights(artwork: Artwork, picks: List<JSONObject>, active: Track?,
+    links: (JSONObject) -> Unit, select: (JSONObject) -> Unit) {
+    Label(picks.first().optString("section").ifBlank { "Listen now" }, Modifier.semantics { heading() }
+        .padding(start = 14.dp, bottom = 12.dp), 23, weight = FontWeight.Bold)
+    LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(picks) { song ->
+            val current = matchesSong(song,active)
             Column(Modifier.width(154.dp).clickable(onClickLabel = "Play") { select(song) }) {
                 Box {
                     artwork.Cover(song.optString("image"), Modifier.size(154.dp))
                     Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp)
-                        .background(Color.Black.copy(alpha = .74f), CircleShape), Alignment.Center) { Mark(Symbol.Play, Color.White, 20) }
+                        .background(Color.Black.copy(alpha = .74f), CircleShape), Alignment.Center) {
+                        if (current) Label("●",color=accent) else Mark(Symbol.Play, Color.White, 20)
+                    }
                 }
-                Label(song.optString("title"), Modifier.padding(top = 7.dp), 15, weight = FontWeight.SemiBold, lines = 2)
-                Label(song.optString("subtitle"), size = 13, color = muted, lines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Label(song.optString("title"), size = 15, color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 1)
+                        Label(song.optString("subtitle"), size = 13, color = muted, lines = 1)
+                    }
+                    Tool(Symbol.More,"Links for " + song.optString("title")) { links(song) }
+                }
             }
         }
     }

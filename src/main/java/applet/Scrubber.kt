@@ -34,10 +34,8 @@ private fun timestamp(seconds: Long): String {
         commit(second.coerceIn(0, length))
         preview = null
     }
-    Row(Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically) {
-        Label(timestamp(position), size = 12, color = muted)
-        Box(Modifier.weight(1f).height(48.dp).padding(horizontal = 12.dp)
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(48.dp)
             .semantics {
                 contentDescription = "Playback position"
                 stateDescription = timestamp(position) + " of " + timestamp(length)
@@ -64,6 +62,9 @@ private fun timestamp(seconds: Long): String {
                 if (fraction < 1f) Spacer(Modifier.weight(1f - fraction))
             }
         }
-        Label(timestamp(length), size = 12, color = muted)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
+            Label(timestamp(position), size = 13, color = muted)
+            Label(timestamp(length), size = 13, color = muted)
+        }
     }
 }
