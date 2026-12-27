@@ -41,3 +41,11 @@ On the next build, the signed-in Podcasts to show to episode journey reached the
 On 1871b1e Android accessibility reported Video checked at 1:09, Audio checked at 1:23 and Video checked again at 1:36. Pause held at 1:38. Open player showed the site controls, including Up next and Related. Return to applet restored the paused native controls at 1:38. These observations cover position and selected mode. They do not establish decoded picture quality, audible output or gapless playback.
 
 The follow-up review also identified audio without controls on interrupted visits, Pause coupled to the watch URL, and uncontrolled playback while main proof was pending. The app now requests silence again when returning from an interrupted player visit. Pause does not require the prior watch ID. A temporary Android session offers Pause without private metadata until the player rebinds. Recheck interruption, item transition and media-button paths on the emulator. The last default build passed prepare, applet check, strict TypeScript and APK verification. Android lint reported zero errors and eight warnings.
+
+### Android background and return through 5b7f44b
+
+Leaving for Android Settings during playback originally removed the mini player. Capturing the verified owner in onPause preserved the information needed to check the same owner after the runtime stopped its account readers. The applet clears the live controls on stop. It checks for a paused player and matching fresh owner proofs before restoring the controls. Play still needs a deliberate tap.
+
+On the assigned emulator an episode advanced from 1:25 to 1:36. After switching to Android Settings and returning, the applet showed Play at 1:38. After an explicit tap it advanced to 1:48. Pause held it at 1:49. This checks foreground restoration only. It does not measure audible output while the app is hidden or prove music playback in the background.
+
+The second profile had no catalog or player from the first profile. Google requested human verification during sign-in. Two authenticated accounts and channel switching still need a separate check.
