@@ -67,6 +67,10 @@ class Artwork {
     }
 
     @Composable fun Cover(address: String) {
+        if (address.startsWith("sample:")) {
+            SampleCover(address, Modifier.size(54.dp))
+            return
+        }
         val bitmap by key(this, address) {
             produceState(cache.get(address)) {
                 if (value == null) {

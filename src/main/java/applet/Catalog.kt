@@ -209,14 +209,10 @@ class CatalogMemory {
     }
     LaunchedEffect(filter, batch) { if (filter.isNotBlank()) filteredList.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label(heading, Modifier.weight(1f), if (heading.length > 9) 18 else 26, weight = FontWeight.Bold, lines = 2)
-            Action("Search", tone = Tone.PLAIN) {
-                filter = ""
-                filtering = false
-                searching = !searching
-            }
-            Action("Accounts", tone = Tone.PLAIN, action = accounts)
+        MusicHeader(heading, accounts) {
+            filter = ""
+            filtering = false
+            searching = !searching
         }
         if (searching) Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(term, { term = it.take(180) }, Modifier.weight(1f).background(surface).padding(14.dp),
@@ -313,28 +309,9 @@ class CatalogMemory {
                 val credits = item.optJSONArray("credits")
                 val link = remember(target) { shareAddress(target) }
                 var expanded by remember(document, entry.id, target) { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth().clickable(onClickLabel = kind) {
+                MusicRow(item, artwork, kind, link != null || (credits != null && credits.length() > 0),
+                    expanded, { expanded = !expanded }) {
                     if (target.startsWith("/watch?")) play(target) else navigate(target)
-                }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    artwork.Cover(item.optString("image"))
-                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                        Label(item.optString("title"), weight = FontWeight.SemiBold, lines = 2)
-                        val detail = item.optString("subtitle")
-                        Label(listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · "),
-                            size = 13, color = muted, lines = 1)
-                    }
-                    if (link != null || (credits != null && credits.length() > 0)) {
-                        // This action is always enabled and has no selection animation.
-                        Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics {
-                                contentDescription = "Links for " + item.optString("title")
-                                stateDescription = if (expanded) "Expanded" else "Collapsed"
-                            }
-                            .clickable(role = Role.Button) { expanded = !expanded }.padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center) {
-                            Label(if (expanded) "Hide links" else "Links", color = accent, weight = FontWeight.Medium)
-                        }
-                    }
                 }
                 if (expanded && link != null && activity != null) {
                     key(entry.id, link) { ShareLink(session, canShare, link, activity) }
@@ -474,4 +451,37 @@ class CatalogMemory {
         }
     }
     if (notice.isNotEmpty()) Label(notice, color = muted)
+}
+
+@Composable internal fun MusicHeader(heading: String, accounts: () -> Unit, search: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label(heading, Modifier.weight(1f), if (heading.length > 9) 18 else 26, weight = FontWeight.Bold, lines = 2)
+        Action("Search", tone = Tone.PLAIN) { search() }
+        Action("Accounts", tone = Tone.PLAIN, action = accounts)
+    }
+}
+
+@Composable internal fun MusicRow(item: JSONObject, artwork: Artwork, kind: String, links: Boolean,
+    expanded: Boolean, toggle: () -> Unit, choose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = kind, onClick = choose).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        artwork.Cover(item.optString("image"))
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Label(item.optString("title"), weight = FontWeight.SemiBold, lines = 2)
+            val detail = item.optString("subtitle")
+            Label(listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · "),
+                size = 13, color = muted, lines = 1)
+        }
+        if (links) {
+            // This action is always enabled and has no selection animation.
+            Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics {
+                    contentDescription = "Links for " + item.optString("title")
+                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                }
+                .clickable(role = Role.Button) { toggle() }.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center) {
+                Label(if (expanded) "Hide links" else "Links", color = accent, weight = FontWeight.Medium)
+            }
+        }
+    }
 }
