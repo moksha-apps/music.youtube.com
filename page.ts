@@ -97,6 +97,8 @@ function keyFor(path: string) {
 }
 
 const selectors = {
+  shuffle: 'ytmusic-player-bar .shuffle button, ytmusic-player-bar .expand-shuffle button',
+  repeat: 'ytmusic-player-bar .repeat button',
   next: 'ytmusic-player-bar .next-button button',
   previous: 'ytmusic-player-bar .previous-button button',
   rewind: 'ytmusic-player-bar .rewind-button button',
@@ -121,9 +123,32 @@ function playerTabs(doc: Document) {
   for (const node of doc.querySelectorAll<HTMLElement>('ytmusic-player-page [role="tab"]')) {
     if (!node.getClientRects().length || node.closest('[hidden],[disabled],[aria-disabled=true]')) continue;
     const name = clean(node);
-    if (['Lyrics', 'Related', 'Details', 'Comments'].includes(name)) tabs.set(name, node);
+    if (['Up next', 'Lyrics', 'Related', 'Details', 'Comments'].includes(name)) tabs.set(name, node);
   }
   return tabs;
+}
+
+const entries = new WeakMap<Element, {signature: string, token: string}>();
+
+function availableInQueue(node: HTMLElement | null) {
+  return !!node && !!node.getClientRects().length && !node.closest('[hidden],[disabled],[aria-disabled=true]') &&
+    getComputedStyle(node).visibility === 'visible';
+}
+
+function queueEntry(item: Element, index: number) {
+  const title = clean(item.querySelector('.song-title'));
+  const artist = clean(item.querySelector('.byline'));
+  const duration = clean(item.querySelector('.duration'));
+  const selected = item.hasAttribute('selected');
+  const signature = JSON.stringify([index, title, artist, duration, selected]);
+  const prior = entries.get(item);
+  const token = prior?.signature === signature ? prior.token : crypto.randomUUID();
+  entries.set(item, {signature, token});
+  const play = item.querySelector<HTMLElement>('ytmusic-play-button-renderer[role=button]');
+  const menu = item.querySelector<HTMLButtonElement>('ytmusic-menu-renderer button');
+  const playable = !selected && availableInQueue(play);
+  const options = availableInQueue(menu);
+  return { index, title, artist, duration, selected, token, playable, options };
 }
 
 startAgent(definePageModule({
@@ -156,6 +181,20 @@ startAgent(definePageModule({
           play.click();
           break;
         }
+        case 'queuePlay':
+        case 'queueMenu': {
+          if (!Number.isInteger(args.index) || args.index < 0 || args.index >= 100) return false;
+          const item = doc.querySelectorAll('ytmusic-player-queue-item')[args.index];
+          if (!item) return false;
+          const entry = queueEntry(item, args.index);
+          const play = args.action === 'queuePlay';
+          if (entry.token !== args.token || !(play ? entry.playable : entry.options)) return false;
+          const button = item.querySelector<HTMLElement>(play ? 'ytmusic-play-button-renderer[role=button]' : 'ytmusic-menu-renderer button');
+          if (!button || !availableInQueue(button)) return false;
+          if (play) blocked = false;
+          button.click();
+          break;
+        }
         case 'volume':
           if (!Number.isInteger(args.percent) || args.percent < 0 || args.percent > 100) return false;
           media.volume = args.percent / 100;
@@ -174,7 +213,10 @@ startAgent(definePageModule({
           break;
         default: {
           const button = available(doc).get(args.action);
-          if (!button || button.getAttribute('aria-pressed') === 'true') return false;
+          if (!button) return false;
+          if (args.action === 'shuffle' || args.action === 'repeat') {
+            if (!args.label || button.getAttribute('aria-label') !== args.label) return false;
+          } else if (button.getAttribute('aria-pressed') === 'true') return false;
           button.click();
         }
       }
@@ -190,10 +232,8 @@ startAgent(definePageModule({
       if (!id || !principal()) return;
       const items = doc.querySelectorAll('ytmusic-player-queue-item');
       const rows = Array.from(items).slice(0, 100).map((item, index) => {
-        const title = clean(item.querySelector('.song-title'));
-        const artist = clean(item.querySelector('.byline'));
-        const duration = clean(item.querySelector('.duration'));
-        return { key: String(index), value: { id, title, artist, duration, selected: item.hasAttribute('selected') } };
+        const entry = queueEntry(item, index);
+        return { key: entry.token, value: { id, ...entry } };
       }).filter(row => row.value.title);
       const next = JSON.stringify(rows);
       if (next === lastQueue) return;
@@ -216,6 +256,8 @@ startAgent(definePageModule({
       const buttons = available(doc);
       const mode = ['audio', 'video'].find(name => buttons.get(name)?.getAttribute('aria-pressed') === 'true') ?? '';
       const info = { controls: Array.from(buttons.keys()), mode,
+        repeat: buttons.get('repeat')?.getAttribute('aria-label') ?? '',
+        shuffle: buttons.get('shuffle')?.getAttribute('aria-label') ?? '',
         tabs: Array.from(playerTabs(doc).keys()), volume: Math.round(media.volume * 100), muted: media.muted,
         buffering: !media.paused && media.readyState < 3, id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
         playing: !media.paused && !media.ended, position: Math.floor(media.currentTime || 0),
@@ -250,7 +292,7 @@ startAgent(definePageModule({
       }, 350);
     };
     const observer = new MutationObserver(schedule);
-    observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','disabled','selected'] });
+    observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','aria-label','disabled','selected'] });
     schedule();
     window.setTimeout(schedule, 1500);
     page.onDocument(() => { state(); schedule(); });

@@ -43,6 +43,12 @@ fun PlaybackOptions(track: Track, player: Transport, close: () -> Unit, openPlay
                 Action("+30s") { player.command("seek", (track.position + 30).coerceAtMost(track.duration)) }
             }
         }
+        if (track.shuffleLabel.isNotBlank()) Action(track.shuffleLabel, Modifier.fillMaxWidth()) {
+            player.command("shuffle")
+        }
+        if (track.repeatLabel.isNotBlank()) Action(track.repeatLabel, Modifier.fillMaxWidth()) {
+            player.command("repeat")
+        }
         if (track.tabs.isNotEmpty()) {
             Label("In the YouTube Music player", size = 14, color = muted)
             track.tabs.forEach { tab ->

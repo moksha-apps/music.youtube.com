@@ -75,7 +75,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
     }
     if (queueOpen && active != null && !active.ad) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
-            UpNext(session, active.id, { queueOpen = false }, { queueOpen = false; expand() })
+            UpNext(session, active.id, transport, { queueOpen = false }, { queueOpen = false; expand() })
         }
     }
     fun search() {

@@ -23,7 +23,7 @@ private object Arguments : Codec<JSONObject> {
 data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
                  val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
                  val controls: Set<String>, val mode: String, val tabs: List<String>,
-                 val volume: Int, val muted: Boolean)
+                 val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String)
 
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
@@ -96,7 +96,8 @@ class Transport(private val context: Context, private val browser: Session,
                             val next = Track(data.getString("id"), data.optString("title"), data.optString("artist"),
                                 data.optBoolean("playing"), data.optLong("position"), data.optLong("duration"), data.optBoolean("ad"),
                                 data.optBoolean("buffering"), controls, data.optString("mode"), tabs,
-                                data.optInt("volume", 100).coerceIn(0, 100), data.optBoolean("muted"))
+                                data.optInt("volume", 100).coerceIn(0, 100), data.optBoolean("muted"),
+                                data.optString("repeat"), data.optString("shuffle"))
                             if (next != track) update(next, token)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
@@ -108,7 +109,7 @@ class Transport(private val context: Context, private val browser: Session,
     }
 
     fun command(action: String, seconds: Long = 0, percent: Int? = null,
-                tab: String? = null, onAccepted: (() -> Unit)? = null) {
+                tab: String? = null, entry: JSONObject? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             starting?.cancel()
             val token = generation
@@ -134,6 +135,12 @@ class Transport(private val context: Context, private val browser: Session,
                 val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
                 if (percent != null) args.put("percent", percent)
                 if (tab != null) args.put("tab", tab)
+                if (action == "repeat") args.put("label", item.repeatLabel)
+                if (action == "shuffle") args.put("label", item.shuffleLabel)
+                if (entry != null) {
+                    if (entry.optString("id") != item.id) return@launch
+                    args.put("token", entry.getString("token")).put("index", entry.getInt("index"))
+                }
                 val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
                 if (token != generation || track?.id != item.id) return@launch
                 error = if (accepted) "" else "Use the site player for this control."
