@@ -69,3 +69,11 @@ On the emulator, New playlist opened a dialog. Privacy initially read Public. Th
 A playlist with zero tracks can still show several playable suggestions. Only rows inside ytmusic-playlist-shelf-renderer count as entries. The header action menu and the individual track menu are different controls. The track menu exposed Play next, Add to queue, Remove from playlist and Share. Removal showed Undo. Verify the track count again after returning. The native playlist screen now groups separate suggestions outside the saved list.
 
 The queue on an episode may have one selected item. A menu button can have dimensions while its computed visibility is hidden. Do not offer a native action based on geometry alone. Verify queue entry identity again before each gesture. The official player provides the Up next tab when per-item controls are unavailable.
+
+## Discovery, paging and minimized playback
+
+The signed-in Moods & genres page exposed 49 navigation buttons in this session. A button such as Chill held text inside a button element without an anchor. Clicking it replaced the category list with playlist shelves. The page could keep /moods_and_genres during that replacement. Identify the live button and the document, then watch the rows. Reopening the directory on Back restored the category buttons.
+
+The episode player retained a same-origin watch link in the player title after minimizing to /podcasts. Its v parameter matched the expanded episode. Use the player link where available and fall back to a watch address. Neither ID establishes ownership. Keep Pause accessible if the item is changing. Do not retain song metadata or seek and skip actions during an ad.
+
+A long catalog can contain more than a hundred rendered entries. The native list reads 50 at a time plus any detail header. Page changes require the same account, route, document and current batch. A site continuation and another batch already in the document are separate cases. Keep a website link when completion is unknown.

@@ -57,3 +57,11 @@ On the dedicated emulator, Library exposed eight native collections and history.
 The native playback panel on a podcast exposed Details, Comments and Related. Player volume went from 100% to 90%. Mute and Unmute changed the observed state. The level was restored to 100%. A forward jump changed 1:57 to 2:27 and rewind changed it to 2:17. Related opened the correct site tab and preserved position. An initial queue action failed because its page button was hidden. The corrected panel omitted the unavailable action. Manage queue on site opened Up next and returned to the paused episode.
 
 Build checks passed with zero Android lint errors and eight warnings. No evidence yet for a multi-item queue transition, shuffle, repeat, autoplay, music lyrics, Bluetooth or a second signed-in account. Profile 2 returned to Finish sign-in after the Google prompt disappeared.
+
+### Discovery and playback review through 93986a6
+
+Charts and New releases returned native items on the emulator. The initial Moods screen missed all buttons. After the fix Chill showed playlist rows and Android Back returned to the category list. Listening history showed episode detail entries. The podcast collection reached the third page and returned to the first with two Previous page actions. This confirms paging past 100 rendered entries. A longer library playlist that requires a website continuation still needs verification.
+
+The minimized website episode continued playing, but a return to native controls failed account proof. With the recovery change, the paused case restored a newly verified Home and explained why the player stopped. Continuity on this route remains unresolved. The source now gives ads and unknown items a pause-only Android session. No ad or headset test has confirmed it. The proposed hidden audio and video queue counterpart issue remains unconfirmed. Preserve genuine repeated entries.
+
+Profile 2 still showed Finish sign-in, with no rows or player from Profile 1. The Google sign-in flow presented its human-verification prompt again. No challenge was submitted.
