@@ -101,8 +101,7 @@ import androidx.compose.ui.unit.dp
     val one = state == "repeat one" || state == "repeat: one"
     val active = one || state in setOf("shuffle on", "shuffle: on", "repeat all", "repeat: all", "repeat on")
     Box(contentAlignment = Alignment.BottomCenter) {
-        Tool(icon,label,tint=if (active) accent else muted,press=press)
-        if (one) Label("1",size=11,color=accent)
-        else if (active) Spacer(Modifier.size(4.dp).background(accent,CircleShape))
+        Tool(if (one) Symbol.RepeatOne else icon,label,tint=if (active) accent else muted,press=press)
+        if (active) Spacer(Modifier.size(4.dp).background(accent,CircleShape))
     }
 }

@@ -536,17 +536,18 @@ private fun matchesSong(item: JSONObject, song: Track?): Boolean {
         items(picks) { song ->
             val current = matchesSong(song,active)
             val playable = song.optString("path").startsWith("/watch?")
-            Column(Modifier.width(160.dp).clickable(onClickLabel = if (playable) "Play" else "Open") { select(song) }) {
+            val edge = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) 184.dp else 160.dp
+            Column(Modifier.width(edge).clickable(onClickLabel = if (playable) "Play" else "Open") { select(song) }) {
                 Box {
-                    artwork.Cover(song.optString("image"), Modifier.size(160.dp))
+                    artwork.Cover(song.optString("image"), Modifier.size(edge))
                     if (playable) Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp)
                         .background(Color.Black.copy(alpha = .74f), CircleShape), Alignment.Center) {
-                        if (current) Mark(Symbol.Queue, accent, 19) else Mark(Symbol.Play, Color.White, 20)
+                        if (current) Mark(Symbol.Playing, accent, 22) else Mark(Symbol.Play, Color.White, 20)
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(top = 7.dp),verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f)) {
-                        Label(song.optString("title"), size = 15, color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 1)
+                        Label(song.optString("title"), size = 15, color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 2)
                         Label(song.optString("subtitle"), size = 13, color = muted, lines = 1)
                     }
                     if (shareAddress(song.optString("path")) != null || (song.optJSONArray("credits")?.length() ?: 0) > 0)
