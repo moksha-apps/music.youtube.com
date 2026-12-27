@@ -320,7 +320,7 @@ class CatalogMemory {
                             if (summary.isNotBlank()) Label(summary, color = muted, size = 14, lines = 3)
                         }
                     }
-                    Action(if (path.startsWith("/playlist?")) "Playlist options on site" else "More on YouTube Music",
+                    Action(if (path.startsWith("/playlist?")) "Playlist options on site" else "More on the website",
                         Modifier.fillMaxWidth().padding(bottom = 12.dp), action = visit)
                     return@itemsIndexed
                 }
@@ -371,7 +371,7 @@ class CatalogMemory {
                 }
                 Label(if (paging) "Loading…" else pageNotice.ifEmpty { "Showing the items loaded so far." },
                     Modifier.padding(vertical = 12.dp), color = muted)
-                Action("More on YouTube Music", Modifier.fillMaxWidth(), action = visit)
+                Action("More on the website", Modifier.fillMaxWidth(), action = visit)
             }
         }
         PlayerStrip(artwork, session, transport, problem, starting, playing, cancelStart, expand)

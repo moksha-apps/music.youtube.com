@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.first
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
 
-internal val Night = Palette(true, 0xff0d0d10, 0xff1c1b20, 0xff29282e, 0xfffaf9fc, 0xffb6b3be, 0xff39383e, 0xffff8797)
+private val Night = Palette(true, 0xff0d0d10, 0xff1c1b20, 0xff29282e, 0xfffaf9fc, 0xffb6b3be, 0xff39383e, 0xffff8797)
 private object Empty : Codec<Unit> {
     override fun encode(value: Unit) = "{}"
     override fun decode(json: String) = Unit
@@ -910,15 +910,13 @@ class MainActivity : ComponentActivity() {
             Label("YouTube Music", size = 32, weight = FontWeight.Bold)
             Group("Profile ${selected + 1}") {
                 Label(status, Modifier.padding(16.dp), color = muted)
-                Action(if (owner == null) "Open YouTube Music" else "Open website", Modifier.fillMaxWidth(),
+                Action(if (owner == null) "Sign in or continue on website" else "Open website", Modifier.fillMaxWidth(),
                     Tone.MAIN, mounted) { visit() }
             }
             if (mounted && owner == null && slots[selected] !in pending)
                 Action("Reload Home", Modifier.fillMaxWidth()) { reloadHome() }
             if (owner != null) Action("Return to music") { accounts = false }
-            if (playing) Action("Pause", action = ::stopPlayer)
-            if (packageName.endsWith(".dev")) Action("Preview layout") { previewMusic(this@MainActivity) }
-            if (packageName.endsWith(".dev")) Action("Preview normal") { previewMusic(this@MainActivity, false) }
+            if (playing) Action("Stop playback", action = ::stopPlayer)
             Heading("Accounts")
             slots.indices.forEach { index ->
                 val detail = if (slots[index] in pending) " · Finish sign-in" else ""
