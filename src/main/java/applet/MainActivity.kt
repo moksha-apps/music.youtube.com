@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private var navigation: Job? = null
     private var owner by mutableStateOf<String?>(null)
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -90,7 +91,17 @@ class MainActivity : ComponentActivity() {
         fun content() = ComposeView(this).apply {
             setBackgroundColor(Night.paper.toArgb())
             setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent { Themed(Night) { Dashboard() } }
+            setContent {
+                androidx.compose.ui.platform.InterceptPlatformTextInput(
+                    interceptor = { request, next ->
+                        next.startInputMethod { editor ->
+                            val connection = request.createInputConnection(editor)
+                            editor.imeOptions = editor.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                            connection
+                        }
+                    }
+                ) { Themed(Night) { Dashboard() } }
+            }
         }
         val screen = content()
         root.addView(screen)

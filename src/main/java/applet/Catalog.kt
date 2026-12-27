@@ -103,6 +103,8 @@ class CatalogMemory {
     var term by remember(path) { mutableStateOf(path.toUri().getQueryParameter("q").orEmpty()) }
     var searching by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
+    // Keep the original scroll anchor untouched when indices refer to filtered rows.
+    val filteredList = remember(path, document) { LazyListState() }
     val pageScope = rememberCoroutineScope()
     val first = rows.firstOrNull()?.value
     val batch = first?.optInt("batch") ?: 0
@@ -205,11 +207,15 @@ class CatalogMemory {
                 it.value.optString("subtitle").contains(term, ignoreCase = true)
         }
     }
-    LaunchedEffect(filter) { if (filter.isNotBlank()) list.scrollToItem(0) }
+    LaunchedEffect(filter, batch) { if (filter.isNotBlank()) filteredList.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Label(heading, Modifier.weight(1f), if (heading.length > 9) 18 else 26, weight = FontWeight.Bold, lines = 2)
-            Action("Search", tone = Tone.PLAIN) { searching = !searching }
+            Action("Search", tone = Tone.PLAIN) {
+                filter = ""
+                filtering = false
+                searching = !searching
+            }
             Action("Accounts", tone = Tone.PLAIN, action = accounts)
         }
         if (searching) Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -224,6 +230,7 @@ class CatalogMemory {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
                 if (path in collections && rows.isNotEmpty() && first?.optString("path") != "") {
                     Action(if (filtering) "Clear filter" else "Filter page") {
+                        searching = false
                         filtering = !filtering
                         filter = ""
                     }
@@ -248,7 +255,8 @@ class CatalogMemory {
                 singleLine = true, textStyle = TextStyle(color = ink, fontSize = 17.sp),
                 decorationBox = { field -> if (filter.isEmpty()) Label("Filter this page by title or artist", color = muted); field() })
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(14.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = if (filter.isBlank()) list else filteredList,
+            contentPadding = PaddingValues(14.dp)) {
             if (batch > 0) item(key = "previous") {
                 Action("Previous page", Modifier.fillMaxWidth(), enabled = !paging) { turn("back") }
             }
@@ -316,7 +324,12 @@ class CatalogMemory {
                             size = 13, color = muted, lines = 1)
                     }
                     if (link != null || (credits != null && credits.length() > 0)) {
-                        Action(if (expanded) "Hide links" else "Links", tone = Tone.PLAIN) { expanded = !expanded }
+                        // This action is always enabled and has no selection animation.
+                        Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .clickable(role = Role.Button) { expanded = !expanded }.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center) {
+                            Label(if (expanded) "Hide links" else "Links", color = accent, weight = FontWeight.Medium)
+                        }
                     }
                 }
                 if (expanded && link != null && activity != null) {
@@ -436,6 +449,7 @@ class CatalogMemory {
     var notice by remember(address) { mutableStateOf("") }
     var checking by remember(address) { mutableStateOf(false) }
     Action("Share link…", Modifier.fillMaxWidth(), enabled = !checking) {
+        notice = ""
         checking = true
         scope.launch {
             try {

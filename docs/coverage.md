@@ -16,7 +16,7 @@ See [site observations](site.md) and [plan](plan.md). Site means a visible hando
 | Audio and video, seek and mini-player | Native controls around a separate website player | Verify sustained playback, seek, mode switch and minimized navigation. Confirm local output independently of the displayed position. |
 | Lyrics and related | Site tabs reached from controls where available | Check absent lyrics, track changes and return to the same queue. Native text rendering remains open. |
 | Interruptions and Android controls | Foreground media session and guarded pause. Background resume disabled | Verify headset, focus, automatic advance and delayed proof. Require matching scopes for playback and browse data. Check silence separately from metadata removal. |
-| Uploads, settings and sharing | Site-dependent | Confirm route availability. No uploads, external sends or changes. |
+| Uploads, settings and sharing | Native share chooser for watch, channel and podcast links. Website for other actions | Confirm route availability. No uploads, external sends or changes. |
 
 ## Samsung on 62bf502
 
