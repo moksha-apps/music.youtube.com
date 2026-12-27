@@ -62,6 +62,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
         "/moods_and_genres" -> "Moods & genres"
         else -> if (path.startsWith("/search?")) "Results" else "Music"
     }
+    var partial by remember(document) { mutableStateOf(false) }
     var rows by remember(path) { mutableStateOf<List<Item<JSONObject>>>(emptyList()) }
     var message by remember(path) { mutableStateOf("Loading music…") }
     var term by remember(path) { mutableStateOf(path.toUri().getQueryParameter("q").orEmpty()) }
@@ -69,12 +70,12 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
     var queueOpen by remember { mutableStateOf(false) }
     val active = transport?.track
     var options by remember(active?.id) { mutableStateOf(false) }
-    if (options && active != null && !active.ad) {
+    if (options && active != null && !active.pauseOnly) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { options = false }) {
             PlaybackOptions(active, transport, { options = false }, { options = false; expand() })
         }
     }
-    if (queueOpen && active != null && !active.ad) {
+    if (queueOpen && active != null && !active.pauseOnly) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { queueOpen = false }) {
             UpNext(session, active.id, transport, { queueOpen = false }, { queueOpen = false; expand() })
         }
@@ -100,6 +101,7 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                                 !state.cached && it.value.optString("documentKey") == document &&
                                     (!library || it.value.optString("route").substringBefore('?') == path)
                             }
+                            partial = !state.complete || state.total > rows.size
                             message = "Open the website to see this selection."
                         }
                         is FeedState.Failed -> message = "Could not load music. Try the website."
@@ -191,13 +193,17 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                     }
                 }
             }
+            if (partial && rows.isNotEmpty()) item(key = "continuation") {
+                Label("Showing the items loaded so far.", Modifier.padding(vertical = 12.dp), color = muted)
+                Action("More on YouTube Music", Modifier.fillMaxWidth(), action = visit)
+            }
         }
         val notice = transport?.error?.takeIf { it.isNotBlank() } ?: problem
         if (notice.isNotBlank()) Label(notice, Modifier.padding(12.dp), color = accent)
         if (playing) {
             val current = transport?.track
             if (current != null) {
-                if (!current.ad) {
+                if (!current.pauseOnly) {
                     Row(Modifier.fillMaxWidth().background(surface).horizontalScroll(rememberScrollState())) {
                         Action("Up next", tone = Tone.PLAIN) { queueOpen = true }
                         Action("Controls", tone = Tone.PLAIN) { options = true }
@@ -218,12 +224,14 @@ private fun CollectionLinks(navigate: (String) -> Unit) {
                 Column(Modifier.weight(1f).clickable(onClick = expand).padding(vertical = 12.dp)) {
                     Label(if (current?.ad == true) "Open ad controls" else current?.title?.ifBlank { null } ?: "Open player",
                         lines = 1, weight = FontWeight.Bold)
-                    if (current != null && !current.ad) {
+                    if (current != null && !current.pauseOnly) {
                         Label(if (current.buffering) "Buffering…" else current.artist, size = 13, color = muted, lines = 1)
 
                     }
                 }
-                if (current != null && !current.ad) {
+                if (current == null || current.pauseOnly) {
+                    Action("Pause", tone = Tone.PLAIN) { transport?.command("pause") }
+                } else {
                     if ("rewind" in current.controls)
                         Action("−10s", tone = Tone.PLAIN) { transport.command("rewind") }
                     else if ("previous" in current.controls)

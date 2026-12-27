@@ -23,7 +23,9 @@ internal object Arguments : Codec<JSONObject> {
 data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
                  val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
                  val controls: Set<String>, val mode: String, val tabs: List<String>,
-                 val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String)
+                 val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String) {
+    val pauseOnly get() = ad || id.isBlank()
+}
 
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
@@ -126,7 +128,7 @@ class Transport(private val context: Context, private val browser: Session,
         val expected = owner ?: return
         val item = track ?: return
         val token = generation
-        if (item.ad || currentOwner() != expected) return
+        if (item.pauseOnly || currentOwner() != expected) return
         if (action == "play" && (item.playing || starting?.isActive == true)) return
         val operation = scope.launch {
             try {
@@ -161,12 +163,21 @@ class Transport(private val context: Context, private val browser: Session,
         val before = track
         if (before?.id != next.id || next.playing && !before.playing) error = ""
         track = next
-        if (next.ad) {
-            media?.isActive = false
-            return
-        }
         val session = media ?: MediaSession(context, "Music").also { created ->
             media = created
+        }
+        if (next.pauseOnly) {
+            session.setMetadata(null)
+            session.setCallback(object : MediaSession.Callback() {
+                override fun onPause() { if (generation == token) command("pause") }
+                override fun onStop() = onPause()
+            })
+            session.setPlaybackState(PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+                .setState(if (next.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                    PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f).build())
+            session.isActive = true
+            return
         }
         if (before?.id != next.id || before.artist != next.artist || before.title != next.title || before.duration != next.duration || before.ad) {
             session.setMetadata(MediaMetadata.Builder()

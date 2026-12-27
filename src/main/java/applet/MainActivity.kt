@@ -388,6 +388,11 @@ class MainActivity : ComponentActivity() {
                 }
                 delay(650)
             }
+            if (verifyPlayerReturn) {
+                reloadHome()
+                problem = "Playback stopped because the player account could not be verified."
+                return@launch
+            }
             stopPlayer()
             checking = false
             status = if (slots[selected] in pending) "Open YouTube Music to sign in or choose a channel."

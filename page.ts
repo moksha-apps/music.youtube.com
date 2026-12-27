@@ -108,6 +108,17 @@ function keyFor(path: string) {
   return (hash >>> 0).toString(36);
 }
 
+function activeItem(doc: Document) {
+  const link = doc.querySelector<HTMLAnchorElement>('ytmusic-player a.ytp-title-link[href]');
+  for (const address of [link?.href, location.href]) {
+    if (!address) continue;
+    const url = new URL(address);
+    const id = url.searchParams.get('v');
+    if (url.origin === origin && url.pathname === '/watch' && id && /^[A-Za-z0-9_-]{11}$/.test(id)) return id;
+  }
+  return null;
+}
+
 const selectors = {
   shuffle: 'ytmusic-player-bar .shuffle button, ytmusic-player-bar .expand-shuffle button',
   repeat: 'ytmusic-player-bar .repeat button',
@@ -187,7 +198,7 @@ startAgent(definePageModule({
     transport: async (args, doc) => {
       if (args.action === 'pause') return pause(doc);
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
-      const id = new URL(location.href).searchParams.get('v');
+      const id = activeItem(doc);
       if (!id || !media || !principal() || id !== args.id || doc.querySelector('.ad-showing')) return false;
       switch (args.action) {
         case 'play': {
@@ -250,7 +261,7 @@ startAgent(definePageModule({
     let lastState = '';
     let lastQueue = '';
     const queue = () => {
-      const id = new URL(location.href).searchParams.get('v');
+      const id = activeItem(doc);
       if (!id || !principal()) return;
       const items = doc.querySelectorAll('ytmusic-player-queue-item');
       const rows = Array.from(items).slice(0, 100).map((item, index) => {
@@ -264,13 +275,23 @@ startAgent(definePageModule({
     };
     const state = () => {
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
-      const id = new URL(location.href).searchParams.get('v');
-      if (!media || !id || !principal()) {
+      const id = activeItem(doc);
+      if (!media || !principal()) {
         if (lastState) {
           lastState = '';
           lastQueue = '';
           page.feed('playback').publish([], {complete: true});
           page.feed('queue').publish([], {complete: true});
+        }
+        return;
+      }
+      if (!id) {
+        const pendingState = media.paused ? 'unknown-paused' : 'unknown-playing';
+        if (lastState !== pendingState) {
+          lastState = pendingState;
+          lastQueue = '';
+          page.feed('playback').publish([{key:'current', value:{id:'', playing:!media.paused}}], {complete:true});
+          page.feed('queue').publish([], {complete:true});
         }
         return;
       }
@@ -302,13 +323,13 @@ startAgent(definePageModule({
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
-        if (lastState) state();
+        if (lastState || activeItem(doc)) { state(); queue(); }
         if (!principal()) { last = ''; return; }
-        if (location.pathname === '/watch') { state(); queue(); return; }
+        if (location.pathname === '/watch') return;
         const rows = catalog(doc);
         const data = JSON.stringify(rows);
         if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
-          page.feed('catalog').publish(rows, { complete: rows.length === 0 });
+          page.feed('catalog').publish(rows, { complete: rows.length === 0, truncated: rows.length >= 100 });
           last = data;
         }
       }, 350);
@@ -317,7 +338,7 @@ startAgent(definePageModule({
     observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','aria-label','disabled','selected'] });
     schedule();
     window.setTimeout(schedule, 1500);
-    page.onDocument(() => { state(); schedule(); });
+    page.onDocument(() => { state(); queue(); schedule(); });
     doc.addEventListener('pointerdown', e => {
       if (e.isTrusted && !doc.hidden) blocked = false;
     }, true);
