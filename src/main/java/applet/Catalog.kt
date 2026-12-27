@@ -283,7 +283,7 @@ class CatalogMemory {
                 Action("More on YouTube Music", Modifier.fillMaxWidth(), action = visit)
             }
         }
-        PlayerStrip(session, transport, problem, starting, playing, cancelStart, expand)
+        PlayerStrip(artwork, session, transport, problem, starting, playing, cancelStart, expand)
         MusicTabs(path, navigate, visit)
     }
 }
@@ -301,7 +301,7 @@ class CatalogMemory {
 }
 
 @Composable private fun PlayerStrip(
-    session: Session, transport: Transport?, problem: String, starting: Boolean, playing: Boolean,
+    artwork: Artwork, session: Session, transport: Transport?, problem: String, starting: Boolean, playing: Boolean,
     cancelStart: () -> Unit, expand: () -> Unit,
 ) {
     var queueOpen by remember { mutableStateOf(false) }
@@ -341,6 +341,11 @@ class CatalogMemory {
         }
         Row(Modifier.fillMaxWidth().background(surface).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
+            if (current != null && !current.pauseOnly && current.image.isNotBlank() &&
+                androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 400) {
+                artwork.Cover(current.image)
+                Spacer(Modifier.width(8.dp))
+            }
             Column(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Open player", onClick = expand).padding(vertical = 12.dp)) {
                 Label(if (current?.ad == true) "Open ad controls" else current?.title?.ifBlank { null } ?: "Open player",
                     lines = 1, weight = FontWeight.Bold)

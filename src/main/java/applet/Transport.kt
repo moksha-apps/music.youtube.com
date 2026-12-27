@@ -23,7 +23,7 @@ internal object Arguments : Codec<JSONObject> {
 data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
                  val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
                  val controls: Set<String>, val mode: String, val tabs: List<String>,
-                 val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String) {
+                 val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String, val image: String) {
     val pauseOnly get() = ad || id.isBlank()
 }
 
@@ -100,7 +100,7 @@ class Transport(private val context: Context, private val browser: Session,
                                 data.optBoolean("playing"), data.optLong("position"), data.optLong("duration"), data.optBoolean("ad"),
                                 data.optBoolean("buffering"), controls, data.optString("mode"), tabs,
                                 data.optInt("volume", 100).coerceIn(0, 100), data.optBoolean("muted"),
-                                data.optString("repeat"), data.optString("shuffle"))
+                                data.optString("repeat"), data.optString("shuffle"), data.optString("image"))
                             if (next != track) update(next, token)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
