@@ -45,17 +45,20 @@ internal fun previewMusic(host: MainActivity) {
         }, 800)
     }
     view.setContent {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+            androidx.compose.ui.unit.Density(density.density, 1.45f)) {
         Themed(Night) {
             val artwork = remember { Artwork() }
             val rows = remember {
                 listOf("Night Crossing", "Daylight Radio", "Nocturne for a Rainy Morning", "Colour Theory",
                     "Far from Here", "All the Small Hours", "Low Light").mapIndexed { index, title ->
-                    JSONObject().put("path","/watch?v=example$index").put("title", title).put("image", "sample:$index")
+                    JSONObject().put("path","/watch?v=example123$index").put("title", title).put("image", "sample:$index")
                         .put("subtitle", listOf("North Quay", "August Echo", "Mira Park")[index % 3])
                 }
             }
             var expanded by remember { mutableStateOf(false) }
-            val song = Track("example0","Night Crossing","North Quay",true,106,257,false,false,
+            val song = Track("example1230","Night Crossing","North Quay",true,106,257,false,false,
                 setOf("next","previous","audio","video"),"audio",listOf("Lyrics","Related"),60,false,"Repeat one","Shuffle on","sample:0")
             LaunchedEffect(expanded) { render(if (expanded) "playing" else "music") }
             if (expanded) PlayingScreen(artwork,song,"",{expanded=false},{},{},{},{})
@@ -76,6 +79,7 @@ internal fun previewMusic(host: MainActivity) {
                 MusicTabs("/", {})
             }
         }
+    }
     }
     sample.setContentView(view)
     sample.show()

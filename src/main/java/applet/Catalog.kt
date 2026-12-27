@@ -214,11 +214,12 @@ class CatalogMemory {
     LaunchedEffect(filter, batch) { if (filter.isNotBlank()) filteredList.scrollToItem(0) }
     // Preserve occurrences. Only the first contiguous service group becomes a shelf.
     val picks = remember(shown, path, batch) {
-        val section = shown.firstOrNull()?.value?.optString("section")
-        if (path == "/" && batch == 0) shown.take(6).takeWhile {
-            it.value.optString("path").startsWith("/watch?") && it.value.optString("image").isNotBlank() &&
-                it.value.optString("section") == section
-        }.takeIf { it.size >= 3 }.orEmpty() else emptyList()
+        if (path !in setOf("/", "/explore", "/new_releases", "/podcasts") || batch != 0) emptyList()
+        else {
+            val section = shown.firstOrNull()?.value?.optString("section")
+            shown.take(8).takeWhile { it.value.optString("section") == section }
+                .takeIf { group -> group.count { it.value.optString("image").isNotBlank() } >= 2 }.orEmpty()
+        }
     }
     val rest = remember(shown, picks) { shown.drop(picks.size) }
     Column(Modifier.fillMaxSize()) {
@@ -285,7 +286,10 @@ class CatalogMemory {
             if (picks.isNotEmpty()) item(key = "featured") {
                 var selected by remember(picks) { mutableStateOf<JSONObject?>(null) }
                 Highlights(artwork, picks.map { it.value }, transport?.track,
-                    { selected = if (selected === it) null else it }) { play(it.getString("path")) }
+                    { selected = if (selected === it) null else it }) {
+                    val route = it.getString("path")
+                    if (route.startsWith("/watch?")) play(route) else navigate(route)
+                }
                 selected?.let { song ->
                     val link = shareAddress(song.getString("path"))
                     if (activity != null && link != null) key(link) { ShareLink(session,canShare,link,activity) }
@@ -531,12 +535,13 @@ private fun matchesSong(item: JSONObject, song: Track?): Boolean {
     LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(picks) { song ->
             val current = matchesSong(song,active)
-            Column(Modifier.width(154.dp).clickable(onClickLabel = "Play") { select(song) }) {
+            val playable = song.optString("path").startsWith("/watch?")
+            Column(Modifier.width(160.dp).clickable(onClickLabel = if (playable) "Play" else "Open") { select(song) }) {
                 Box {
-                    artwork.Cover(song.optString("image"), Modifier.size(154.dp))
-                    Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp)
+                    artwork.Cover(song.optString("image"), Modifier.size(160.dp))
+                    if (playable) Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp)
                         .background(Color.Black.copy(alpha = .74f), CircleShape), Alignment.Center) {
-                        if (current) Label("●",color=accent) else Mark(Symbol.Play, Color.White, 20)
+                        if (current) Mark(Symbol.Queue, accent, 19) else Mark(Symbol.Play, Color.White, 20)
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -544,7 +549,8 @@ private fun matchesSong(item: JSONObject, song: Track?): Boolean {
                         Label(song.optString("title"), size = 15, color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 1)
                         Label(song.optString("subtitle"), size = 13, color = muted, lines = 1)
                     }
-                    Tool(Symbol.More,"Links for " + song.optString("title")) { links(song) }
+                    if (shareAddress(song.optString("path")) != null || (song.optJSONArray("credits")?.length() ?: 0) > 0)
+                        Tool(Symbol.More,"Links for " + song.optString("title")) { links(song) }
                 }
             }
         }
