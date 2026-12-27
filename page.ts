@@ -266,16 +266,10 @@ startAgent(definePageModule({
       switch (args.action) {
         case 'play': {
           if (!media.paused) return true;
-          if (media.played.length > 0 || media.currentTime > 0) {
-            blocked = false;
-            try { await media.play(); } catch { return false; }
-            return !media.paused;
-          }
-          const play = doc.querySelector<HTMLButtonElement>('ytmusic-player-bar #play-pause-button button');
-          if (!play || play.disabled || !play.getClientRects().length || play.closest('[hidden],[disabled]')) return false;
+          if (doc.hidden) return false;
           blocked = false;
-          play.click();
-          break;
+          try { await media.play(); } catch { blocked = true; return false; }
+          return !blocked && !media.paused;
         }
         case 'queuePlay':
         case 'queueMenu': {

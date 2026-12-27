@@ -531,9 +531,15 @@ class MainActivity : ComponentActivity() {
                         problem = ""
                         guardPlayback()
                         bindPlayer(expected)
-                        val args = org.json.JSONObject().put("id", id).put("document", playerDocument)
-                        withTimeoutOrNull(2500) {
-                            session.control("player", "startItem", args, Arguments) { it == "true" }
+                        val ready = withTimeoutOrNull(3200) {
+                            snapshotFlow { transport?.track }.first { it?.id == id && it.duration > 0 || it?.ad == true }
+                        }
+                        if (!foreground || visiting || !playing || owner != expected) return@launch
+                        if (ready != null && !ready.ad && !ready.playing) {
+                            val args = org.json.JSONObject().put("id", id).put("document", playerDocument)
+                            withTimeoutOrNull(2500) {
+                                session.control("player", "startItem", args, Arguments) { it == "true" }
+                            }
                         }
                         val running = withTimeoutOrNull(1800) {
                             snapshotFlow { transport?.track }.first { it?.playing == true }
