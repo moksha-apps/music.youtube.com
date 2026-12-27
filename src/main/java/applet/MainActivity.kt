@@ -685,31 +685,39 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun Dashboard() {
-        if (loading || (checking && owner == null && !accounts && slots[selected] !in pending)) {
-            Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
-                Label("YouTube Music", Modifier.padding(16.dp), 22, weight = FontWeight.Bold)
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Label("Loading music…")
-                }
-                if (playing) Action("Pause", Modifier.fillMaxWidth(), tone = Tone.MAIN) { transport?.command("pause") }
-                if ((loading || checking) && mounted && foreground && !visiting && lastOwner != null) {
-                    MusicTabs(path, { move(it) }, null)
-                }
-            }
-            return
-        }
         val current = client
-        if (current != null && owner != null && !accounts) {
-            key(owner) {
-                Catalog(current, catalogMemory, path, document, problem, { move(it) }, ::chooseMood, { play(it) }, ::visit, { accounts = true },
-                    transport, playing, starting, { request?.cancel(); stopPlayer() }) {
-                    val expected = owner ?: return@Catalog
-                    scope.launch {
-                        try {
-                            if (current.accountScope("player") == expected && owner == expected)
-                                current.showWebsite("player")
-                        } catch (_: ClientFailure) { stopPlayer() }
+        val waiting = loading || (checking && owner == null && !accounts && slots[selected] !in pending)
+        val available = !waiting && current != null && owner != null && !accounts
+        if (waiting || available) {
+            // Only the public tab bar survives a move. Rebuild the catalog under fresh proof.
+            Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    if (waiting) {
+                        Column(Modifier.fillMaxSize()) {
+                            Label("YouTube Music", Modifier.padding(16.dp), 22, weight = FontWeight.Bold)
+                            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Label("Loading music…")
+                            }
+                            if (playing) Action("Pause", Modifier.fillMaxWidth(), tone = Tone.MAIN) { transport?.command("pause") }
+                        }
+                    } else if (current != null) {
+                        key(owner) {
+                            Catalog(current, catalogMemory, path, document, problem, { move(it) }, ::chooseMood,
+                                { play(it) }, ::visit, { accounts = true }, transport, playing, starting,
+                                { request?.cancel(); stopPlayer() }) {
+                                val expected = owner ?: return@Catalog
+                                scope.launch {
+                                    try {
+                                        if (current.accountScope("player") == expected && owner == expected)
+                                            current.showWebsite("player")
+                                    } catch (_: ClientFailure) { stopPlayer() }
+                                }
+                            }
+                        }
                     }
+                }
+                if (available || (mounted && foreground && !visiting && lastOwner != null)) {
+                    MusicTabs(path, { move(it) }, if (available) ::visit else null)
                 }
             }
             return

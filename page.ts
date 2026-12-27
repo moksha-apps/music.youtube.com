@@ -103,6 +103,17 @@ function catalog(doc: Document) {
   }
   const items = doc.querySelectorAll('ytmusic-responsive-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-navigation-button-renderer');
   const fixed = rows.length;
+  // Several visible cards share the same heading. Cache only for this read.
+  const headings = new Map<Element, string>();
+  function headingOf(shelf: Element | null) {
+    if (!shelf) return '';
+    let text = headings.get(shelf);
+    if (text === undefined) {
+      text = clean(shelf.querySelector('h2, .header .title, #header .title'));
+      headings.set(shelf, text);
+    }
+    return text;
+  }
   for (const item of items) {
     if (rows.length > batchSize + fixed) break;
     if (!item.getClientRects().length || item.closest('[hidden],ytmusic-player-page,ytmusic-player-queue')) continue;
@@ -131,7 +142,7 @@ function catalog(doc: Document) {
     const shelf = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-shelf-renderer,ytmusic-grid-renderer');
     const section = location.pathname === '/playlist'
       ? item.closest('ytmusic-playlist-shelf-renderer') ? 'In this playlist' : 'More from YouTube Music'
-      : clean(shelf?.querySelector('h2, .header .title, #header .title'));
+      : headingOf(shelf);
     const subtitle = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
     const image = item.querySelector('img')?.src ?? '';
     const occurrence = seen.get(path) ?? 0;

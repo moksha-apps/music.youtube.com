@@ -167,7 +167,7 @@ class CatalogMemory {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { message = "Music is unavailable. Try the website." }
     }
-    Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Label(heading, Modifier.weight(1f), if (heading.length > 9) 18 else 26, weight = FontWeight.Bold, lines = 2)
             Action("Search", tone = Tone.PLAIN) { searching = !searching }
@@ -284,7 +284,6 @@ class CatalogMemory {
             }
         }
         PlayerStrip(artwork, session, transport, problem, starting, playing, cancelStart, expand)
-        MusicTabs(path, navigate, visit)
     }
 }
 
