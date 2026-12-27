@@ -87,3 +87,11 @@ On 555646b, a paused seek moved from 0:47 to 1:17. Opening and closing Up next k
 With the same 5:11 selection, Home, Library, Home and Pause showed 0:12, 0:25, 0:36 and 0:44 on 26c4372 and 0:13, 0:27, 0:41 and 0:46 on 8abd4d8. These clocks do not confirm audible output.
 
 After one warmup pair and four measured pairs, the first checks showed paused controls 5 of 8 times on 26c4372 and 7 of 8 times on 8abd4d8. Library and Home medians changed from 6683 and 6639 ms to 6732.5 and 8352.5 ms. Frame deadline misses rose from 75 of 211 to 96 of 227. Library measures native controls. Home includes live groups. Both include panel latency. Session reuse has no demonstrated speed benefit.
+
+## Samsung queue on e3f80f8
+
+Search and the first live group appeared by 9.4 and 12.3 seconds on the first launch after upgrade. The same 5:11 selection showed Home 0:11, Library 0:22 and Home 0:32. Pause held at 0:38. The native queue indicated the current entry. An unmatched query showed No matches on this page. Clear dismissed the keyboard and restored Current item and Now playing.
+
+The adapter reads up to 100 loaded entries around the current occurrence, retains absolute indices for repeated entries and checks a live occurrence token before action. The observed queue fit in one page. Page navigation, duplicates across pages and external reordering still need checks. The website controls continuation beyond loaded entries.
+
+After one warmup, open to Current item took 11064, 12275 and 12171 ms and Close to Up next took 11781, 15253 and 12054 ms. The earlier 8abd4d8 medians were 10786 and 11697 ms. Panel measurements include device wake and possible app reopen. Android reported zero additional frames across most dialog intervals. Treat the higher medians as unresolved, with no useful frame comparison.
