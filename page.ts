@@ -240,8 +240,8 @@ function queueEntry(item: Element, index: number) {
   entries.set(item, {signature, token});
   const play = item.querySelector<HTMLElement>('ytmusic-play-button-renderer[role=button]');
   const menu = item.querySelector<HTMLButtonElement>('ytmusic-menu-renderer button');
-  const playable = !selected && availableInQueue(play);
-  const options = availableInQueue(menu);
+  const playable = !!title && !selected && availableInQueue(play);
+  const options = !!title && availableInQueue(menu);
   return { index, title, artist, duration, selected, token, playable, options };
 }
 
@@ -370,7 +370,7 @@ startAgent(definePageModule({
       const id = activeItem(doc);
       if (!id || !principal()) return;
       const items = doc.querySelectorAll('ytmusic-player-queue-item');
-      // -1 follows the active entry. Explicit pages stay put while the queue advances.
+      // -1 follows the active entry. A different playing item starts a new window.
       const selected = doc.querySelector('ytmusic-player-queue-item[selected]');
       const current = selected ? Array.prototype.indexOf.call(items, selected) as number : -1;
       const last = Math.max(0, Math.ceil(items.length / queueSize) - 1);
@@ -379,7 +379,7 @@ startAgent(definePageModule({
       const rows = [];
       for (let i = start; i < Math.min(items.length, start + queueSize); i++) {
         const entry = queueEntry(items[i], i);
-        if (entry.title) rows.push({ key: entry.token, value: { id, ...entry, requested, page: index, last, current } });
+        rows.push({ key: entry.token, value: { id, ...entry, requested, page: index, last, current } });
       }
       const next = JSON.stringify(rows);
       if (next === lastQueue) return;

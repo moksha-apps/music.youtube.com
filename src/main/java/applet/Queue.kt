@@ -25,6 +25,7 @@ import org.json.JSONObject
 @Composable
 fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, openPlayer: () -> Unit) {
     var requested by remember(session, id) { mutableIntStateOf(-1) }
+    var fresh by remember(session, id, requested) { mutableStateOf(false) }
     var rows by remember(session, id, requested) { mutableStateOf<List<JSONObject>>(emptyList()) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val list = remember(session, id, requested) { LazyListState() }
@@ -63,9 +64,11 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
         val args = JSONObject().put("action", "refreshQueue").put("id", id).put("page", requested)
         while (true) {
             try {
-                if (!session.control("player", "transport", args, Arguments) { it == "true" }) rows = emptyList()
+                // The private feed owns row retirement. An unchanged queue need not
+                // publish again after an unavailable control becomes usable.
+                fresh = session.control("player", "transport", args, Arguments) { it == "true" }
             } catch (e: CancellationException) { throw e }
-              catch (_: Exception) { rows = emptyList() }
+              catch (_: Exception) { fresh = false }
             kotlinx.coroutines.delay(1500)
         }
     }
@@ -74,6 +77,7 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
             Label("Up next", Modifier.weight(1f), 22, weight = FontWeight.Bold)
             Action("Close", tone = Tone.PLAIN, action = close)
         }
+        if (!fresh && rows.isNotEmpty()) Label("Checking queue…", size = 13, color = muted)
         val first = rows.firstOrNull()
         if (first != null) {
             val page = first.getInt("page")
@@ -122,16 +126,16 @@ fun UpNext(session: Session, id: String, player: Transport, close: () -> Unit, o
             items(shown, key = { it.getString("token") }) { row ->
                 val index = row.getInt("index")
                 val selected = row.optBoolean("selected")
-                val tap = if (row.optBoolean("playable")) Modifier.clickable(onClickLabel = "Play this entry") {
+                val tap = if (fresh && row.optBoolean("playable")) Modifier.clickable(onClickLabel = "Play this entry") {
                     player.command("queuePlay", entry = row)
                 } else Modifier
                 Column(Modifier.fillMaxWidth().then(tap).padding(vertical = 10.dp)) {
                     Label(if (selected) "Now playing" else (index + 1).toString(), color = if (selected) accent else muted, size = 12)
-                    Label(row.optString("title"), weight = FontWeight.SemiBold, lines = 2)
+                    Label(row.optString("title").ifBlank { "Unavailable entry" }, weight = FontWeight.SemiBold, lines = 2)
                     Label(listOf(row.optString("artist"), row.optString("duration"))
                         .filter { it.isNotBlank() }.joinToString(" · "), size = 13, color = muted, lines = 1)
                 }
-                if (row.optBoolean("options")) Action("Options for item ${index + 1}", tone = Tone.PLAIN) {
+                if (fresh && row.optBoolean("options")) Action("Options for item ${index + 1}", tone = Tone.PLAIN) {
                     player.command("queueMenu", entry = row, onAccepted = openPlayer)
                 }
             }
