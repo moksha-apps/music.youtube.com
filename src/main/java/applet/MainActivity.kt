@@ -82,13 +82,19 @@ class MainActivity : ComponentActivity() {
             addView(playerRoot)
             addView(root)
         })
-        fun content() = ComposeView(this).apply { setContent { Themed(Night) { Dashboard() } } }
+        fun content() = ComposeView(this).apply {
+            setBackgroundColor(Night.paper.toArgb())
+            setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent { Themed(Night) { Dashboard() } }
+        }
         val screen = content()
         root.addView(screen)
         fun failed() {
             if (isDestroyed || isFinishing) return
             invalidateOwner()
             mounted = false
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Night.paper.toArgb()))
+            screen.disposeComposition()
             client?.close()
             client = null
             status = "Could not open this browser profile."
@@ -156,6 +162,7 @@ class MainActivity : ComponentActivity() {
                 }
                 root.removeAllViews()
                 session.mount("main", root, screen, Night.paper.toArgb()) { status = "Check your connection." }
+                window.setBackgroundDrawable(null)
                 mounted = true
                 checkOwner()
                 session.failure.collect { if (it != null && client === session) failed() }
@@ -740,7 +747,7 @@ class MainActivity : ComponentActivity() {
         val available = !waiting && current != null && owner != null && !accounts
         if (waiting || available) {
             // Only the public tab bar survives a move. Rebuild the catalog under fresh proof.
-            Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     if (waiting) {
                         Column(Modifier.fillMaxSize()) {
@@ -772,7 +779,7 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding().verticalScroll(rememberScrollState())
+        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
             .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Spacer(Modifier.height(28.dp))
             Label("YouTube Music", size = 32, weight = FontWeight.Bold)

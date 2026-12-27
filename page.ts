@@ -423,13 +423,16 @@ startAgent(definePageModule({
     for (const event of ['volumechange','waiting','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
     let timer = 0;
     let last = '';
-    const schedule = () => {
+    let catalogDirty = true;
+    const schedule = (readCatalog = true) => {
+      catalogDirty ||= readCatalog;
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
         if (lastState || activeItem(doc)) state();
         if (!principal()) { last = ''; return; }
-        if (location.pathname === '/watch') return;
+        if (!catalogDirty || location.pathname === '/watch' || doc.hidden) return;
+        catalogDirty = false;
         const rows = catalog(doc);
         const data = JSON.stringify(rows);
         if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
@@ -439,7 +442,14 @@ startAgent(definePageModule({
       }, 350);
     };
     scheduleCatalog = schedule;
-    const observer = new MutationObserver(schedule);
+    const observer = new MutationObserver(changes => {
+      // Volume, progress and queue changes do not invalidate browse cards.
+      const changed = location.pathname !== '/watch' && changes.some(change => {
+        const element = change.target instanceof Element ? change.target : change.target.parentElement;
+        return !element?.closest('ytmusic-player-bar,ytmusic-player-page,ytmusic-player-queue,ytmusic-player');
+      });
+      schedule(changed);
+    });
     observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','aria-label','disabled','selected'] });
     schedule();
     window.setTimeout(schedule, 1500);
@@ -454,6 +464,7 @@ startAgent(definePageModule({
     }, true);
     doc.addEventListener('visibilitychange', () => {
       if (doc.hidden) { blocked = true; pause(doc); }
+      else schedule();
     });
     doc.addEventListener('play', () => { if (doc.hidden || blocked) pause(doc); }, true);
   },
