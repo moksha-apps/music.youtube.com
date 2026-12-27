@@ -1,0 +1,481 @@
+import { definePageModule, feed, startAgent, value } from '@moksha/page';
+
+const documentKey = crypto.randomUUID();
+// A new watch document has no verified native playback request yet.
+let blocked = true;
+// Keep a refresh bounded even when a radio station loads dozens of entries.
+const queueSize = 25;
+let refreshQueue: ((pageIndex: number) => void) | undefined;
+const origin = 'https://music.youtube.com';
+type Config = { ytcfg?: { get(key: string): unknown } };
+let pending: string | undefined;
+let digest: string | null = null;
+
+function principal() {
+  if (location.origin !== origin) return null;
+  const config = (window as Window & Config).ytcfg;
+  const signed = config?.get?.('LOGGED_IN');
+  const id = config?.get?.('DATASYNC_ID');
+  if (signed !== true || typeof id !== 'string' || !/^\d{5,40}\|\|\d{0,40}$/.test(id)) {
+    pending = undefined;
+    digest = null;
+    return signed === false ? false : null;
+  }
+  if (pending !== id) {
+    digest = null;
+    pending = id;
+    crypto.subtle.digest('SHA-256', new TextEncoder().encode(id)).then(bytes => {
+      if (pending !== id) return;
+      digest = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+      if (location.pathname !== '/watch') scheduleCatalog();
+    }).catch(() => { if (pending === id) pending = undefined; });
+  }
+  return digest;
+}
+
+function pause(doc: Document) {
+  const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
+  media.forEach(item => item.pause());
+  return media.every(item => item.paused);
+}
+
+type Credit = { title: string; path: string };
+type Row = { key: string, value: { credits?: Credit[]; batch?: number, more?: boolean, continuation?: boolean, title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
+const clean = (n?: Element | null) => n?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 150) ?? '';
+
+const moodButtons = new WeakMap<HTMLButtonElement, string>();
+
+const batchSize = 50;
+let batch = 0;
+let batchScope = '';
+let scheduleCatalog = () => {};
+const continuationSelector = 'ytmusic-continuation-item-renderer, ytmusic-continuation-renderer, ytd-continuation-item-renderer';
+
+function continuation(doc: Document) {
+  return Array.from(doc.querySelectorAll(continuationSelector)).find(node => node.getClientRects().length &&
+    !node.closest('[hidden],ytmusic-player-page,ytmusic-player-queue') && node.closest('ytmusic-browse-response,ytmusic-search-page'));
+}
+
+// Follow links supplied by the result itself. A subtitle can contain several
+// artists, a release, or unlinked text such as the number of plays.
+function creditsFor(item: Element, target: string): Credit[] {
+  const result: Credit[] = [];
+  const seen = new Set([target]);
+  for (const link of item.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    if (link.origin !== origin || link.username || link.password ||
+        link.closest('[hidden],[inert],[aria-hidden=true]') || !link.getClientRects().length) continue;
+    if (!/^\/(?:channel\/|browse\/|@|playlist\b)/.test(link.pathname)) continue;
+    const path = link.pathname + link.search;
+    const title = clean(link).slice(0, 64);
+    if (!title || seen.has(path) || path.length > 200) continue;
+    result.push({ title, path });
+    seen.add(path);
+    if (result.length === 3) break;
+  }
+  return result;
+}
+
+function catalog(doc: Document) {
+  const rows: Row[] = [];
+  const route = location.pathname + location.search;
+  const scope = principal() + ':' + route;
+  if (scope !== batchScope) { batchScope = scope; batch = 0; }
+  const seen = new Map<string, number>();
+  let skip = batch * batchSize;
+  const header = Array.from(doc.querySelectorAll('ytmusic-responsive-header-renderer'))
+    .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page'));
+  const heading = clean(header?.querySelector('h1'));
+  if (!batch && header && heading && ['/playlist', '/browse/', '/channel/', '/podcast/', '/@'].some(prefix => location.pathname.startsWith(prefix))) {
+    const subtitle = ['.subtitle-wrapper', '.second-subtitle-container'].map(selector => clean(header.querySelector(selector)))
+      .filter(Boolean).join(' · ');
+    const image = header.querySelector('img')?.src ?? '';
+    rows.push({key: 'detail', value: {title: heading, subtitle, path: route, route, section: '', documentKey,
+      image: image.startsWith('https://') ? image : ''}});
+  }
+  const episode = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(location.pathname)?.[1];
+  if (!batch && episode) {
+    for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')) {
+      if (!link.getClientRects().length || link.closest('[hidden],ytmusic-player-page,ytmusic-player-bar')) continue;
+      const url = new URL(link.href);
+      if (url.origin !== origin || url.pathname !== '/watch' || url.searchParams.get('v') !== episode) continue;
+      const path = url.pathname + url.search;
+      rows.push({ key: 'episode', value: { title: 'Play episode', subtitle: clean(doc.querySelector('h1')),
+        section: 'Episode', path, route, documentKey, image: '' } });
+      seen.set(path, 1);
+      break;
+    }
+  }
+  const items = doc.querySelectorAll('ytmusic-responsive-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-navigation-button-renderer');
+  const fixed = rows.length;
+  // Several visible cards share the same heading. Cache only for this read.
+  const headings = new Map<Element, string>();
+  function headingOf(shelf: Element | null) {
+    if (!shelf) return '';
+    let text = headings.get(shelf);
+    if (text === undefined) {
+      text = clean(shelf.querySelector('h2, .header .title, #header .title'));
+      headings.set(shelf, text);
+    }
+    return text;
+  }
+  for (const item of items) {
+    if (rows.length > batchSize + fixed) break;
+    if (!item.getClientRects().length || item.closest('[hidden],ytmusic-player-page,ytmusic-player-queue')) continue;
+    const link = item.querySelector<HTMLAnchorElement>('.title a[href]') ??
+      item.querySelector<HTMLAnchorElement>('a[href^="watch?"], a[href^="/watch?"]') ??
+      item.querySelector<HTMLAnchorElement>('a[href]');
+    const title = clean(item.querySelector('.title')) || clean(link) || clean(item);
+    if (route === '/moods_and_genres' && title && item.matches('ytmusic-navigation-button-renderer')) {
+      const button = item.querySelector('button');
+      if (!button || button.disabled || !button.getClientRects().length) continue;
+      if (skip > 0) { skip--; continue; }
+      const token = moodButtons.get(button) ?? crypto.randomUUID();
+      moodButtons.set(button, token);
+      const grid = item.closest('ytmusic-grid-renderer');
+      const section = clean(grid?.querySelector('ytmusic-grid-header-renderer, #header .title, h2'));
+      rows.push({key: token, value: { title, subtitle: '', path: 'mood:' + token, route, section, documentKey, image: '' }});
+      continue;
+    }
+    const shortcuts: Record<string,string> = {'New releases':'/new_releases', Charts:'/charts', 'Moods & genres':'/moods_and_genres', Podcasts:'/podcasts'};
+    const href = link?.href ?? shortcuts[title];
+    if (!href || !title) continue;
+    const url = new URL(href, origin);
+    if (url.origin !== origin || !/^\/(watch|browse|channel|playlist|podcast|new_releases|charts|moods_and_genres|podcasts|@)/.test(url.pathname)) continue;
+    if (skip > 0) { skip--; continue; }
+    const path = url.pathname + url.search;
+    const shelf = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-shelf-renderer,ytmusic-grid-renderer');
+    const section = location.pathname === '/playlist'
+      ? item.closest('ytmusic-playlist-shelf-renderer') ? 'In this playlist' : 'More from YouTube Music'
+      : headingOf(shelf);
+    const subtitle = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
+    const image = item.querySelector('img')?.src ?? '';
+    const key = keyFor(path);
+    const occurrence = seen.get(key) ?? 0;
+    seen.set(key, occurrence + 1);
+    const credits = path.startsWith('/watch?') ? creditsFor(item, path) : undefined;
+    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, image: image.startsWith('https://') ? image : '' } });
+  }
+  if (!rows.length && !batch && location.pathname === '/library/songs') {
+    const notice = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer, h2, h3'))
+      .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]') &&
+        /^No songs\b/i.test(clean(node)));
+    if (notice) rows.push({ key: 'empty-songs', value: { title: 'No songs saved yet', subtitle: '', path: '',
+      image: '', section: '', route, documentKey } });
+  }
+  if (!rows.length && batch) {
+    batch = 0;
+    return catalog(doc);
+  }
+  if (rows.length) {
+    const more = rows.length > batchSize + fixed;
+    if (more) rows.pop();
+    Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc)});
+  }
+  return rows;
+}
+
+function keyFor(path: string) {
+  let hash = 0;
+  for (let i = 0; i < path.length; i++) hash = Math.imul(31, hash) + path.charCodeAt(i) | 0;
+  return (hash >>> 0).toString(36);
+}
+
+function activeItem(doc: Document) {
+  const link = doc.querySelector<HTMLAnchorElement>('ytmusic-player a.ytp-title-link[href]');
+  for (const address of [link?.href, location.href]) {
+    if (!address) continue;
+    const url = new URL(address);
+    const id = url.searchParams.get('v');
+    if (url.origin === origin && url.pathname === '/watch' && id && /^[A-Za-z0-9_-]{11}$/.test(id)) return id;
+  }
+  return null;
+}
+
+const selectors = {
+  shuffle: 'ytmusic-player-bar .shuffle button, ytmusic-player-bar .expand-shuffle button',
+  repeat: 'ytmusic-player-bar .repeat button',
+  next: 'ytmusic-player-bar .next-button button',
+  previous: 'ytmusic-player-bar .previous-button button',
+  rewind: 'ytmusic-player-bar .rewind-button button',
+  forward: 'ytmusic-player-bar .fast-forward-button button',
+  audio: 'ytmusic-av-toggle button.song-button',
+  video: 'ytmusic-av-toggle button.video-button',
+};
+
+function available(doc: Document) {
+  const buttons = new Map<string, HTMLButtonElement>();
+  for (const [name, selector] of Object.entries(selectors)) {
+    const visible = Array.from(doc.querySelectorAll<HTMLButtonElement>(selector)).filter(b =>
+      b.getClientRects().length && !b.disabled && !b.closest('[hidden],[disabled],[aria-disabled=true]') &&
+      getComputedStyle(b).visibility === 'visible');
+    if (visible.length === 1) buttons.set(name, visible[0]);
+  }
+  return buttons;
+}
+
+function playerTabs(doc: Document) {
+  const tabs = new Map<string, HTMLElement>();
+  for (const node of doc.querySelectorAll<HTMLElement>('ytmusic-player-page [role="tab"]')) {
+    if (!node.getClientRects().length || node.closest('[hidden],[disabled],[aria-disabled=true]')) continue;
+    const name = clean(node);
+    if (['Up next', 'Lyrics', 'Related', 'Details', 'Comments'].includes(name)) tabs.set(name, node);
+  }
+  return tabs;
+}
+
+const entries = new WeakMap<Element, {signature: string, token: string}>();
+
+function availableInQueue(node: HTMLElement | null) {
+  return !!node && !!node.getClientRects().length && !node.closest('[hidden],[disabled],[aria-disabled=true]') &&
+    getComputedStyle(node).visibility === 'visible';
+}
+
+function queueEntry(item: Element, index: number) {
+  const title = clean(item.querySelector('.song-title'));
+  const artist = clean(item.querySelector('.byline'));
+  const duration = clean(item.querySelector('.duration'));
+  const selected = item.hasAttribute('selected');
+  const signature = JSON.stringify([index, title, artist, duration, selected]);
+  const prior = entries.get(item);
+  const token = prior?.signature === signature ? prior.token : crypto.randomUUID();
+  entries.set(item, {signature, token});
+  const play = item.querySelector<HTMLElement>('ytmusic-play-button-renderer[role=button]');
+  const menu = item.querySelector<HTMLButtonElement>('ytmusic-menu-renderer button');
+  const playable = !!title && !selected && availableInQueue(play);
+  const options = !!title && availableInQueue(menu);
+  const cover = item.querySelector<HTMLImageElement>('yt-img-shadow img,img.image');
+  const src = cover?.currentSrc || cover?.src || '';
+  const image = src.startsWith('https://') && src.length <= 1024 ? src : '';
+  return { index, title, artist, duration, selected, token, playable, options, image };
+}
+
+startAgent(definePageModule({
+  readers: {
+    principal: value(principal),
+    // Start the asynchronous digest while the host observes this new document.
+    // The public result carries only the document nonce. Account proof stays separate.
+    browseDocument: value(() => { principal(); return documentKey; }),
+    playerDocument: value(() => documentKey),
+    catalog: feed({ max: 100 }),
+    playback: feed({ max: 1 }),
+    queue: feed({ max: queueSize }),
+  },
+  controls: {
+    pageCatalog: (args, doc) => {
+      const route = location.pathname + location.search;
+      const owner = principal();
+      if (!owner || args.document !== documentKey || args.route !== route ||
+          batchScope !== owner + ':' + route || args.batch !== batch) return false;
+      if (args.direction === 'more') {
+        const marker = continuation(doc);
+        if (!marker) return false;
+        marker.scrollIntoView({block: 'center'});
+      } else if (args.direction === 'next' && catalog(doc)[0]?.value.more) batch++;
+      else if (args.direction === 'back' && batch > 0) batch--;
+      else return false;
+      scheduleCatalog();
+      return true;
+    },
+    mood: (args, doc) => {
+      if (!principal() || args.document !== documentKey || location.pathname !== '/moods_and_genres') return false;
+      for (const button of doc.querySelectorAll<HTMLButtonElement>('ytmusic-navigation-button-renderer button')) {
+        if (moodButtons.get(button) !== args.token || !button.getClientRects().length || button.disabled ||
+            button.closest('[hidden],[aria-disabled=true]') || clean(button) !== args.title) continue;
+        button.click();
+        return true;
+      }
+      return false;
+    },
+    pause: (_, doc) => { blocked = true; return pause(doc); },
+    startItem: async (args, doc) => {
+      if (!principal() || args.document !== documentKey || !args.id || args.id !== activeItem(doc) ||
+          doc.hidden || doc.querySelector('.ad-showing')) return false;
+      const item = doc.querySelector<HTMLMediaElement>('video,audio');
+      if (!item) return false;
+      blocked = false;
+      try {
+        await item.play();
+        return !blocked && !item.paused;
+      } catch {
+        blocked = true;
+        return false;
+      }
+    },
+    transport: async (args, doc) => {
+      if (args.action === 'pause') { blocked = true; return pause(doc); }
+      const media = doc.querySelector<HTMLMediaElement>('video,audio');
+      const id = activeItem(doc);
+      if (!id || !media || !principal() || id !== args.id || doc.querySelector('.ad-showing')) return false;
+      switch (args.action) {
+        case 'play': {
+          if (!media.paused) return true;
+          if (doc.hidden) return false;
+          blocked = false;
+          try { await media.play(); } catch { blocked = true; return false; }
+          return !blocked && !media.paused;
+        }
+        case 'refreshQueue':
+          if (!Number.isSafeInteger(args.page) || args.page < -1) return false;
+          refreshQueue?.(args.page);
+          break;
+        case 'queuePlay':
+        case 'queueMenu': {
+          if (!Number.isSafeInteger(args.index) || args.index < 0) return false;
+          const item = doc.querySelectorAll('ytmusic-player-queue-item')[args.index];
+          if (!item) return false;
+          if (!entries.has(item)) return false;
+          const entry = queueEntry(item, args.index);
+          const play = args.action === 'queuePlay';
+          if (entry.token !== args.token || !(play ? entry.playable : entry.options)) return false;
+          const button = item.querySelector<HTMLElement>(play ? 'ytmusic-play-button-renderer[role=button]' : 'ytmusic-menu-renderer button');
+          if (!button || !availableInQueue(button)) return false;
+          if (play) blocked = false;
+          button.click();
+          break;
+        }
+        case 'volume':
+          if (!Number.isInteger(args.percent) || args.percent < 0 || args.percent > 100) return false;
+          media.volume = args.percent / 100;
+          break;
+        case 'mute': media.muted = true; break;
+        case 'unmute': media.muted = false; break;
+        case 'tab': {
+          const tab = playerTabs(doc).get(args.tab);
+          if (!tab) return false;
+          if (tab.getAttribute('aria-selected') !== 'true') tab.click();
+          break;
+        }
+        case 'seek':
+          if (!Number.isFinite(args.seconds) || !Number.isFinite(media.duration)) return false;
+          media.currentTime = Math.max(0, Math.min(media.duration, args.seconds));
+          break;
+        default: {
+          const button = available(doc).get(args.action);
+          if (!button) return false;
+          if (args.action === 'shuffle' || args.action === 'repeat') {
+            if (!args.label || button.getAttribute('aria-label') !== args.label) return false;
+          } else if (button.getAttribute('aria-pressed') === 'true') return false;
+          if (args.action === 'next' || args.action === 'previous') {
+            if (doc.hidden) return false;
+            blocked = false;
+          }
+          button.click();
+        }
+      }
+      return true;
+    },
+  },
+  start(page) {
+    const doc = page.document;
+    let lastState = '';
+    let coverId = '', oldCover = '', lastCover = '';
+    let lastQueue = '';
+    refreshQueue = requested => {
+      const id = activeItem(doc);
+      if (!id || !principal()) return;
+      const items = doc.querySelectorAll('ytmusic-player-queue-item');
+      // -1 follows the active entry. A different playing item starts a new window.
+      const selected = doc.querySelector('ytmusic-player-queue-item[selected]');
+      const current = selected ? Array.prototype.indexOf.call(items, selected) as number : -1;
+      const last = Math.max(0, Math.ceil(items.length / queueSize) - 1);
+      const index = requested < 0 ? Math.floor(Math.max(0, current) / queueSize) : Math.min(requested, last);
+      const start = index * queueSize;
+      const rows = [];
+      for (let i = start; i < Math.min(items.length, start + queueSize); i++) {
+        const entry = queueEntry(items[i], i);
+        rows.push({ key: entry.token, value: { id, ...entry, requested, page: index, last, current } });
+      }
+      const next = JSON.stringify(rows);
+      if (next === lastQueue) return;
+      page.feed('queue').publish(rows, { complete: false, truncated: items.length > queueSize });
+      lastQueue = next;
+    };
+    const state = () => {
+      const media = doc.querySelector<HTMLMediaElement>('video,audio');
+      const id = activeItem(doc);
+      if (!media || !principal()) {
+        if (lastState) {
+          lastState = '';
+          lastQueue = '';
+          page.feed('playback').publish([], {complete: true});
+          page.feed('queue').publish([], {complete: true});
+        }
+        return;
+      }
+      if (!id) {
+        const pendingState = media.paused ? 'unknown-paused' : 'unknown-playing';
+        if (lastState !== pendingState) {
+          lastState = pendingState;
+          lastQueue = '';
+          page.feed('playback').publish([{key:'current', value:{id:'', playing:!media.paused}}], {complete:true});
+          page.feed('queue').publish([], {complete:true});
+        }
+        return;
+      }
+      const bar = doc.querySelector('ytmusic-player-bar');
+      const buttons = available(doc);
+      const mode = ['audio', 'video'].find(name => buttons.get(name)?.getAttribute('aria-pressed') === 'true') ?? '';
+      const cover = bar?.querySelector<HTMLImageElement>('img.image, .image img, yt-img-shadow img');
+      const image = cover?.currentSrc || cover?.src || '';
+      if (coverId !== id) {
+        oldCover = lastCover;
+        coverId = id;
+      }
+      lastCover = image;
+      const info = { controls: Array.from(buttons.keys()), mode,
+        image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
+        repeat: buttons.get('repeat')?.getAttribute('aria-label') ?? '',
+        shuffle: buttons.get('shuffle')?.getAttribute('aria-label') ?? '',
+        tabs: Array.from(playerTabs(doc).keys()), volume: Math.round(media.volume * 100), muted: media.muted,
+        buffering: !media.paused && media.readyState < 3, id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
+        playing: !media.paused && !media.ended, position: Math.floor(media.currentTime || 0),
+        duration: Number.isFinite(media.duration) ? Math.floor(media.duration) : 0, ad: !!doc.querySelector('.ad-showing') };
+      const next = JSON.stringify(info);
+      if (next !== lastState) {
+        page.feed('playback').publish([{key:'current', value:info}], {complete:true});
+        lastState = next;
+      }
+    };
+    let lastTick = -1;
+    doc.addEventListener('timeupdate', event => {
+      const second = Math.floor((event.target as HTMLMediaElement).currentTime);
+      if (lastTick !== second) { lastTick = second; state(); }
+    }, true);
+    for (const event of ['volumechange','waiting','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
+    let timer = 0;
+    let last = '';
+    const schedule = () => {
+      if (timer) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        if (lastState || activeItem(doc)) state();
+        if (!principal()) { last = ''; return; }
+        if (location.pathname === '/watch') return;
+        const rows = catalog(doc);
+        const data = JSON.stringify(rows);
+        if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
+          page.feed('catalog').publish(rows, { complete: rows.length === 0, truncated: rows[0]?.value.more === true });
+          last = data;
+        }
+      }, 350);
+    };
+    scheduleCatalog = schedule;
+    const observer = new MutationObserver(schedule);
+    observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src','href','hidden','aria-pressed','aria-label','disabled','selected'] });
+    schedule();
+    window.setTimeout(schedule, 1500);
+    page.onDocument(() => { lastQueue = ''; state(); schedule(); });
+    const userPlayback = (e: Event) => {
+      if (e.isTrusted && !doc.hidden) blocked = false;
+    };
+    doc.addEventListener('pointerdown', userPlayback, true);
+    doc.addEventListener('click', userPlayback, true);
+    doc.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'MediaPlayPause') userPlayback(e);
+    }, true);
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.hidden) { blocked = true; pause(doc); }
+    });
+    doc.addEventListener('play', () => { if (doc.hidden || blocked) pause(doc); }, true);
+  },
+}));

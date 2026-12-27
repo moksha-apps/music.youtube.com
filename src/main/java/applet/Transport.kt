@@ -1,0 +1,238 @@
+package applet
+
+import android.content.*
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.SystemClock
+import androidx.compose.runtime.*
+import computer.nirvana.moksha.client.Codec
+import computer.nirvana.moksha.client.ClientFailure
+import computer.nirvana.moksha.contracts.Bounds
+import computer.nirvana.moksha.contracts.Query
+import computer.nirvana.moksha.sdk.*
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+internal object Arguments : Codec<JSONObject> {
+    override fun encode(value: JSONObject) = value.toString()
+    override fun decode(json: String) = JSONObject(json)
+}
+
+data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
+                 val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
+                 val controls: Set<String>, val mode: String, val tabs: List<String>,
+                 val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String, val image: String) {
+    val pauseOnly get() = ad || id.isBlank()
+}
+
+class Transport(private val context: Context, private val browser: Session,
+                private val scope: CoroutineScope, private val interrupt: () -> Unit,
+                private val restoreSound: suspend () -> Boolean,
+                private val currentOwner: () -> String?) {
+    var track by mutableStateOf<Track?>(null)
+        private set
+    var error by mutableStateOf("")
+        private set
+    private var media: MediaSession? = null
+    private var watch: Job? = null
+    // A queue selection or skip can start audio, even while the current item is paused.
+    private var starting: Job? = null
+    private var pauseRequest: Job? = null
+    private var startCheck: Job? = null
+    private var generation = 0
+    private var owner: String? = null
+
+    fun clear() {
+        generation++
+        error = ""
+        starting?.cancel()
+        starting = null
+        startCheck?.cancel()
+        startCheck = null
+        watch?.cancel()
+        watch = null
+        owner = null
+        track = null
+        media?.let {
+            it.isActive = false
+            it.setCallback(null)
+            it.release()
+        }
+        media = null
+    }
+
+    fun pauseOnly() {
+        // Navigation, owner verification and feed binding can request the same
+        // metadata-free session in succession. Keep Stop available between them.
+        if (owner == null && watch == null && track == null && media != null) return
+        clear()
+        val token = generation
+        media = MediaSession(context, "Music").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPause() { if (generation == token) command("pause") }
+                override fun onStop() = onPause()
+            })
+            setPlaybackState(PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+                .setState(PlaybackState.STATE_CONNECTING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f).build())
+            isActive = true
+        }
+    }
+
+    fun observe(expected: String, bound: () -> Unit) {
+        pauseOnly()
+        val token = generation
+        owner = expected
+        watch = scope.launch {
+            try {
+                // bindPlayer has just verified this scope. The private feed enforces its epoch.
+                if (currentOwner() != expected) return@launch
+                val query = Query("player", "playback", emptyMap(), "account", emptyList(), "private")
+                browser.observeObjects(query, Bounds(0, 1)).use { subscription ->
+                    subscription.states.collect { state ->
+                        if (token != generation || currentOwner() != expected) return@collect
+                        if (state is FeedState.Rows && !state.cached) {
+                            val data = state.items.firstOrNull()?.value
+                            if (data == null) {
+                                interrupt()
+                                return@collect
+                            }
+                            val buttons = data.optJSONArray("controls")
+                            val controls = if (buttons == null) emptySet() else
+                                (0 until buttons.length()).map { buttons.optString(it) }.toSet()
+                            val labels = data.optJSONArray("tabs")
+                            val tabs = if (labels == null) emptyList() else
+                                (0 until labels.length()).map { labels.optString(it) }
+                            val next = Track(data.getString("id"), data.optString("title"), data.optString("artist"),
+                                data.optBoolean("playing"), data.optLong("position"), data.optLong("duration"), data.optBoolean("ad"),
+                                data.optBoolean("buffering"), controls, data.optString("mode"), tabs,
+                                data.optInt("volume", 100).coerceIn(0, 100), data.optBoolean("muted"),
+                                data.optString("repeat"), data.optString("shuffle"), data.optString("image"))
+                            if (next != track) update(next, token)
+                            bound()
+                        } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (token == generation) interrupt() }
+        }
+    }
+
+    fun command(action: String, seconds: Long = 0, percent: Int? = null,
+                tab: String? = null, entry: JSONObject? = null, onAccepted: (() -> Unit)? = null) {
+        if (action == "pause") {
+            starting?.cancel()
+            startCheck?.cancel()
+            val token = generation
+            if (pauseRequest?.isActive == true) return
+            pauseRequest = scope.launch {
+                val paused = withTimeoutOrNull(1200) {
+                    try {
+                        browser.control("player", "transport", JSONObject().put("action", "pause"), Arguments) { it == "true" }
+                    } catch (_: ClientFailure) { false }
+                }
+                if (token == generation && paused != true) interrupt()
+            }
+            return
+        }
+        val expected = owner ?: return
+        val item = track ?: return
+        val token = generation
+        if (item.pauseOnly || currentOwner() != expected) return
+        val startsPlayback = action == "play" || action == "queuePlay" || action == "next" || action == "previous"
+        if (action == "play" && item.playing) return
+        if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
+        if (startsPlayback) startCheck?.cancel()
+        val operation = scope.launch {
+            try {
+                if (browser.accountScope("player") != expected || currentOwner() != expected ||
+                    token != generation || track?.id != item.id) return@launch
+                val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
+                if (percent != null) args.put("percent", percent)
+                if (tab != null) args.put("tab", tab)
+                if (action == "repeat") args.put("label", item.repeatLabel)
+                if (action == "shuffle") args.put("label", item.shuffleLabel)
+                if (entry != null) {
+                    if (entry.optString("id") != item.id) return@launch
+                    args.put("token", entry.getString("token")).put("index", entry.getInt("index"))
+                }
+                if (startsPlayback) {
+                    if (!restoreSound()) { error = "Could not restore sound. Check the player."; return@launch }
+                    if (token != generation || track?.id != item.id || currentOwner() != expected) return@launch
+                }
+                ensureActive()
+                val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
+                if (token != generation || track?.id != item.id) return@launch
+                error = if (accepted) "" else "Use the site player for this control."
+                if (accepted) onAccepted?.invoke()
+                if (action == "play" && accepted) startCheck = scope.launch {
+                    delay(2500)
+                    val live = track
+                    if (token == generation && live?.id == item.id && !live.playing && !live.ad)
+                        error = "Playback has not started. Open the player to continue."
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (token == generation) error = "Could not confirm playback." }
+        }
+        if (startsPlayback) starting = operation
+    }
+
+    private fun update(next: Track, token: Int) {
+        val before = track
+        if (before?.id != next.id || next.playing && !before.playing) error = ""
+        track = next
+        val session = media ?: MediaSession(context, "Music").also { created ->
+            media = created
+        }
+        if (next.pauseOnly) {
+            session.setMetadata(null)
+            session.setCallback(object : MediaSession.Callback() {
+                override fun onPause() { if (generation == token) command("pause") }
+                override fun onStop() = onPause()
+            })
+            session.setPlaybackState(PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+                .setState(if (next.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                    PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f).build())
+            session.isActive = true
+            return
+        }
+        if (before?.id != next.id || before.artist != next.artist || before.title != next.title || before.duration != next.duration || before.ad) {
+            session.setMetadata(MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, next.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, next.artist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, next.duration * 1000).build())
+            session.setCallback(object : MediaSession.Callback() {
+                private fun send(action: String, position: Long = 0) {
+                    if (generation == token && track?.id == next.id) command(action, position)
+                }
+                override fun onPlay() = send("play")
+                override fun onPause() { if (generation == token) command("pause") }
+                override fun onStop() = onPause()
+                override fun onSkipToNext() = send("next")
+                override fun onSkipToPrevious() = send("previous")
+                override fun onRewind() = send("rewind")
+                override fun onFastForward() = send("forward")
+                override fun onSeekTo(pos: Long) = send("seek", pos / 1000)
+            })
+        }
+        var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP
+        if (next.duration > 0) actions = actions or PlaybackState.ACTION_SEEK_TO
+        if ("next" in next.controls) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if ("previous" in next.controls) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if ("rewind" in next.controls) actions = actions or PlaybackState.ACTION_REWIND
+        if ("forward" in next.controls) actions = actions or PlaybackState.ACTION_FAST_FORWARD
+        val state = when {
+            next.buffering -> PlaybackState.STATE_BUFFERING
+            next.playing -> PlaybackState.STATE_PLAYING
+            else -> PlaybackState.STATE_PAUSED
+        }
+        session.setPlaybackState(PlaybackState.Builder()
+            .setActions(actions)
+            .setState(state, next.position * 1000, if (state == PlaybackState.STATE_PLAYING) 1f else 0f,
+                SystemClock.elapsedRealtime()).build())
+        session.isActive = true
+    }
+}
