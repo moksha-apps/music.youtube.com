@@ -284,18 +284,21 @@ class CatalogMemory {
             }
         }
         PlayerStrip(session, transport, problem, starting, playing, cancelStart, expand)
-        Row(Modifier.fillMaxWidth().background(card), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf("Home" to "/", "Explore" to "/explore", "Library" to "/library").forEach { (label, destination) ->
-                val current = path == destination || (library && destination == "/library")
-                Action(label, Modifier.semantics { selected = current }, tone = if (current) Tone.MAIN else Tone.PLAIN) {
-                    if (path != destination) navigate(destination)
-                }
-            }
-            Action("Site", tone = Tone.PLAIN, action = visit)
-        }
+        MusicTabs(path, navigate, visit)
     }
 }
 
+@Composable internal fun MusicTabs(path: String, navigate: (String) -> Unit, visit: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth().background(card), horizontalArrangement = Arrangement.SpaceEvenly) {
+        listOf("Home" to "/", "Explore" to "/explore", "Library" to "/library").forEach { (label, destination) ->
+            val current = path == destination || (destination == "/library" && path.startsWith("/library/"))
+            Action(label, Modifier.semantics { selected = current }, tone = if (current) Tone.MAIN else Tone.PLAIN) {
+                if (path != destination) navigate(destination)
+            }
+        }
+        Action("Site", tone = Tone.PLAIN, enabled = visit != null) { visit?.invoke() }
+    }
+}
 
 @Composable private fun PlayerStrip(
     session: Session, transport: Transport?, problem: String, starting: Boolean, playing: Boolean,

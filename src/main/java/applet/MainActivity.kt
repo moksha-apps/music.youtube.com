@@ -136,10 +136,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         is SessionSignal.Account -> if (!event.verified && event.context == "player") {
-                            guardPlayback()
+                            if (browseGuard?.isActive == true) stopPlayer() else guardPlayback()
                             owner?.let { bindPlayer(it) }
                         } else if (!event.verified && event.context == "main") {
-                            invalidateOwner()
+                            invalidateOwner(browsing = loading)
                             if (!visiting && foreground && !loading) checkOwner()
                         }
                         else -> Unit
@@ -212,6 +212,43 @@ class MainActivity : ComponentActivity() {
     private var pausedOwner: String? = null
     private var proofDeadline: Job? = null
 
+    // Only a native browse navigation can enter this state. The player document
+    // stays mounted. No metadata or commands other than Pause survive the move.
+    private var browseGuard: Job? = null
+
+    private fun monitorPlayer(session: Session, expected: String) {
+        proofDeadline?.cancel()
+        binding?.cancel()
+        transport?.pauseOnly()
+        browseGuard = scope.launch {
+            // Bound even a hung provider call. A definite mismatch stops immediately.
+            withTimeoutOrNull(21_000) {
+                while (isActive && foreground && !visiting && playing) {
+                    val matches = withTimeoutOrNull(1500) {
+                        var key: String? = null
+                        while (key == null) {
+                            key = try { session.accountScope("player") } catch (_: ClientFailure) { null }
+                            if (key == null) delay(200)
+                        }
+                        key == expected
+                    }
+                    if (matches != true) break
+                    delay(900)
+                }
+            }
+            ensureActive()
+            if (playing && client === session) {
+                problem = "Playback stopped while checking your account."
+                stopPlayer()
+            }
+        }
+    }
+
+    private fun endBrowseGuard() {
+        browseGuard?.cancel()
+        browseGuard = null
+    }
+
     private fun guardPlayback() {
         if (!playing || visiting || !foreground) {
             proofDeadline?.cancel()
@@ -232,6 +269,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopPlayer() {
+        endBrowseGuard()
         restorePaused = false
         proofDeadline?.cancel()
         proofDeadline = null
@@ -351,11 +389,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun invalidateOwner() {
+    private fun invalidateOwner(browsing: Boolean = false) {
         proof?.cancel()
         checking = false
         binding?.cancel()
-        guardPlayback()
+        if (!browsing) endBrowseGuard()
+        if (browseGuard?.isActive != true) guardPlayback()
         owner = null
         status = "Open YouTube Music to sign in or choose a channel."
     }
@@ -414,6 +453,7 @@ class MainActivity : ComponentActivity() {
                     pausedOwner = null
                     checking = false
                     pageFailed = false
+                    endBrowseGuard()
                     owner = key
                     if (playing && playerReady) {
                         guardPlayback()
@@ -480,7 +520,11 @@ class MainActivity : ComponentActivity() {
         path = destination
         request?.cancel()
         navigation?.cancel()
-        invalidateOwner()
+        val expected = owner
+        if (playing && playerReady && !starting && expected != null && foreground && !visiting) {
+            monitorPlayer(session, expected)
+        }
+        invalidateOwner(browsing = true)
         pageFailed = false
         loading = true
         navigation = scope.launch {
@@ -617,10 +661,15 @@ class MainActivity : ComponentActivity() {
 
     @Composable private fun Dashboard() {
         if (loading || (checking && owner == null && !accounts && slots[selected] !in pending)) {
-            Column(Modifier.fillMaxSize().background(paper), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center) {
-                Label("Loading music…")
-                if (playing) Action("Pause", tone = Tone.MAIN, action = ::stopPlayer)
+            Column(Modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
+                Label("YouTube Music", Modifier.padding(16.dp), 22, weight = FontWeight.Bold)
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Label("Loading music…")
+                }
+                if (playing) Action("Pause", Modifier.fillMaxWidth(), tone = Tone.MAIN, action = ::stopPlayer)
+                if (loading && mounted && foreground && !visiting) {
+                    MusicTabs(path, { move(it) }, null)
+                }
             }
             return
         }

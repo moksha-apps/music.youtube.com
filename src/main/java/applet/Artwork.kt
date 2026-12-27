@@ -40,17 +40,19 @@ class Artwork {
                 http.connectTimeout = 4000
                 http.readTimeout = 4000
                 if (http.responseCode != 200 || http.contentType?.startsWith("image/") != true) return@withPermit null
-                val buffer = ByteArray(512 * 1024)
+                val limit = 512 * 1024
+                var buffer = ByteArray(16 * 1024)
                 var count = 0
                 http.inputStream.use { stream ->
-                    while (count < buffer.size) {
+                    while (count < limit) {
+                        if (count == buffer.size) buffer = buffer.copyOf(buffer.size * 2)
                         ensureActive()
                         val n = stream.read(buffer, count, buffer.size - count)
                         if (n < 0) break
                         count += n
                     }
                 }
-                if (count == buffer.size) return@withPermit null
+                if (count == limit) return@withPermit null
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(buffer, 0, count, opts)
                 if (opts.outWidth !in 1..4096 || opts.outHeight !in 1..4096) return@withPermit null
@@ -59,15 +61,18 @@ class Artwork {
                     opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
                 val image = BitmapFactory.decodeByteArray(buffer, 0, count, opts)
                 ensureActive()
-                image?.also { cache.put(address, it) }
+                image?.also { it.prepareToDraw(); cache.put(address, it) }
             } finally { http.disconnect() }
         }
     }
 
     @Composable fun Cover(address: String) {
-        val bitmap by produceState<Bitmap?>(null, address) {
-            value = null
-            try { value = load(address) } catch (_: java.io.IOException) { }
+        val bitmap by key(this, address) {
+            produceState(cache.get(address)) {
+                if (value == null) {
+                    try { value = load(address) } catch (_: java.io.IOException) { }
+                }
+            }
         }
         Box(Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)).background(surface), Alignment.Center) {
             val cover = bitmap
