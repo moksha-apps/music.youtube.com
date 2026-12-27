@@ -27,3 +27,7 @@ Three idle native Home samples over 5.26, 5.23 and 5.27 seconds reported 57.0, 2
 ## Samsung on 9081e60
 
 Revision 096bb20 left the selected item at zero. After waiting for the verified item, the same result advanced from 0:05 in Search to 0:20 on Home, 0:37 in Library and 0:57 back on Home. Native Pause changed to Play at 1:14. This single successful journey does not establish uninterrupted sound, behavior on slower connections or automatic transitions.
+
+## Samsung on 424d56a
+
+The signed-in native piano search returned rows. After selecting a result, the 5:11 player reached 0:11, Up next showed the current item and seven more durations, then Library showed 0:55 and 1:10. Pause changed the action to Play at 1:17. No acoustic or hardware evidence. Check keyboard and accessibility activation in the visible player, Next after Pause and automatic advance separately.

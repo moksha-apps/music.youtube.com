@@ -403,8 +403,13 @@ startAgent(definePageModule({
     schedule();
     window.setTimeout(schedule, 1500);
     page.onDocument(() => { lastQueue = ''; state(); schedule(); });
-    doc.addEventListener('pointerdown', e => {
+    const userPlayback = (e: Event) => {
       if (e.isTrusted && !doc.hidden) blocked = false;
+    };
+    doc.addEventListener('pointerdown', userPlayback, true);
+    doc.addEventListener('click', userPlayback, true);
+    doc.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'MediaPlayPause') userPlayback(e);
     }, true);
     doc.addEventListener('visibilitychange', () => {
       if (doc.hidden) { blocked = true; pause(doc); }
