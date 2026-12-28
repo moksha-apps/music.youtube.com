@@ -42,6 +42,7 @@ class Transport(private val context: Context, private val browser: Session,
     var error by mutableStateOf("")
         private set
     private var media: MediaSession? = null
+    private val notice = PlaybackNotice(context)
     private var watch: Job? = null
     // A queue selection or skip can start audio, even while the current item is paused.
     private var starting: Job? = null
@@ -85,7 +86,13 @@ class Transport(private val context: Context, private val browser: Session,
         watch = null
         owner = null
         track = null
+        releaseMedia()
+    }
+
+    private fun releaseMedia() {
+        notice.clear()
         media?.let {
+            it.setMetadata(null)
             it.isActive = false
             it.setCallback(null)
             it.release()
@@ -237,11 +244,16 @@ class Transport(private val context: Context, private val browser: Session,
     private fun update(next: Track, token: Int) {
         val before = track
         if (before?.id != next.id || next.playing && !before.playing) error = ""
+        // A controller holding the previous session token cannot issue
+        // commands after the site advances or playback fails.
+        if (before != null && (before.id != next.id || before.pauseOnly != next.pauseOnly)) releaseMedia()
         track = next
         val session = media ?: MediaSession(context, "Music").also { created ->
             media = created
         }
-        if (next.pauseOnly) {
+        val buttons = next.mediaButtons()
+        if (buttons == null) {
+            notice.clear()
             session.setMetadata(null)
             session.setCallback(object : MediaSession.Callback() {
                 override fun onPause() { if (generation == token) command("pause") }
@@ -258,40 +270,65 @@ class Transport(private val context: Context, private val browser: Session,
             session.isActive = true
             return
         }
-        if (before?.id != next.id || before.artist != next.artist || before.title != next.title || before.duration != next.duration || before.ad) {
+        fun send(action: String, seconds: Long = 0) {
+            val live = track ?: return
+            if (generation != token || session !== media || live.id != next.id || live.pauseOnly) return
+            val jump = live.episodeJump(action)
+            when {
+                jump != null -> command("seek", jump)
+                action == "seek" && live.duration > 0 -> command("seek", seconds.coerceIn(0, live.duration))
+                action == "pause" || action == "play" || action in live.controls -> command(action)
+            }
+        }
+        if (before?.id != next.id || before.artist != next.artist || before.title != next.title ||
+            before.duration != next.duration || before.pauseOnly) {
             session.setMetadata(MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, next.title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, next.artist)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, next.duration * 1000).build())
             session.setCallback(object : MediaSession.Callback() {
-                private fun send(action: String, position: Long = 0) {
-                    if (generation == token && track?.id == next.id) command(action, position)
-                }
                 override fun onPlay() = send("play")
-                override fun onPause() { if (generation == token) command("pause") }
-                override fun onStop() = onPause()
+                override fun onPause() = send("pause")
+                override fun onStop() {
+                    if (generation == token && session === media) {
+                        cancelStart()
+                        interrupt()
+                    }
+                }
                 override fun onSkipToNext() = send("next")
                 override fun onSkipToPrevious() = send("previous")
                 override fun onRewind() = send("rewind")
                 override fun onFastForward() = send("forward")
                 override fun onSeekTo(pos: Long) = send("seek", pos / 1000)
+                override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+                    if (action == "rewind" || action == "forward") send(action)
+                }
             })
         }
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP
         if (next.duration > 0) actions = actions or PlaybackState.ACTION_SEEK_TO
-        if ("next" in next.controls) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
-        if ("previous" in next.controls) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        if ("rewind" in next.controls) actions = actions or PlaybackState.ACTION_REWIND
-        if ("forward" in next.controls) actions = actions or PlaybackState.ACTION_FAST_FORWARD
+        if ("next" in buttons.actions) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if ("previous" in buttons.actions) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if ("rewind" in buttons.actions) actions = actions or PlaybackState.ACTION_REWIND
+        if ("forward" in buttons.actions) actions = actions or PlaybackState.ACTION_FAST_FORWARD
         val state = when {
             next.buffering -> PlaybackState.STATE_BUFFERING
             next.playing -> PlaybackState.STATE_PLAYING
             else -> PlaybackState.STATE_PAUSED
         }
-        session.setPlaybackState(PlaybackState.Builder()
-            .setActions(actions)
+        val playback = PlaybackState.Builder().setActions(actions)
             .setState(state, next.position * 1000, if (state == PlaybackState.STATE_PLAYING) next.speed else 0f,
-                SystemClock.elapsedRealtime()).build())
+                SystemClock.elapsedRealtime())
+        if (Build.VERSION.SDK_INT >= 33) {
+            // System media controls have skip slots but no built-in slots for
+            // episode jumps. The headset actions remain available separately.
+            if ("rewind" in buttons.actions)
+                playback.addCustomAction("rewind", "Rewind", android.R.drawable.ic_media_rew)
+            if ("forward" in buttons.actions)
+                playback.addCustomAction("forward", "Fast forward", android.R.drawable.ic_media_ff)
+        }
+        session.setPlaybackState(playback.build())
         session.isActive = true
+        notice.show(session, buttons) { send(it) }
     }
 }

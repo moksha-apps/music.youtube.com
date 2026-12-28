@@ -123,7 +123,9 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Offer permitted downloads during outages, regional restrictions or session expiry and show retry, reconnect or update as appropriate.
 - [ ] Determine whether the service offers hum search. The microphone currently starts Android speech recognition only.
 - [ ] Confirm playlist collaboration, automatic lists, offline rights, ads, remote devices and error handling against the service.
-- [ ] Verify background audio, screen-off behavior, interruptions and media notification controls in a build before claiming support.
+- [x] ✅ Host checks cover button selection, buffering, 15-second jumps and suppression during ads and errors. Run `sh tests/host.sh` after the default Dev build.
+- [ ] Check the foreground media notification, headset buttons and podcast jumps on Android before and after Android 13. Verify failed playback, ads and account changes retire the old controls.
+- [ ] Check that locking the screen or leaving the app stops playback and removes the notification. Background and screen-off playback need service permission and device verification.
 
 ## Remaining verification
 
