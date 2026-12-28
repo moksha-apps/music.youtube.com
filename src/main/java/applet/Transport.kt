@@ -20,11 +20,13 @@ internal object Arguments : Codec<JSONObject> {
     override fun decode(json: String) = JSONObject(json)
 }
 
+data class Advertisement(val sponsor: String, val sequence: String, val countdown: String, val token: String)
+
 data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
                  val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
                  val controls: Set<String>, val mode: String, val tabs: List<String>,
                  val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String, val image: String,
-                 val speed: Float, val videoWidth: Int, val videoHeight: Int) {
+                 val speed: Float, val videoWidth: Int, val videoHeight: Int, val promo: Advertisement?) {
     val episode get() = "rewind" in controls || "forward" in controls
     val pauseOnly get() = ad || id.isBlank()
 }
@@ -136,7 +138,11 @@ class Transport(private val context: Context, private val browser: Session,
                                 data.optBoolean("buffering"), controls, data.optString("mode"), tabs,
                                 data.optInt("volume", 100).coerceIn(0, 100), data.optBoolean("muted"),
                                 data.optString("repeat"), data.optString("shuffle"), data.optString("image"),
-                                data.optDouble("speed", 1.0).toFloat(), data.optInt("videoWidth"), data.optInt("videoHeight"))
+                                data.optDouble("speed", 1.0).toFloat(), data.optInt("videoWidth"), data.optInt("videoHeight"),
+                                data.optJSONObject("promo")?.let { promo ->
+                                    Advertisement(promo.optString("sponsor"), promo.optString("sequence"),
+                                        promo.optString("countdown"), promo.optString("token"))
+                                })
                             if (next != track) update(next, token)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
@@ -176,7 +182,9 @@ class Transport(private val context: Context, private val browser: Session,
         val expected = owner ?: return
         val item = track ?: return
         val token = generation
-        if (item.pauseOnly || currentOwner() != expected) return
+        if (currentOwner() != expected) return
+        val skip = action == "skipAd" && item.ad && item.id.isNotBlank() && !item.promo?.token.isNullOrEmpty()
+        if (item.pauseOnly && !skip) return
         val startsPlayback = action == "play" || action == "queuePlay" || action == "next" || action == "previous"
         if (action == "play" && item.playing) return
         if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
@@ -186,6 +194,11 @@ class Transport(private val context: Context, private val browser: Session,
                 if (browser.accountScope("player") != expected || currentOwner() != expected ||
                     token != generation || track?.id != item.id) return@launch
                 val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
+                if (skip) {
+                    if (track?.promo?.token != item.promo?.token || browser.accountScope("main") != expected ||
+                        token != generation || currentOwner() != expected) return@launch
+                    args.put("token", item.promo?.token)
+                }
                 if (rate != null) args.put("rate", rate.toDouble())
                 if (percent != null) args.put("percent", percent)
                 if (tab != null) args.put("tab", tab)

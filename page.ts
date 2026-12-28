@@ -188,7 +188,12 @@ function readEntry(item: Element, title: string, link: HTMLAnchorElement | null)
   const byline = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
   const duration = clean(item.querySelector('.duration, .fixed-column'));
   const explicit = item.querySelector('ytmusic-inline-badge-renderer[aria-label="Explicit"]');
+  const progress = path.startsWith('/podcast/') ? Array.from(item.querySelectorAll<HTMLElement>(
+    'ytmusic-playback-progress-renderer, .playback-progress, [aria-label="Played"], [aria-label="Unplayed"]'
+  )).filter(visibleControl).map(node => node.getAttribute('aria-label') || clean(node))
+    .find(text => /^(?:played|unplayed|[\d :a-z]{1,30} left)$/i.test(text)) : '';
   const subtitle = [byline, duration && !byline.includes(duration) ? duration : '',
+    progress && !byline.includes(progress) ? progress : '',
     explicit?.getClientRects().length ? 'Explicit' : ''].filter(Boolean).join(' · ');
   const image = item.querySelector('img')?.src ?? '';
   const key = keyFor(path);
@@ -391,9 +396,26 @@ function selectedPanel(doc: Document, name: string) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-type PanelEntry = { text: string; current?: boolean; path?: string; detail?: string };
+type PanelEntry = { text: string; seconds?: number; current?: boolean; path?: string; detail?: string };
 
-function panelEntries(panel: Element, name: string): PanelEntry[] {
+function chapterLinks(body: HTMLElement, id: string) {
+  const times = new Map<string, number>();
+  for (const link of body.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')) {
+    if (link.origin !== origin || link.username || link.password || link.pathname !== '/watch' ||
+        !visibleControl(link) || link.closest('[inert],[aria-hidden=true]')) continue;
+    const query = new URLSearchParams(link.search);
+    if (query.get('v') !== id || query.getAll('v').length !== 1 || query.getAll('t').length !== 1) continue;
+    const time = /^(\d{1,6})s?$/.exec(query.get('t') ?? '');
+    const text = clean(link);
+    if (!time || !/^(?:\d{1,2}:)?\d{1,2}:[0-5]\d$/.test(text)) continue;
+    const seconds = text.split(':').reduce((value, part) => value * 60 + Number(part), 0);
+    if (seconds === Number(time[1])) times.set(text, seconds);
+    if (times.size === 80) break;
+  }
+  return times;
+}
+
+function panelEntries(panel: Element, name: string, id: string): PanelEntry[] {
   const result: PanelEntry[] = [];
   const exposed = (node: HTMLElement) => visibleControl(node) && !node.closest('[aria-hidden=true],[inert]');
   if (name === 'Related') {
@@ -428,9 +450,13 @@ function panelEntries(panel: Element, name: string): PanelEntry[] {
       const body = Array.from(panel.querySelectorAll<HTMLElement>('ytmusic-description-shelf-renderer #description, ytmusic-description-shelf-renderer .description'))
         .find(exposed);
       if (body) {
+        const chapters = name === 'Details' ? chapterLinks(body, id) : null;
         for (const paragraph of body.innerText.slice(0, 16000).split(/\r?\n/)) {
           const text = paragraph.trim();
-          if (text) result.push({text: text.slice(0, 320)});
+          if (text) {
+            const stamp = text.split(/\s+/, 1)[0];
+            result.push({text: text.slice(0, 320), seconds: chapters?.get(stamp)});
+          }
           if (result.length === 100) break;
         }
       }
@@ -444,6 +470,31 @@ const entries = new WeakMap<Element, {signature: string, token: string}>();
 function visibleControl(node: HTMLElement | null) {
   return !!node && !!node.getClientRects().length && !node.closest('[hidden],[disabled],[aria-disabled=true]') &&
     getComputedStyle(node).visibility === 'visible';
+}
+
+// Use only the current player’s rendered ad controls. Never derive a skip
+// time from media duration or inspect the advertiser’s destination.
+let skipTarget: {button: HTMLButtonElement; fingerprint: string; token: string} | undefined;
+function advertisement(root: Element) {
+  const visible = (node: HTMLElement) => visibleControl(node) && !node.closest('[aria-hidden=true],[inert]');
+  const read = (selector: string) => {
+    const matches = Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(visible);
+    return matches.length === 1 ? clean(matches[0]) : '';
+  };
+  const sponsor = read('.ytp-advertiser-name, .ytp-ad-visit-advertiser-button .ytp-advertiser-name-text');
+  const sequence = read('.ytp-ad-simple-ad-badge, .ytp-ad-pod-position');
+  const countdown = read('.ytp-ad-preview-text, .ytp-ad-skip-button-countdown');
+  const candidates = Array.from(root.querySelectorAll<HTMLButtonElement>(
+    'button.ytp-skip-ad-button, button.ytp-ad-skip-button, button.ytp-ad-skip-button-modern'
+  )).filter(button => visible(button) && !button.disabled && /^skip(?: ads?)?$/i.test(clean(button) || button.getAttribute('aria-label') || ''));
+  const button = !countdown && candidates.length === 1 ? candidates[0] : null;
+  const fingerprint = JSON.stringify([sponsor, sequence]);
+  let token = '';
+  if (button) {
+    token = skipTarget?.button === button && skipTarget.fingerprint === fingerprint ? skipTarget.token : crypto.randomUUID();
+    skipTarget = {button, fingerprint, token};
+  } else skipTarget = undefined;
+  return { button, info: {sponsor, sequence, countdown, token} };
 }
 
 function queueEntry(item: Element, index: number) {
@@ -492,7 +543,7 @@ startAgent(definePageModule({
             return;
           }
           const panel = selectedPanel(document, name);
-          const rows = panel ? panelEntries(panel, name) : [];
+          const rows = panel ? panelEntries(panel, name, id) : [];
           const data = JSON.stringify(rows);
           if (last !== data) {
             dest.publish(rows.map((value, i) => ({key: String(i), value: {...value, id, name}})), {complete: false});
@@ -596,7 +647,16 @@ startAgent(definePageModule({
       if (args.action === 'pause') { blocked = true; return pause(doc); }
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = activeItem(doc);
-      if (!id || !media || !principal() || id !== args.id || doc.querySelector('.ad-showing')) return false;
+      if (!id || !media || !principal() || id !== args.id) return false;
+      const ad = doc.querySelector('.ad-showing');
+      if (ad) {
+        if (args.action !== 'skipAd' || doc.hidden || !args.token || !ad.contains(media)) return false;
+        const {button, info} = advertisement(ad);
+        if (!button || info.token !== args.token) return false;
+        skipTarget = undefined;
+        button.click();
+        return true;
+      }
       switch (args.action) {
         case 'play': {
           if (!media.paused) return true;
@@ -692,6 +752,7 @@ startAgent(definePageModule({
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = activeItem(doc);
       if (!media || !principal()) {
+        skipTarget = undefined;
         if (lastState) {
           lastState = '';
           lastQueue = '';
@@ -701,6 +762,7 @@ startAgent(definePageModule({
         return;
       }
       if (!id) {
+        skipTarget = undefined;
         const pendingState = media.paused ? 'unknown-paused' : 'unknown-playing';
         if (lastState !== pendingState) {
           lastState = pendingState;
@@ -710,6 +772,20 @@ startAgent(definePageModule({
         }
         return;
       }
+      const ad = doc.querySelector('.ad-showing');
+      if (ad) {
+        const promo = ad.contains(media) ? advertisement(ad).info : undefined;
+        const info = {id, ad: true, playing: !media.paused && !media.ended, promo};
+        const next = JSON.stringify(info);
+        if (next !== lastState) {
+          page.feed('playback').publish([{key:'current', value:info}], {complete:true});
+          page.feed('queue').publish([], {complete:true});
+          lastQueue = '';
+          lastState = next;
+        }
+        return;
+      }
+      skipTarget = undefined;
       const bar = doc.querySelector('ytmusic-player-bar');
       const buttons = available(doc);
       const mode = ['audio', 'video'].find(name => buttons.get(name)?.getAttribute('aria-pressed') === 'true') ?? '';
@@ -730,7 +806,7 @@ startAgent(definePageModule({
         videoHeight: media instanceof HTMLVideoElement ? media.videoHeight : 0,
         buffering: !media.paused && media.readyState < 3, id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
         playing: !media.paused && !media.ended, position: Math.floor(media.currentTime || 0),
-        duration: Number.isFinite(media.duration) ? Math.floor(media.duration) : 0, ad: !!doc.querySelector('.ad-showing') };
+        duration: Number.isFinite(media.duration) ? Math.floor(media.duration) : 0, ad: false };
       const next = JSON.stringify(info);
       if (next !== lastState) {
         page.feed('playback').publish([{key:'current', value:info}], {complete:true});

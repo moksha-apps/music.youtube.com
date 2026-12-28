@@ -32,7 +32,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] See what's new.
 - [ ] Check chart ranks and the country selector on the visible website.
 - [ ] Explore a mood or genre.
-- [ ] Find and play a podcast episode.
+- [ ] Check episode progress labels and chapter jumps in Details. Reject timestamps for other episodes or outside the playable duration.
 - [ ] Save an episode for later.
 - [ ] Act on an episode or show.
 
@@ -99,7 +99,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 - [ ] Check that the Search tab shows recent queries and browse shortcuts before keyboard focus. Verify local suggestions and result section filters.
 - [ ] Verify shelf Play all and Mix using the supplied watch and playlist destination. Check pinning and credits in the selected item menu on the site.
-- [ ] Show ad position, sponsor and the available skip action.
+- [ ] Verify ad attribution and countdown when shown. Confirm Skip appears only with a unique live site button and stale controls cannot skip a later ad.
 - [ ] Check fixed transport in Up next, Lyrics, Comments, Details and Related. Verify the visible website fallback if the active tab has no identifiable panel.
 - [ ] Protect the names and ordering of automatic playlists.
 - [ ] Offer downloads only for eligible Premium content or owned uploads when supported.

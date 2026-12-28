@@ -301,3 +301,85 @@ test('playlist launchers open one current dialog and never edit automatic lists'
     assert.equal(clicks, 1);
   }
 });
+
+test('ads reveal no song details and require a fresh site skip button after the countdown', async () => {
+  const page = await fixture(playerPath);
+  page.doc.media = { paused: false };
+  const node = textContent => ({
+    textContent, getClientRects: () => [1], closest: () => null, getAttribute: () => null,
+  });
+  let clicks = 0;
+  const button = { ...node('Skip ad'), click() { clicks++; } };
+  const ad = page.doc.ad = {
+    buttons: [button], countdown: 'Skip in 4', sequence: 'Ad 1 of 2',
+    contains: media => media === page.doc.media,
+    querySelectorAll(selector) {
+      if (selector.startsWith('button')) return this.buttons;
+      if (selector.includes('countdown')) return this.countdown ? [node(this.countdown)] : [];
+      if (selector.includes('advertiser')) return [node('Example sponsor')];
+      return [node(this.sequence)];
+    },
+  };
+  const state = () => {
+    page.events.get('playing')();
+    return page.publications.get('playback')[0].value;
+  };
+  const skip = token => page.act('transport', {action:'skipAd', id:track, token});
+  const first = state();
+  assert.equal(first.title, undefined);
+  assert.equal(first.ad, true);
+  assert.equal(first.promo.sequence, ad.sequence);
+  assert.equal(first.promo.sponsor, 'Example sponsor');
+  assert.equal(first.promo.countdown, ad.countdown);
+  assert.equal(first.promo.token, '');
+  ad.countdown = '';
+  ad.buttons.push(button);
+  assert.equal(state().promo.token, '');
+  ad.buttons.pop();
+  button.disabled = true;
+  assert.equal(state().promo.token, '');
+  button.disabled = false;
+  const firstToken = state().promo.token;
+  assert.ok(firstToken);
+  ad.sequence = 'Ad 2 of 2';
+  assert.equal(await skip(firstToken), false);
+  const secondToken = state().promo.token;
+  assert.equal(await skip(secondToken), true);
+  assert.equal(await skip(secondToken), false);
+  assert.equal(clicks, 1);
+  page.doc.ad = null;
+  assert.equal(await skip(secondToken), false);
+});
+
+test('episode details only link visible timestamps that match this track and exact time', async () => {
+  const page = await fixture(playerPath);
+  const make = (title, suffix, path = playerPath) => Object.assign(new URL(path + suffix, 'https://music.youtube.com'), {
+    textContent:title, getClientRects:() => [1], closest:() => null,
+  });
+  const body = {
+    innerText:'0:00 Start\n1:04 Second part\n1:05 Wrong item\n2:00 Mismatch\n3:00 No link',
+    getClientRects: () => [1], closest: () => null,
+    querySelectorAll: () => [
+      make('0:00', '&t=0'), make('1:04', '&t=64s'), make('1:05', '&t=65', '/watch?v=KJIHGFEDCBA'),
+      make('2:00', '&t=99'), make('3:00', '&t=180&t=181'),
+    ],
+  };
+  const {key} = panelDocument(page, 'Details', [body]);
+  const view = page.panel(key);
+  assert.deepEqual(Array.from(view.rows, row => row.value.seconds), [0,64,undefined,undefined,undefined]);
+  view.close();
+});
+
+test('podcast progress is supplied by the episode, never by a similar song', async () => {
+  const episode = row('One', '/podcast/ABCDEFGHIJK');
+  const song = row('One');
+  for (const item of [episode, song]) {
+    const all = item.querySelectorAll.bind(item);
+    item.querySelectorAll = name => name.includes('playback-progress') ? [
+      {getClientRects:() => [1], closest:() => null, getAttribute:() => '12 min left'},
+    ] : all(name);
+  }
+  const [first, second] = (await fixture('/podcasts', [episode, song])).refresh();
+  assert.match(first.value.subtitle, /12 min left/);
+  assert.doesNotMatch(second.value.subtitle, /left/);
+});

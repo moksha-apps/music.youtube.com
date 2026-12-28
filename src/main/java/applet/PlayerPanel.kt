@@ -93,6 +93,12 @@ internal fun PlayerPanel(
                             weight = if (selected) FontWeight.Bold else FontWeight.Normal)
                         if (name == "Related" && detail.isNotBlank()) Label(detail, size = 13, color = muted)
                     }
+                    val seconds = row.optLong("seconds", -1L)
+                    if (name == "Details" && song.episode && seconds in 0L until song.duration) {
+                        Tool(Symbol.Play, "Jump to ${timestamp(seconds)}") {
+                            if (player.track?.id == song.id) player.command("seek", seconds)
+                        }
+                    }
                     if (path.startsWith("/watch?v=")) Tool(Symbol.Play, "Play $text") { play(path) }
                     if (name == "Lyrics") Action("Share", tone = Tone.PLAIN, enabled = !sharing) {
                         sharing = true

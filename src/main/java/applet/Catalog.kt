@@ -280,7 +280,7 @@ class CatalogMemory {
         val saved = if (batch == 0) memory.position(path) else null
         val keys = buildList {
             if (path == "/library") add("history")
-            if (first?.has("playlistDialog") == true) add("playlistDialog")
+            if (first.has("playlistDialog")) add("playlistDialog")
             if (picks.isNotEmpty()) add("featured")
             if (grid) rest.chunked(2).forEach { add("grid:" + it.first().id) }
             else rest.forEach { add(it.id) }
@@ -606,8 +606,15 @@ class PlayerUi {
         if (active?.ad == true) LaunchedEffect(ui) { ui.close() }
         else if (ui.open) CheckingPlayer(ui) { transport?.command("pause") }
         Row(Modifier.fillMaxWidth().background(card).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (active?.ad == true) Action("Ad controls on website", Modifier.weight(1f), action = expand)
-            else Column(Modifier.weight(1f)) {
+            if (active?.ad == true) Column(Modifier.weight(1f)) {
+                val promo = active.promo
+                val label = promo?.sequence.orEmpty().ifBlank { "Advertisement" }
+                Label(label, weight = FontWeight.Bold, lines = 1)
+                if (promo != null && promo.sponsor.isNotBlank()) Label(promo.sponsor, color = muted, size = 13, lines = 1)
+                if (promo != null && promo.countdown.isNotBlank()) Label(promo.countdown, size = 13)
+                if (!promo?.token.isNullOrEmpty()) Action("Skip ad") { transport?.command("skipAd") }
+                Action("Ad controls on website", tone = Tone.PLAIN, action = expand)
+            } else Column(Modifier.weight(1f)) {
                 Label("Checking playback…", color = muted)
                 if (notice.isNotBlank()) Action("Open website player", tone = Tone.PLAIN, action = expand)
             }
