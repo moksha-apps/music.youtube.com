@@ -61,7 +61,7 @@ private fun tabOf(path: String) = when {
     LaunchedEffect(problem) { if (problem.isNotEmpty()) { stage.messages.show(problem, plain = true); problem = "" } }
     val fresh = slots[selected] in pending && !touring && owner == null
 
-    CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalDrafts provides remember(owner) { Drafts(owner) }) {
+    CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs, LocalDrafts provides remember(owner) { Drafts(owner) }) {
         Crossfade(fresh || desk == null, Modifier.fillMaxSize(), Motion.page(), "welcome") { welcome ->
             if (welcome) Box(Modifier.fillMaxSize()) {
                 Welcome(status, mounted && !openingSite && !loading, slots.size > 1, ::visit,
@@ -205,7 +205,10 @@ private val Unanswered = setOf("slow", "failed")
     val expired = signedOut && touring && slots[selected] !in pending
     val far = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.roundToPx() }
     val near = far * 3 / 8
-    AnimatedContent(screen, Modifier.fillMaxSize().graphicsLayer {
+    // A new proof starts with a new transition. Pages keep where they were scrolled to, and nothing else.
+    val proofs = desk.stage.proofs
+    remember(proofs) { screens.values.forEach { it.last = null } }
+    key(proofs) { AnimatedContent(screen, Modifier.fillMaxSize().graphicsLayer {
         val part = if (desk.stage.pages.isEmpty() && !desk.stage.lift.up) desk.stage.pulled.value else 0f
         translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
     }, transitionSpec = {
@@ -223,7 +226,7 @@ private val Unanswered = setOf("slow", "failed")
                 Body(desk, shown, if (current) page else shown.last, if (current) trouble else "", current && browser?.ended == true)
             }
         }
-    }
+    } }
 }
 
 private fun Tab?.rank() = this?.ordinal ?: 9
@@ -287,8 +290,11 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         val part = if (stage.lift.up) 0f else stage.pulled.value
         if (stage.pages.isNotEmpty()) { translationX = part * 48.dp.toPx(); alpha = 1f - part * .15f }
     }, transitionSpec = { if (deeper) Motion.push(far) else Motion.pop(far) }, label = "local") { local ->
+        val born = remember { stage.proofs }
+        // One that is sliding out does not come back with the next proof.
+        val clear = local == open || born == stage.proofs
         if (local == null) Spacer(Modifier.fillMaxSize())
-        else Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { if (!local.private || local.stays || proven) LocalPage(desk, local) { stage.back() } }
+        else Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { if (clear && (!local.private || local.stays || proven)) LocalPage(desk, local) { stage.back() } }
     }
     val settling = stage.pages.any { it is Local.Settings }
     LaunchedEffect(settling, owner) {

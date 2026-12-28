@@ -42,8 +42,24 @@ import org.json.JSONObject
 
     val busy get() = full || held.isNotEmpty() || panel != null || lift.up || pages.isNotEmpty()
 
-    fun drag(part: Float) { scope.launch { if (lift.up && panel == null && held.isEmpty()) lift.far.snapTo(1f - part * .12f) else pulled.snapTo(part) } }
-    fun rest() { scope.launch { if (lift.up) lift.far.animateTo(1f, Motion.settle()) }; scope.launch { pulled.animateTo(0f, Motion.settle()) } }
+    /** Counts the times the account's proof was lost. What was drawn under an older one never comes back on its own. */
+    var proofs by mutableIntStateOf(0)
+        private set
+    /** Null when no gesture is running, false for one whose page was taken away. That one moves and closes nothing. */
+    private var gesture: Boolean? = null
+
+    /** Ends a half-finished Back gesture with the page it was holding. */
+    fun drop() {
+        proofs++
+        if (gesture != true) return
+        gesture = false
+        scope.launch { pulled.snapTo(0f); if (lift.up) lift.far.snapTo(1f) }
+    }
+    fun grab() { gesture = true; drag(0f) }
+    /** False when the gesture had lost its page, so letting go does nothing. */
+    fun letGo(): Boolean = (gesture != false).also { gesture = null }
+    fun drag(part: Float) { if (gesture == true) scope.launch { if (gesture != true) return@launch; if (lift.up && panel == null && held.isEmpty()) lift.far.snapTo(1f - part * .12f) else pulled.snapTo(part) } }
+    fun rest() { gesture = null; scope.launch { if (lift.up) lift.far.animateTo(1f, Motion.settle()) }; scope.launch { pulled.animateTo(0f, Motion.settle()) } }
 
     /** Takes away the menus and sheets of what is playing. An open panel stays, empty until the player proves itself again. */
     fun hidePlayer() {
@@ -734,6 +750,7 @@ import org.json.JSONObject
     fun lost() {
         stop()
         stage.close(private = true)
+        stage.drop()
     }
     fun stop() { turns++; playerTurns++; pressing = null; lists.stop(); settings = null; main.stop(); player.stop() }
     /** The player's account is no longer certain. What it showed goes at once, and no job that used it says anything more. The catalogue has its own proof. */

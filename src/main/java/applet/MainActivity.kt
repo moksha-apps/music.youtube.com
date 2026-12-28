@@ -109,10 +109,10 @@ class MainActivity : ComponentActivity() {
         selected = choices.selected
         attempt = choices.attempt?.takeIf { it.handle == slots[selected] }
         val gesture = object : androidx.activity.OnBackPressedCallback(false) {
-            override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) { stage?.drag(0f) }
+            override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) { stage?.grab() }
             override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) { stage?.drag(backEvent.progress) }
             override fun handleOnBackCancelled() { stage?.rest() }
-            override fun handleOnBackPressed() = back()
+            override fun handleOnBackPressed() { if (stage?.letGo() != false) back() else stage?.rest() }
         }
         onBackPressedDispatcher.addCallback(this, gesture)
         // With nothing left to close, Android plays its own way out of the app.
