@@ -429,7 +429,7 @@ import org.json.JSONObject
             val live = transport ?: return
             when (action) {
                 "next" -> next()
-                "skipFailed" -> live.waiting.firstOrNull()?.let { live.waiting = live.waiting.drop(1); app.play(it.path, true) } ?: stopMusic()
+                "skipFailed" -> if (!live.skipFailed()) stopMusic()
                 "repeat" -> live.command(action, onRefused = { said.show("The player didn’t change.") }, onAccepted = {
                     scope.launch { if (withTimeoutOrNull(2_000) { snapshotFlow { one(live.track?.repeatLabel.orEmpty()) }.first { it } } == true) said.show("Repeating this song") }
                 })
@@ -516,11 +516,11 @@ import org.json.JSONObject
             val start = live.queuePlan ?: QueuePlan.start(feed.revision, feed.page,
                 // It starts at the current song, which the site itself never marks as playable. Without that song there is nothing to follow from.
                 if (feed.row(feed.current) == null) return else listOf(feed.current) + feed.rows.filter { it.optBoolean("playable") }.map { it.optInt("index") }.filter { it > feed.current }) ?: return
-            live.queuePlan = start.change()
+            live.arrange(start.change())
         }
         override fun play(row: QueueRow) {
             val live = transport ?: return
-            if (row.entry != null) { live.waiting = live.waiting - row.entry; this@Desk.play(row.entry.path, row.entry) }
+            if (row.entry != null) { stage.sheet = null; stage.video = false; live.playAdded(row.entry) }
             else live.queue.row(row.index)?.let(live::playEntry)
         }
         override fun menu(row: QueueRow) {
@@ -541,7 +541,7 @@ import org.json.JSONObject
             live.waiting = before - rows.mapNotNull { it.entry }.toSet()
             val site = rows.filter { it.entry == null && it.index >= 0 }
             if (site.isNotEmpty()) plan { site.fold(this) { next, row -> next.remove(row.index) } }
-            said.show(if (rows.size == 1) "Removed from the queue" else "${rows.size} songs removed", "Undo") { live.waiting = before; live.queuePlan = old }
+            said.show(if (rows.size == 1) "Removed from the queue" else "${rows.size} songs removed", "Undo") { live.waiting = before; live.arrange(old) }
         }
         override fun keep(rows: List<QueueRow>) = lists.keep(rows)
         override fun shuffle() { val live = transport ?: return; live.waiting = live.waiting.shuffled(); plan { shuffle(live.queue.current) } }
@@ -551,9 +551,9 @@ import org.json.JSONObject
             val old = live.queuePlan
             live.waiting = emptyList()
             plan { end(live.queue.current) }
-            said.show("Queue cleared", "Undo") { live.waiting = before; live.queuePlan = old }
+            said.show("Queue cleared", "Undo") { live.waiting = before; live.arrange(old) }
         }
-        override fun restore() { transport?.queuePlan = null }
+        override fun restore() { transport?.arrange(null) }
         override fun tune(chip: HeaderButton) { transport?.command("tune", menu = chip.title, press = chip.token, onRefused = { said.show("The mix didn’t change. Try again.") }) }
         override fun autoplay(on: Boolean) { transport?.command("autoplay", from = (!on).toString(), onRefused = { said.show("Autoplay didn’t change. Try again.") }) }
         override fun save() {
@@ -563,6 +563,8 @@ import org.json.JSONObject
         }
         override fun find() = open("#search")
         override fun turn(page: Int) { transport?.queue?.turn(page) }
+        override fun retry() { transport?.retryQueue() }
+        override fun visit() = app.openPlayer()
     }
 
     // Settings and editing

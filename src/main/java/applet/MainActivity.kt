@@ -416,7 +416,7 @@ class MainActivity : ComponentActivity() {
         proofDeadline?.cancel()
         proofDeadline = null
         binding?.cancel()
-        transport?.clear()
+        transport?.clear(arranged)
         playing = false
         val session = client ?: return
         if (!playerReady || stop?.isActive == true) return
@@ -935,12 +935,14 @@ class MainActivity : ComponentActivity() {
     private var request: Job? = null
     internal var starting by mutableStateOf(false)
 
-    internal fun play(destination: String, keep: Boolean = false) {
-        val session = client ?: return
-        val expected = owner ?: return
-        if (!destination.startsWith("/watch?") || request?.isActive == true) return
-        val id = android.net.Uri.parse(destination).getQueryParameter("v") ?: return
-        if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return
+    /** False when nothing was started, for example because another start is still under way. */
+    internal fun play(destination: String, keep: Boolean = false): Boolean {
+        val session = client ?: return false
+        val expected = owner ?: return false
+        if (!destination.startsWith("/watch?") || request?.isActive == true) return false
+        val id = android.net.Uri.parse(destination).getQueryParameter("v") ?: return false
+        if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return false
+        transport?.otherChosen()
         stopPlayer(keep)
         starting = true
         request = scope.launch {
@@ -1005,6 +1007,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        return true
     }
 
     internal fun openPlayer() {
@@ -1137,7 +1140,8 @@ class MainActivity : ComponentActivity() {
         catalogMemory = CatalogMemory()
         invalidateOwner()
         request?.cancel()
-        stopPlayer()
+        // The site sells playing in the background, so the music pauses here. The song and its order wait for the return.
+        stopPlayer(arranged = retain)
         restorePaused = retain
         interruptSite()
         super.onStop()

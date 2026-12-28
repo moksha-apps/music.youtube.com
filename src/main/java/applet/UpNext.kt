@@ -29,7 +29,9 @@ import org.json.JSONObject
                                     val autoplay: Boolean? = null, val save: Boolean = false, val ready: Boolean = false, val loading: Boolean = false,
                                     val page: Int = 0, val last: Int = 0, val changed: Boolean = false,
                                     /** False while another page of the queue is shown. An order needs the current song to start from. */
-                                    val here: Boolean = true)
+                                    val here: Boolean = true,
+                                    /** The site stopped answering for the queue. */
+                                    val stuck: Boolean = false)
 
 internal interface QueueDeck {
     fun play(row: QueueRow) {}
@@ -47,6 +49,8 @@ internal interface QueueDeck {
     fun save() {}
     fun find() {}
     fun turn(page: Int) {}
+    fun retry() {}
+    fun visit() {}
 }
 
 /** Joins the site's page of the queue with the songs added here and any order chosen here. */
@@ -71,7 +75,7 @@ internal fun Transport.queueView(): QueueView {
         info?.optString("source").orEmpty(),
         if (chips == null) emptyList() else (0 until chips.length()).mapNotNull { chips.optJSONObject(it) }.map { HeaderButton(it.optString("title"), it.optString("token"), it.optBoolean("on")) },
         when (info?.optString("autoplay")) { "true" -> true; "false" -> false; else -> null },
-        info?.optString("save").orEmpty().isNotEmpty(), feed.ready, feed.rows.isEmpty() && !feed.empty, feed.page, feed.last, plan != null, plan != null || feed.row(current) != null)
+        info?.optString("save").orEmpty().isNotEmpty(), feed.ready, feed.rows.isEmpty() && !feed.empty && !feed.stuck, feed.page, feed.last, plan != null, plan != null || feed.row(current) != null, feed.stuck)
 }
 
 @Composable internal fun UpNextPage(view: QueueView, deck: QueueDeck, moving: Boolean, list: LazyListState = rememberLazyListState()) {
@@ -178,8 +182,14 @@ internal fun Transport.queueView(): QueueView {
                     if (set == null) deck.play(row) else picked = if (row.key in set) set - row.key else set + row.key
                 }, { deck.menu(row) }, grip) { picked = setOf(row.key) }
             }
+            if (view.stuck) item("stuck") {
+                Note("YouTube Music isn’t showing its queue right now.", Modifier.padding(Gutter, 16.dp)) {
+                    TextLink("Retry", action = deck::retry)
+                    TextLink("Open player", action = deck::visit)
+                }
+            }
             if (view.loading) item("bones") { Loading { SongBones(6) } }
-            else if (!selecting) {
+            else if (!selecting && !view.stuck) {
                 if (rest.isEmpty()) item("empty") {
                     Column(Modifier.padding(Gutter, 24.dp).animateItem()) {
                         Label("Nothing after this", size = 19, weight = FontWeight.Bold)

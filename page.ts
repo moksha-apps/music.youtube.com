@@ -1240,11 +1240,12 @@ function queueControl(item: Element, selector: string) {
 type QueueWindow = {
   owner: string; revision: string; media: Element; id: string; current: number;
   requested: number; start: number; size: number; positions: WeakMap<Element, number>;
-  content: string;
+  content: string; queue: string;
 };
 let queueWindow: QueueWindow | undefined;
 
 function retireQueue() {
+  queueOrder = undefined;
   if (!queueWindow) return;
   queueWindow = undefined;
   entries = new WeakMap();
@@ -1668,20 +1669,24 @@ startAgent(definePageModule({
       const details = queuePage(items, start);
       const content = JSON.stringify(details);
       const previous = queueWindow;
-      const same = previous && previous.owner === owner && previous.media === media &&
-        previous.start === start && sameQueue(previous, items, content);
+      // Other songs in the same place are another queue, even if the site kept its rows. Songs that join at the end are not.
+      const kept = !previous || previous.start !== start || previous.content === content ||
+        previous.size < items.length && content.startsWith(previous.content.slice(0, -1));
+      const queue = orderOf(items, owner, media, kept);
+      const same = previous && previous.owner === owner && previous.media === media && previous.start === start &&
+        previous.content === content && previous.queue === queue;
       const revision = same ? previous.revision : crypto.randomUUID();
       const positions = same ? previous.positions : new WeakMap<Element, number>();
-      if (!same) items.forEach((item, i) => positions.set(item, i));
+      if (!same || previous.size !== items.length) items.forEach((item, i) => positions.set(item, i));
       if (!same || previous.current !== current || previous.id !== id || previous.requested !== requested)
         entries = new WeakMap();
-      queueWindow = {owner, revision, media, id, current, requested, start, size: items.length, positions, content};
+      queueWindow = {owner, revision, media, id, current, requested, start, size: items.length, positions, content, queue};
       const rows = [];
       for (const [offset, detail] of details.entries()) {
         const i = start + offset;
         const entry = queueEntry(items[i], i, detail);
         if (current === -2) entry.playable = entry.options = false;
-        rows.push({ key: entry.token, value: { id, ...entry, requested, page: index, last, current, revision } });
+        rows.push({ key: entry.token, value: { id, ...entry, requested, page: index, last, current, revision, queue } });
       }
       const summary = queueSummary(doc);
       if (rows.length && summary) Object.assign(rows[0].value, {summary});
