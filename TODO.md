@@ -52,8 +52,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Tune what plays next.
 - [ ] Save the queue as a playlist.
 - [ ] Clear the queue.
-- [ ] Follow the lyrics and share a line.
-- [ ] Read and write comments.
+- [ ] Verify active lyric highlighting, scroll to stop following, resume and share a line without sending. Static lyrics have no time data.
+- [ ] ⚠️ Check reading comments in the native player. Verify sorting, writing and replies on the visible site using synthetic content.
 - [ ] Verify the sleep timer expires during playback, persists across catalog navigation and cancels on Stop or website handoff.
 - [ ] Change the quality of this song.
 - [ ] Play on another device.
@@ -100,7 +100,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Check that the Search tab shows recent queries and browse shortcuts before keyboard focus. Verify local suggestions and result section filters.
 - [ ] Offer radio-style mixes, Play all, pinned listening shortcuts and song credits from the appropriate rows.
 - [ ] Show ad position, sponsor and the available skip action.
-- [ ] ⚠️ Check Play and Pause in Up next. Other available tabs open the website player and still need native panes.
+- [ ] Check fixed transport in Up next, Lyrics, Comments, Details and Related. Verify the visible website fallback if the active tab has no identifiable panel.
 - [ ] Protect the names and ordering of automatic playlists.
 - [ ] Offer downloads only for eligible Premium content or owned uploads when supported.
 - [ ] Explain when a change also affects YouTube.

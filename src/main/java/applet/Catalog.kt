@@ -261,7 +261,7 @@ class CatalogMemory {
                 filtering = true
                 filter = it
             }, library) { (activity as? MainActivity)?.voiceSearch() }
-            PlayerStrip(artwork, session, transport, problem, starting, playing, playerUi, cancelStart, expand)
+            PlayerStrip(artwork, session, transport, problem, starting, playing, playerUi, cancelStart, expand, play)
             return@Column
         }
         if (sections.isNotEmpty()) {
@@ -442,7 +442,7 @@ class CatalogMemory {
                 Action("More on the website", Modifier.fillMaxWidth(), action = visit)
             }
         }
-        PlayerStrip(artwork, session, transport, problem, starting, playing, playerUi, cancelStart, expand)
+        PlayerStrip(artwork, session, transport, problem, starting, playing, playerUi, cancelStart, expand, play)
     }
 }
 
@@ -485,7 +485,7 @@ class PlayerUi {
 
 @Composable private fun PlayerStrip(
     artwork: Artwork, session: Session, transport: Transport?, problem: String, starting: Boolean, playing: Boolean,
-    ui: PlayerUi, cancelStart: () -> Unit, expand: () -> Unit,
+    ui: PlayerUi, cancelStart: () -> Unit, expand: () -> Unit, play: (String) -> Unit,
 ) {
     var queueOpen by ui::queue
     var expanded by ui::expanded
@@ -502,12 +502,21 @@ class PlayerUi {
         CompactPlayer(artwork, active, { expanded = true }, { queueOpen = true }) {
             transport.command(if (active.playing) "pause" else "play")
         }
-        if (expanded) androidx.compose.ui.window.Dialog(onDismissRequest = { expanded = false },
+        var panel by remember(active.id, expanded) { mutableStateOf<String?>(null) }
+        if (expanded) androidx.compose.ui.window.Dialog(onDismissRequest = {
+            if (panel != null) panel = null else expanded = false
+        },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false)) {
             Themed(Classic) {
-                PlayingScreen(artwork, active, notice, { expanded = false }, { queueOpen = true }, { options = true },
-                    { tab -> transport.command("tab", tab = tab, onAccepted = { expanded = false; expand() }) },
+                val tabName = panel
+                if (tabName != null) {
+                    key(active.id, tabName) {
+                        PlayerPanel(session, transport, active, tabName, { panel = null },
+                            { panel = null; expanded = false; expand() }, play)
+                    }
+                } else PlayingScreen(artwork, active, notice, { expanded = false }, { queueOpen = true }, { options = true },
+                    { tab -> transport.command("tab", tab = tab, onAccepted = { panel = tab }) },
                     { transport.command(it) },
                     { if (transport.track?.id == active.id) transport.command("seek", it) })
             }

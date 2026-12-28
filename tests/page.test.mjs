@@ -120,3 +120,87 @@ test('guest browsing needs an explicit sign-out on the current document', async 
   page.config.LOGGED_IN = true;
   assert.equal(page.act('guest', current), false);
 });
+
+function selectedTab(name) {
+  return {
+    textContent:name,
+    closest: () => null,
+    getClientRects: () => [1],
+    getAttribute: key => key === 'aria-selected' ? 'true' : key === 'aria-controls' ? 'pane' : null,
+  };
+}
+
+function panelDocument(page, name, items) {
+  page.doc.tabs = [selectedTab(name)];
+  const panel = {
+    getClientRects: () => [1],
+    closest: selector => selector === 'ytmusic-player-page' ? panel : null,
+    querySelectorAll: () => items,
+  };
+  page.doc.getElementById = id => id === 'pane' ? panel : null;
+  const key = track + ':' + name + ':' + crypto.randomUUID();
+  return { key, panel };
+}
+
+test('related rows keep public track IDs and hide when the player changes', async () => {
+  const page = await fixture(playerPath);
+  const safe = row('Related', playerPath + '&list=example&index=4');
+  const offsite = row('Outside', 'https://example.org' + playerPath);
+  const {key} = panelDocument(page, 'Related', [safe, offsite]);
+  const view = page.panel(key);
+  assert.equal(view.rows.length, 1);
+  assert.equal(view.rows[0].value.path, playerPath);
+  page.doc.ad = true;
+  view.tick();
+  assert.equal(view.rows.length, 0);
+  view.close();
+});
+
+test('a selected line follows the site, and a dismissed watch stops reading', async () => {
+  const page = await fixture(playerPath);
+  const line = {
+    textContent: 'Synthetic marker', closest: () => null, getClientRects: () => [1],
+    getAttribute: () => 'true', hasAttribute: () => false,
+  };
+  const {key} = panelDocument(page, 'Lyrics', [line]);
+  const view = page.panel(key);
+  assert.equal(view.rows[0].value.current, true);
+  line.getAttribute = () => 'false';
+  view.tick();
+  assert.equal(view.rows[0].value.current, false);
+  view.close();
+  assert.equal(view.pending(), false);
+});
+
+test('ambiguous tabs, hidden panels and lost accounts never expose comments', async () => {
+  const page = await fixture(playerPath);
+  const body = { textContent:'Synthetic comment', getClientRects: () => [1], closest: () => null };
+  const item = { querySelector: () => body };
+  const {key, panel} = panelDocument(page, 'Comments', [item]);
+  const view = page.panel(key);
+  assert.equal(view.rows.length, 1);
+  page.doc.tabs.push(selectedTab('Comments'));
+  view.tick();
+  assert.equal(view.rows.length, 0);
+  page.doc.tabs.pop();
+  panel.hidden = true;
+  view.tick();
+  assert.equal(view.rows.length, 0);
+  panel.hidden = false;
+  view.tick();
+  assert.equal(view.rows.length, 1);
+  page.config.LOGGED_IN = false;
+  view.tick();
+  assert.equal(view.rows.length, 0);
+  view.close();
+});
+
+test('panel watches reject stale tracks and malformed requests', async () => {
+  const page = await fixture(playerPath);
+  const {key} = panelDocument(page, 'Details', []);
+  const malformed = page.panel('invalid');
+  assert.equal(malformed.pending(), false);
+  const stale = page.panel(key.replace(track, 'KJIHGFEDCBA'));
+  assert.equal(stale.rows.length, 0);
+  assert.equal(stale.pending(), false);
+});

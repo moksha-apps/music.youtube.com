@@ -269,13 +269,83 @@ function available(doc: Document) {
 }
 
 function playerTabs(doc: Document) {
+  const ambiguous = new Set<string>();
   const tabs = new Map<string, HTMLElement>();
   for (const node of doc.querySelectorAll<HTMLElement>('ytmusic-player-page [role="tab"]')) {
     if (!node.getClientRects().length || node.closest('[hidden],[disabled],[aria-disabled=true]')) continue;
     const name = clean(node);
-    if (['Up next', 'Lyrics', 'Related', 'Details', 'Comments'].includes(name)) tabs.set(name, node);
+    if (!['Up next', 'Lyrics', 'Related', 'Details', 'Comments'].includes(name) ||
+        node.closest('[aria-hidden=true],[inert]') || !visibleControl(node)) continue;
+    if (tabs.has(name)) { tabs.delete(name); ambiguous.add(name); }
+    else if (!ambiguous.has(name)) tabs.set(name, node);
   }
   return tabs;
+}
+
+// A tab label alone does not establish which content belongs to it.
+// Require a unique, selected tab and its live, visible panel.
+function selectedPanel(doc: Document, name: string) {
+  const tab = playerTabs(doc).get(name);
+  if (!tab || tab.getAttribute('aria-selected') !== 'true') return;
+  const reference = tab.getAttribute('aria-controls');
+  const panels = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-player-page [role="tabpanel"], ytmusic-player-page #tab-renderer'))
+    .filter(node => visibleControl(node) && !node.closest('[aria-hidden=true],[inert]'));
+  if (reference) {
+    const target = doc.getElementById(reference);
+    return target?.closest('ytmusic-player-page') && visibleControl(target) &&
+      !target.closest('[aria-hidden=true],[inert]') ? target : undefined;
+  }
+  const matches = panels.filter(node => !node.getAttribute('aria-labelledby') ||
+    node.getAttribute('aria-labelledby') === tab.id);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+type PanelEntry = { text: string; current?: boolean; path?: string; detail?: string };
+
+function panelEntries(panel: Element, name: string): PanelEntry[] {
+  const result: PanelEntry[] = [];
+  const exposed = (node: HTMLElement) => visibleControl(node) && !node.closest('[aria-hidden=true],[inert]');
+  if (name === 'Related') {
+    for (const item of panel.querySelectorAll<HTMLElement>(itemSelector)) {
+      if (!exposed(item)) continue;
+      const link = itemLink(item);
+      const text = clean(item.querySelector('.title')) || clean(link);
+      if (!text || !link || link.origin !== origin || link.username || link.password || link.pathname !== '/watch') continue;
+      const id = new URLSearchParams(link.search).get('v');
+      if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) continue;
+      result.push({text, detail: clean(item.querySelector('.subtitle, .secondary-flex-columns')), path: '/watch?v=' + id});
+      if (result.length === 40) break;
+    }
+  } else if (name === 'Comments') {
+    for (const comment of panel.querySelectorAll<HTMLElement>('yt-comment-view-model, ytmusic-comment-renderer, ytd-comment-renderer')) {
+      const body = comment.querySelector<HTMLElement>('#content-text, .comment-text');
+      if (!body || !exposed(body)) continue;
+      const text = body.textContent?.trim().slice(0, 500);
+      if (text) result.push({text, detail: clean(comment.querySelector('#author-text, .author'))});
+      if (result.length === 40) break;
+    }
+  } else {
+    const lines = panel.querySelectorAll<HTMLElement>('ytmusic-lyrics-line-renderer, [data-lyric-line]');
+    if (name === 'Lyrics' && lines.length) {
+      for (const line of lines) {
+        const text = clean(line);
+        if (text && exposed(line)) result.push({text, current: line.getAttribute('aria-current') === 'true' ||
+          line.hasAttribute('active')});
+        if (result.length === 100) break;
+      }
+    } else {
+      const body = Array.from(panel.querySelectorAll<HTMLElement>('ytmusic-description-shelf-renderer #description, ytmusic-description-shelf-renderer .description'))
+        .find(exposed);
+      if (body) {
+        for (const paragraph of body.innerText.slice(0, 16000).split(/\r?\n/)) {
+          const text = paragraph.trim();
+          if (text) result.push({text: text.slice(0, 320)});
+          if (result.length === 100) break;
+        }
+      }
+    }
+  }
+  return result;
 }
 
 const entries = new WeakMap<Element, {signature: string, token: string}>();
@@ -314,6 +384,35 @@ startAgent(definePageModule({
     catalog: feed({ max: 100 }),
     playback: feed({ max: 1 }),
     queue: feed({ max: queueSize }),
+    panel: feed({
+      max: 100,
+      keyed: true,
+      load(key, signal, dest) {
+        const match = /^([A-Za-z0-9_-]{11}):(Lyrics|Related|Details|Comments):[0-9a-f-]{36}$/.exec(key);
+        if (!match) return;
+        const [, id, name] = match;
+        const owner = principal();
+        let last = '';
+        let timer = 0;
+        const read = () => {
+          if (signal.aborted) return;
+          if (!owner || principal() !== owner || activeItem(document) !== id || document.querySelector('.ad-showing')) {
+            dest.publish([], {complete: true});
+            return;
+          }
+          const panel = selectedPanel(document, name);
+          const rows = panel ? panelEntries(panel, name) : [];
+          const data = JSON.stringify(rows);
+          if (last !== data) {
+            dest.publish(rows.map((value, i) => ({key: String(i), value: {...value, id, name}})), {complete: false});
+            last = data;
+          }
+          timer = window.setTimeout(read, name === 'Lyrics' ? 500 : 1800);
+        };
+        signal.addEventListener('abort', () => window.clearTimeout(timer), {once:true});
+        read();
+      },
+    }),
   },
   controls: {
     guest: args => args.document === documentKey && principal() === false,

@@ -114,7 +114,7 @@ import androidx.compose.ui.unit.dp
             .padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Category("Up next", action = queue)
             for (tab in song.tabs.filterNot { it == "Up next" }) {
-                Category("$tab on site") { openTab(tab) }
+                Category(tab) { openTab(tab) }
             }
         }
     }

@@ -22,6 +22,7 @@ export function makeAdapter(source = readFileSync(new URL('../page.ts', import.m
         return null;
       },
       querySelectorAll(selector) {
+        if (selector === 'ytmusic-player-page [role="tab"]') return this.tabs ?? [];
         if (selector.startsWith('ytmusic-responsive-list-item-renderer')) return rows;
         if (selector === 'ytmusic-menu-renderer button') return rows.flatMap(item => item.buttons);
         if (selector === 'audio,video') return this.media ? [this.media] : [];
@@ -36,7 +37,7 @@ export function makeAdapter(source = readFileSync(new URL('../page.ts', import.m
       setTimeout(callback) { pending.push(callback); return pending.length; },
     };
     const context = {
-      crypto, URL, TextEncoder, window, location, HTMLVideoElement: class {},
+      crypto, URL, URLSearchParams, TextEncoder, window, location, document:doc, HTMLVideoElement: class {},
       getComputedStyle: item => ({ visibility: item.hidden ? 'hidden' : 'visible' }),
       definePageModule: options => options, startAgent: options => { module = options; },
       value: read => read, feed: options => options,
@@ -63,6 +64,20 @@ export function makeAdapter(source = readFileSync(new URL('../page.ts', import.m
     };
     return {
       doc, config, refresh, publications, events,
+      panel(key) {
+        const controller = new AbortController();
+        let timer;
+        window.setTimeout = callback => { timer = callback; return 1; };
+        window.clearTimeout = () => { timer = undefined; };
+        const view = {
+          rows: [],
+          close: () => controller.abort(),
+          pending: () => !!timer,
+          tick() { const next = timer; timer = undefined; next?.(); },
+        };
+        module.readers.panel.load(key, controller.signal, {publish: rows => { view.rows = rows; }});
+        return view;
+      },
       act: (name, args) => module.controls[name](args, doc),
       documentKey: module.readers.browseDocument(),
     };

@@ -147,6 +147,15 @@ class Transport(private val context: Context, private val browser: Session,
         }
     }
 
+    internal suspend fun canShare(id: String): Boolean {
+        val expected = owner ?: return false
+        val token = generation
+        return try {
+            browser.accountScope("main") == expected && browser.accountScope("player") == expected &&
+                currentOwner() == expected && generation == token && track?.id == id && track?.pauseOnly == false
+        } catch (_: ClientFailure) { false }
+    }
+
     fun command(action: String, seconds: Long = 0, percent: Int? = null,
                 tab: String? = null, entry: JSONObject? = null, rate: Float? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
