@@ -141,7 +141,7 @@ internal class Browser(private val session: Session, val document: String, val p
         finally { flip = null }
     }
 
-    /** "slow" while the site takes long, "failed" when its feed ended. */
+    /** "slow" while the site takes long, "failed" when its feed ended, "region" or "changed" when the loaded page says so. */
     var trouble by mutableStateOf("")
         private set
     var turning by mutableStateOf(false)
@@ -160,7 +160,12 @@ internal class Browser(private val session: Session, val document: String, val p
                 feed.states.collect { state ->
                     if (state is FeedState.Rows) {
                         val rows = if (state.cached) emptyList() else mine(state.items)
-                        if (rows.isNotEmpty()) {
+                        val reason = rows.singleOrNull()?.takeIf { it.id == "trouble" }?.value?.optString("title").orEmpty()
+                        if (reason.isNotEmpty()) {
+                            slow.cancel()
+                            read = null
+                            trouble = reason
+                        } else if (rows.isNotEmpty()) {
                             slow.cancel()
                             trouble = ""
                             if (opening) arrived(rows.first().value.optString("route"))

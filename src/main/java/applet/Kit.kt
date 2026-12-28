@@ -321,7 +321,7 @@ fun Heading(text: String, modifier: Modifier = Modifier, more: String? = null, o
 /** What a screen says when it has nothing to list: a small picture, a sentence and the next step. */
 @Composable
 fun Blank(title: String, detail: String = "", art: Art = Art.Orbit, modifier: Modifier = Modifier, actions: @Composable FlowRowScope.() -> Unit = {}) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 40.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 40.dp).semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.Center) {
         Illustration(art, Modifier.size(120.dp))
         Label(title, Modifier.padding(top = 22.dp).semantics { heading() }, 22, weight = FontWeight.Bold, tracking = (-.02).em)
         if (detail.isNotEmpty()) Label(detail, Modifier.padding(top = 8.dp), color = muted)

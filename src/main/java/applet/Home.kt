@@ -7,22 +7,28 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
+private val Whole = Modifier.fillMaxHeight()
+
 /** What a page shows when the site has not answered with rows. */
 @Composable internal fun Trouble(kind: String, name: String) {
     val host = LocalHost.current
     when (kind) {
-        "offline" -> Blank("You’re offline", "Pages need a connection. They come back when your phone does.", Art.Hills) {
+        "offline" -> Blank("You’re offline", "Pages need a connection. They come back when your phone does.", Art.Hills, Whole) {
             Action("Retry", tone = Tone.MAIN) { host.retry() }
         }
-        "slow" -> Blank("$name is taking a while", "YouTube Music has not answered yet. You can wait, or look at the page itself.", Art.Bars) {
+        "slow" -> Blank("$name is taking a while", "YouTube Music has not answered yet. You can wait, or look at the page itself.", Art.Bars, Whole) {
             Action("Try again", tone = Tone.MAIN) { host.retry() }
             Action("Open original page") { host.visit() }
         }
-        "changed" -> Blank("YouTube Music changed", "This page no longer looks the way the applet expects. The original page still works.", Art.Arcs) {
+        "region" -> Blank("Not available here", "YouTube Music says it doesn’t offer its catalogue in your current location.", Art.Hills, Whole) {
             Action("Open original page", tone = Tone.MAIN) { host.visit() }
             Action("Try again") { host.retry() }
         }
-        else -> Blank("$name didn’t load", "YouTube Music answered with an error. Your library still works.", Art.Hills) {
+        "changed" -> Blank("YouTube Music changed", "This page no longer matches the applet. Carry on in the original page, or look for a newer applet in Moksha.", Art.Arcs, Whole) {
+            Action("Open original page", tone = Tone.MAIN) { host.visit() }
+            Action("Try again") { host.retry() }
+        }
+        else -> Blank("$name didn’t load", "YouTube Music answered with an error. Your library still works.", Art.Hills, Whole) {
             Action("Try again", tone = Tone.MAIN) { host.retry() }
             Action("Open original page") { host.visit() }
         }

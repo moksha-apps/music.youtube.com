@@ -563,6 +563,16 @@ function shelfPath(controls: Element | null) {
     links.find(link => link.closest('h2, .title')));
 }
 
+/** Why a loaded page gives no rows: the site says so itself, or it shows music links this reader cannot read. */
+function unreadable(doc: Document): 'region' | 'changed' | '' {
+  const shown = (node: Element) => node.getClientRects().length > 0 && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]');
+  const messages = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer')).filter(shown);
+  if (messages.some(node => /\bnot available in your (?:area|country|region|location)\b/i.test(clean(node)))) return 'region';
+  if (messages.length || doc.readyState !== 'complete') return '';
+  const links = Array.from(doc.querySelectorAll('ytmusic-browse-response a[href*="watch?"], ytmusic-browse-response a[href*="playlist?"], ytmusic-search-page a[href*="watch?"]'));
+  return links.filter(node => shown(node) && clean(node)).length > 2 ? 'changed' : '';
+}
+
 function catalog(doc: Document) {
   const rows: Row[] = [];
   const pathname = location.pathname;
@@ -1552,19 +1562,32 @@ startAgent(definePageModule({
     let timer = 0;
     let last = '';
     let lastGuest = '';
+    let doubt = { route: '', since: 0 };
+    // Rows can follow their links by a moment, so a changed page has to stay unreadable for a while.
+    const unread = () => {
+      const kind = unreadable(doc);
+      const route = location.pathname + location.search;
+      if (kind !== 'changed') doubt = { route: '', since: 0 };
+      else if (doubt.route !== route) doubt = { route, since: Date.now() };
+      if (!kind) return [];
+      if (kind === 'changed' && Date.now() - doubt.since < 8000) { window.setTimeout(schedule, 8100); return []; }
+      return [{ key: 'trouble', value: { title: kind, subtitle: '', path: '', image: '', section: '', route, documentKey } }];
+    };
     const schedule = () => {
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
         if (lastState || activeItem(doc)) state();
         if (principal() === false && location.pathname !== '/watch') {
-          const rows = catalog(doc);
+          const read = catalog(doc);
+          const rows = read.length ? read : unread();
           const data = JSON.stringify(rows);
           if (rows.length && data !== lastGuest) { lastGuest = data; page.feed('guestCatalog').publish(rows, {complete: true}); }
         } else if (lastGuest && principal()) { lastGuest = ''; page.feed('guestCatalog').publish([], {complete: true}); }
         if (!principal()) { last = ''; entriesByRow = new WeakMap(); return; }
         if (location.pathname === '/watch') return;
-        const rows = catalog(doc);
+        const read = catalog(doc);
+        const rows = read.length ? read : unread();
         const data = JSON.stringify(rows);
         if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
           page.feed('catalog').publish(rows, { complete: rows.length === 0, truncated: rows[0]?.value.more === true });

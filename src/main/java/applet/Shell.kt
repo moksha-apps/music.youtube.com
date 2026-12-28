@@ -13,8 +13,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
+import androidx.lifecycle.Lifecycle
 import computer.nirvana.moksha.runtime.MokshaSettings
-import kotlinx.coroutines.awaitCancellation
+import java.net.InetAddress
+import kotlinx.coroutines.*
 
 /** One visited page: where it was scrolled to and, while it slides away, what it last showed. */
 @Stable private class Screen(val place: Place) {
@@ -123,6 +125,25 @@ private object Idle : Host
     }
 }
 
+private val Unanswered = setOf("slow", "failed")
+
+/** True while the site's name cannot be looked up. The page asks again by itself once it can. */
+@Composable private fun MainActivity.cutOff(reason: String, retry: () -> Unit): Boolean {
+    var cut by remember(reason) { mutableStateOf(false) }
+    val again by rememberUpdatedState(retry)
+    LaunchedEffect(reason) {
+        while (true) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                val found = withContext(Dispatchers.IO) { runCatching { InetAddress.getByName("music.youtube.com") }.isSuccess }
+                if (found) { if (cut) again(); break }
+                cut = true
+            }
+            delay(4_000)
+        }
+    }
+    return cut
+}
+
 /** The pages with an address. The one that leaves keeps its last content until it is gone, never longer. */
 @Composable private fun MainActivity.Pages(desk: Desk) {
     val screens = remember(lastOwner) { HashMap<Long, Screen>() }
@@ -145,12 +166,13 @@ private object Idle : Host
     }
     LaunchedEffect(top) { if (top > 0) { if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
     val waiting = loading || checking || proven
-    val trouble = when {
+    val reason = when {
         pageFailed -> "slow"
         browser != null -> browser.trouble
         !waiting && !visiting && !openingSite && mounted -> "account"
         else -> ""
     }
+    val trouble = if (reason in Unanswered && cutOff(reason, ::reload)) "offline" else reason
     val expired = signedOut && touring && slots[selected] !in pending
     val far = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.roundToPx() }
     val near = far * 3 / 8
