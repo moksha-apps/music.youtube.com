@@ -1,14 +1,20 @@
 package applet
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 
 /** One sign-in on this phone. Names stay on the site, so each account goes by its number here. */
 @Immutable internal data class Account(val handle: String, val slot: Int, val current: Boolean, val waiting: Boolean) {
@@ -45,16 +51,56 @@ import androidx.compose.ui.unit.dp
 }
 
 /** Everything about the accounts on this phone, in the order the switcher lists them. */
-@Composable internal fun AccountsPage(accounts: List<Account>, note: String, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, reorder: (Account, Int) -> Unit) =
+@Composable internal fun AccountsPage(accounts: List<Account>, note: String, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, reorder: (Account, Int) -> Unit) {
+    val list = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
+    // The order under the finger, saved when the finger lifts.
+    var order by remember(accounts) { mutableStateOf(accounts) }
+    var held by remember { mutableStateOf<String?>(null) }
+    var offset by remember { mutableFloatStateOf(0f) }
+    fun drag(handle: String, delta: Float) {
+        offset += delta
+        val rows = list.layoutInfo.visibleItemsInfo
+        val mine = rows.firstOrNull { it.key == handle } ?: return
+        val middle = (mine.offset + mine.size / 2 + offset).toInt()
+        val over = rows.firstOrNull { row -> row.key != handle && order.any { it.handle == row.key } && middle in row.offset..(row.offset + row.size) } ?: return
+        val from = order.indexOfFirst { it.handle == handle }
+        val to = order.indexOfFirst { it.handle == over.key }
+        order = order.toMutableList().apply { add(to, removeAt(from)) }
+        offset += mine.offset - over.offset + if (to > from) mine.size - over.size else 0
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    fun drop() {
+        val to = order.indexOfFirst { it.handle == held }
+        val account = order.getOrNull(to)
+        held = null
+        offset = 0f
+        if (account != null && accounts.indexOf(account) != to) reorder(account, to)
+    }
+    // A running gesture keeps its first lambda, so it reaches the current ones through these.
+    val move by rememberUpdatedState(::drag)
+    val settle by rememberUpdatedState(::drop)
     Column(Modifier.fillMaxSize()) {
-        PageBar("Accounts", back)
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+        PageBar("Manage accounts", back)
+        LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(bottom = 24.dp)) {
             item("top") { Eyebrow("On this phone", Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp)) }
-            itemsIndexed(accounts, { _, it -> it.handle }) { index, account ->
-                Box(Modifier.animateItem()) {
+            itemsIndexed(order, { _, it -> it.handle }) { index, account ->
+                val lifted = held == account.handle
+                val place = if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset }.background(card) else Modifier.animateItem()
+                Box(place.semantics {
+                    customActions = buildList {
+                        if (index > 0) add(CustomAccessibilityAction("Move up") { reorder(account, index - 1); true })
+                        if (index < order.lastIndex) add(CustomAccessibilityAction("Move down") { reorder(account, index + 1); true })
+                    }
+                }) {
                     AccountRow(account, account.state, {
                         Row {
-                            if (index > 0) Tool(Symbol.Rise, "Move ${account.name} up", tint = muted) { reorder(account, index - 1) }
+                            if (order.size > 1) Box(Modifier.pointerInput(account.handle) {
+                                detectDragGestures({ held = account.handle; offset = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
+                                    change.consume()
+                                    move(account.handle, by.y)
+                                }
+                            }.size(44.dp).semantics { contentDescription = "Drag to reorder ${account.name}" }, Alignment.Center) { Mark(Symbol.Handle, muted, 20) }
                             Tool(Symbol.More, "Options for ${account.name}", tint = muted) { options(account) }
                         }
                     }) { options(account) }
@@ -65,6 +111,7 @@ import androidx.compose.ui.unit.dp
             item("foot") { SheetNote("Each account keeps its own Google sign-in. Removing one here never changes the account itself.") }
         }
     }
+}
 
 @Composable internal fun AccountSheet(account: Account, use: () -> Unit, google: () -> Unit, remove: () -> Unit) {
     SheetTitle(account.name, account.state)
