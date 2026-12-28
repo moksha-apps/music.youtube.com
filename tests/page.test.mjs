@@ -93,3 +93,17 @@ test('seek clamps to the playable interval and rejects missing duration', async 
   assert.equal(await seek(15), false);
   assert.equal(media.currentTime, 40);
 });
+
+test('refresh reads the changed row and discards projections when a shelf is replaced', async () => {
+  const first = row('One'), second = row('Two');
+  const page = await fixture('/', [first, second]);
+  const before = page.refresh();
+  first.duration = '4:01';
+  const updated = page.refresh(first);
+  assert.equal(updated[0].value.subtitle, '4:01');
+  assert.equal(updated[1].value.subtitle, '3:12');
+  assert.equal(before[0].value.subtitle, '3:12');
+  second.duration = '9:54';
+  const replacement = page.refresh({nodeType: 1, closest: () => null});
+  assert.equal(replacement[1].value.subtitle, '9:54');
+});

@@ -56,8 +56,8 @@ export function makeAdapter(source = readFileSync(new URL('../page.ts', import.m
       await new Promise(resolve => setTimeout(resolve, 1));
     }
     if (!module.readers.principal()) throw new Error('Fixture owner not ready');
-    const refresh = () => {
-      update([]);
+    const refresh = (...changed) => {
+      update(changed.map(target => ({ target, type: 'childList' })));
       while (pending.length) pending.shift()();
       return publications.get('catalog') ?? [];
     };
@@ -76,11 +76,12 @@ function visible() {
 export function row(title, path = '/watch?v=ABCDEFGHIJK') {
   const link = new URL(path, 'https://music.youtube.com');
   const item = {
-    ...visible(), textContent: title, clicks: 0,
+    ...visible(), nodeType: 1, textContent: title, clicks: 0, duration: '3:12',
+    closest(selector) { return selector.startsWith('ytmusic-responsive-list-item-renderer') ? this : null; },
     querySelector(selector) {
       if (selector === '.title a[href]') return link;
       if (selector === '.title') return this;
-      if (selector.startsWith('.duration')) return {textContent: '3:12'};
+      if (selector.startsWith('.duration')) return {textContent: this.duration};
       return null;
     },
     querySelectorAll(selector) { return selector === 'ytmusic-menu-renderer button' ? this.buttons : []; },

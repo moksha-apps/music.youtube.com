@@ -123,6 +123,9 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## Remaining verification
 
+- [x] ✅ Synthetic adapter checks cover row replacement, repeated songs, stale menus, pagination, empty notices, speed and seek guards. Run `node --test tests/page.test.mjs`.
+- [ ] Measure catalog refresh on a live device with a changing row, a fully replaced shelf and cached artwork.
+
 - [ ] Switch between two authenticated accounts and channels, cancel a switch and restart. Check warm return, slow proof and a mismatch during playback against the [account deadlines](docs/site.md#playback-and-proof).
 - [ ] Compare repeated searches, empty results and final pages with delayed documents. Verify Back restores the selected shelf and an old page cannot replace a newer result.
 - [ ] Check music, video, mixes, radio, ads and denial separately. Confirm audible output across automatic advances, focus loss, Bluetooth changes, delayed headset commands and background return.
