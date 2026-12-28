@@ -107,3 +107,16 @@ test('refresh reads the changed row and discards projections when a shelf is rep
   const replacement = page.refresh({nodeType: 1, closest: () => null});
   assert.equal(replacement[1].value.subtitle, '9:54');
 });
+
+test('guest browsing needs an explicit sign-out on the current document', async () => {
+  const page = await fixture('/');
+  const current = { document: page.documentKey };
+  assert.equal(page.act('guest', current), false);
+  delete page.config.LOGGED_IN;
+  assert.equal(page.act('guest', current), false);
+  page.config.LOGGED_IN = false;
+  assert.equal(page.act('guest', {document: 'old'}), false);
+  assert.equal(page.act('guest', current), true);
+  page.config.LOGGED_IN = true;
+  assert.equal(page.act('guest', current), false);
+});

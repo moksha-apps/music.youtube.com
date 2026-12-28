@@ -60,6 +60,9 @@ class MainActivity : ComponentActivity() {
     private var pending by mutableStateOf(setOf<String>())
     private var confirmingRemoval by mutableStateOf(false)
     private var deleting by mutableStateOf(setOf<String>())
+    private var signedOut by mutableStateOf(false)
+    private var guestBrowse by mutableStateOf(false)
+    private var openingGuest by mutableStateOf(false)
     private var accounts by mutableStateOf(false)
     private var path by mutableStateOf("/")
     private val history = ArrayDeque<String>()
@@ -86,6 +89,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    guestBrowse -> guestBrowse = false
                     confirmingRemoval -> confirmingRemoval = false
                     accounts -> accounts = false
                     history.isNotEmpty() && (owner != null || loading || checking || pageFailed) -> move(history.removeLast(), false)
@@ -191,7 +195,7 @@ class MainActivity : ComponentActivity() {
                             if (expected != null && playing && !starting && playerReady && foreground && !visiting)
                                 monitorPlayer(session, expected)
                             invalidateOwner(browsing = browseGuard?.isActive == true)
-                            if (!visiting && foreground && !loading) checkOwner()
+                            if (!visiting && foreground && !loading && !openingGuest) checkOwner()
                         }
                         else -> Unit
                     }
@@ -494,6 +498,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun confirmSwitch(proceed: () -> Unit) {
+        if (!playing && !starting) {
+            proceed()
+            return
+        }
+        soundDialog = android.app.AlertDialog.Builder(this)
+            .setMessage("Switch profiles and stop playback?")
+            .setNegativeButton("Keep listening", null)
+            .setPositiveButton("Stop and switch") { _, _ -> if (mounted && foreground && !visiting) proceed() }
+            .show()
+    }
+
     private fun switchTo(index: Int) {
         invalidateOwner()
         navigation?.cancel()
@@ -534,8 +550,15 @@ class MainActivity : ComponentActivity() {
         if (!browsing) endBrowseGuard()
         if (browseGuard?.isActive != true) guardPlayback()
         owner = null
+        signedOut = false
+        guestBrowse = false
         status = "Open YouTube Music to sign in or choose a channel."
     }
+
+    private suspend fun Session.isGuest(key: String): Boolean = try {
+        val args = org.json.JSONObject().put("document", key)
+        control("main", "guest", args, Arguments) { it == "true" }
+    } catch (_: ClientFailure) { false }
 
     private fun checkOwner(arrival: String? = null) {
         val session = client ?: return
@@ -555,7 +578,29 @@ class MainActivity : ComponentActivity() {
                 }
                 val key = runCatching { session.accountScope("main") }.getOrNull()
                 ensureActive()
+                if (key == null && session.isGuest(arrived)) {
+                    ensureActive()
+                    if (!foreground || visiting || client !== session) return@launch
+                    stopPlayer()
+                    pausedOwner = null
+                    catalogMemory = CatalogMemory()
+                    history.clear()
+                    speechResult = null
+                    speechOwner = null
+                    owner = null
+                    lastOwner = null
+                    path = "/"
+                    verifyPlayerReturn = false
+                    document = arrived
+                    checking = false
+                    signedOut = true
+                    status = if (slots[selected] in pending) "Sign in for your library or listen on the website."
+                        else "Your session ended. Sign in again to open your library."
+                    return@launch
+                }
                 if (key != null) {
+                    signedOut = false
+                    guestBrowse = false
                     if (verifyPlayerReturn) {
                         val activePlayer = session.readPlayerOwner()
                         ensureActive()
@@ -829,17 +874,23 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("Restore and open") { _, _ -> open(true) }.show()
     }
 
-    private fun visit() {
+    private fun visit() = visitDestination(null)
+
+    private fun visitDestination(guestPath: String?) {
+        if (openingGuest || !mounted || visiting || (guestPath != null && !signedOut)) return
         if (mutedSite) {
             soundDialog = android.app.AlertDialog.Builder(this)
                 .setMessage("Restore website sound? Media on the site may still be playing.")
-                .setNegativeButton("Keep muted") { _, _ -> openSite(false) }
-                .setPositiveButton("Restore and open") { _, _ -> openSite(true) }.show()
-        } else openSite(false)
+                .setNegativeButton("Keep muted") { _, _ -> openSite(false, guestPath) }
+                .setPositiveButton("Restore and open") { _, _ -> openSite(true, guestPath) }.show()
+        } else openSite(false, guestPath)
     }
 
-    private fun openSite(restore: Boolean) {
+    private fun openSite(restore: Boolean, guestPath: String?) {
         val session = client ?: return
+        val source = document
+        if (openingGuest || !mounted || visiting || (guestPath != null && !signedOut)) return
+        openingGuest = guestPath != null
         invalidateOwner()
         scope.launch {
             request?.cancelAndJoin()
@@ -854,13 +905,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (!foreground || client !== session) return@launch
+            if (guestPath != null) {
+                val opened = try {
+                    session.isGuest(source) && mounted && foreground && !visiting && client === session &&
+                        session.loadPath("main", guestPath)
+                } catch (_: ClientFailure) { false }
+                ensureActive()
+                if (!opened || !mounted || !foreground || client !== session || visiting) {
+                    checkOwner()
+                    return@launch
+                }
+            }
             siteExposed = true
             if (!runCatching { session.showWebsite("main") }.getOrDefault(false)) {
                 ensureActive()
                 checkOwner()
                 status = "Could not open the site. Try again."
             }
-        }
+        }.invokeOnCompletion { openingGuest = false }
     }
 
     private fun resumeCatalog() {
@@ -1001,14 +1063,17 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
             .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Header(28)
+            if (guestBrowse && signedOut) {
+                GuestBrowser(::visitDestination) { guestBrowse = false }
+                return@Column
+            }
             Group("Profile ${selected + 1}") {
                 Label(status, Modifier.padding(16.dp), color = muted)
                 if (owner == null) {
-                    Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted) { visit() }
-                    if (slots[selected] in pending) {
-                        Label("You can also listen as a guest on the website when signed out.", Modifier.padding(16.dp), color = muted)
-                        Action("Browse on the website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted) { visit() }
-                    }
+                    Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted && !openingGuest) { visit() }
+                    if (signedOut) Action("Listen without an account", Modifier.fillMaxWidth(), Tone.PLAIN,
+                        mounted && !openingGuest) { guestBrowse = true }
+                    if (openingGuest) Label("Opening the website…", Modifier.padding(16.dp), color = muted)
                 } else {
                     Action("Open YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted) { visit() }
                 }
@@ -1038,7 +1103,7 @@ class MainActivity : ComponentActivity() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Action("Profile ${index + 1}$detail" + if (index == selected) " · Current" else "",
                         Modifier.weight(1f), enabled = mounted && index != selected && !confirmingRemoval) {
-                        switchTo(index)
+                        confirmSwitch { switchTo(index) }
                     }
                     if (position > 0) Action("Move up", tone = Tone.PLAIN, enabled = mounted && !confirmingRemoval) {
                         displayOrder = displayOrder.toMutableList().apply { add(position - 1, removeAt(position)) }
@@ -1046,7 +1111,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Action("Add account", Modifier.fillMaxWidth(), enabled = mounted && !confirmingRemoval) { addSlot(); switchTo(slots.lastIndex) }
+            Action("Add account", Modifier.fillMaxWidth(), enabled = mounted && !confirmingRemoval) {
+                confirmSwitch { addSlot(); switchTo(slots.lastIndex) }
+            }
             if (deleting.isNotEmpty()) Label("Local profile cleanup pending. It will retry on launch.", color = muted)
             if (confirmingRemoval) {
                 Label("Remove Profile ${selected + 1} from this device? This erases its local sign-in and site data. Your Google account and online library stay intact.")

@@ -316,6 +316,7 @@ startAgent(definePageModule({
     queue: feed({ max: queueSize }),
   },
   controls: {
+    guest: args => args.document === documentKey && principal() === false,
     openRowMenu: (args, doc) => {
       const route = location.pathname + location.search;
       const owner = principal();

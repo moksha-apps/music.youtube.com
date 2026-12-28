@@ -5,9 +5,9 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 1. Listeners and channels
 
 - [ ] Sign in for the first time.
-- [ ] ⚠️ Verify guest listening on the visible website. Native playback still requires matching signed-in owners.
+- [ ] ⚠️ Verify the guest search and discovery handoff on a signed-out page. Native playback still requires matching signed-in owners.
 - [ ] Sign in again after the session ends.
-- [ ] Switch account or channel.
+- [ ] Check cancellation and confirmation when switching profiles during playback. Verify channel selection on the website.
 - [ ] Confirm Move up survives relaunch and leaves playback and the selected browser profile unchanged.
 - [ ] Remove an account from this phone.
 
@@ -82,8 +82,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 8. Preferences and help
 
-- [ ] Verify Moksha Settings on startup, signed out, on recovery and after returning from the website. Check WebView fallback without a matching browser provider.
-- [ ] Switch between the default Moksha theme and Classic dark in Accounts. Check the saved choice after restart and the active player during a change.
+- [x] ✅ The signed-out startup screen exposes Moksha Settings and the Dev APK contains the matching browser policy.
+- [ ] ⚠️ Verify the settings panel, WebView fallback, website return and engine switching. The verification emulator’s WebView crashed during graphics setup.
+- [x] ✅ The signed-out applet defaults to Moksha theme. Classic dark remained selected after a full relaunch.
+- [ ] Verify theme changes during active playback and return to Moksha theme.
 
 - [ ] Verify the Android notifications, sound, storage and About links in Accounts. Check the help and privacy routes on the site.
 - [ ] Change the default audio quality.
@@ -123,7 +125,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## Remaining verification
 
-- [x] ✅ Synthetic adapter checks cover row replacement, repeated songs, stale menus, pagination, empty notices, speed and seek guards. Run `node --test tests/page.test.mjs`.
+- [x] ✅ Synthetic adapter checks cover explicit sign-out, row replacement, repeated songs, stale menus, pagination, empty notices, speed and seek guards. Run `node --test tests/page.test.mjs`.
 - [ ] Measure catalog refresh on a live device with a changing row, a fully replaced shelf and cached artwork.
 
 - [ ] Switch between two authenticated accounts and channels, cancel a switch and restart. Check warm return, slow proof and a mismatch during playback against the [account deadlines](docs/site.md#playback-and-proof).
