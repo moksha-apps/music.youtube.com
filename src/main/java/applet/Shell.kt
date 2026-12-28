@@ -43,10 +43,18 @@ private fun tabOf(path: String) = when {
     val session = client
     val desk = remember(session) { session?.let { Desk(this, stage, it, scope) } }
     DisposableEffect(desk) { this@Dashboard.desk = desk; onDispose { desk?.stop(); if (this@Dashboard.desk === desk) this@Dashboard.desk = null } }
+    // Something typed before the account had to prove itself again is offered once it has.
+    LaunchedEffect(owner, desk) {
+        if (owner == null || desk == null || stage.pages.any { it is Local.Edit }) return@LaunchedEffect
+        val left = Kept.open(owner).firstOrNull() ?: return@LaunchedEffect
+        stage.messages.show(if (left == "new") "Your new playlist isn’t saved yet." else "Your playlist changes aren’t saved yet.", "Go on") {
+            if (left == "new") desk.newPlaylist() else desk.open(left)
+        }
+    }
     LaunchedEffect(problem) { if (problem.isNotEmpty()) { stage.messages.show(problem, plain = true); problem = "" } }
     val fresh = slots[selected] in pending && !touring && owner == null
 
-    CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held) {
+    CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalDrafts provides remember(owner) { Drafts(owner) }) {
         Crossfade(fresh || desk == null, Modifier.fillMaxSize(), Motion.page(), "welcome") { welcome ->
             if (welcome) Box(Modifier.fillMaxSize()) {
                 Welcome(status, mounted && !openingSite && !loading, slots.size > 1, ::visit,

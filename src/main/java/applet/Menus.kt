@@ -181,9 +181,12 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
 @Composable internal fun PlaylistForm(form: Choice, busy: Boolean, byHand: () -> Unit, button: String = if (form.on) "Save" else "Create", save: (String, String, String) -> Unit) {
     // What was typed belongs to this form. One for another playlist, or a new one, starts afresh.
     val start = form.on
-    var name by remember(start) { mutableStateOf(if (start) form.title else "") }
-    var about by remember(start) { mutableStateOf(form.detail) }
-    var audience by remember(start, form.section.isEmpty()) { mutableStateOf(form.section) }
+    val drafts = LocalDrafts.current
+    val draft = remember(start) { if (start) null else drafts["new"] }
+    var name by remember(start) { mutableStateOf(draft?.name ?: if (start) form.title else "") }
+    var about by remember(start) { mutableStateOf(draft?.about ?: form.detail) }
+    var audience by remember(start, form.section.isEmpty()) { mutableStateOf(draft?.audience ?: form.section) }
+    LaunchedEffect(name, about, audience) { if (!start && (name.isNotEmpty() || about.isNotEmpty())) drafts["new"] = Draft(form, name, about, audience) }
     SheetTitle(if (form.on) "Edit playlist" else "New playlist")
     if (form.section.isEmpty()) return Unclear(byHand)
     PlaylistFields(name, { name = it }, about, { about = it })

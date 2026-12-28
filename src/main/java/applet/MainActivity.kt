@@ -86,6 +86,8 @@ class MainActivity : ComponentActivity() {
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android can end this app while its own screen for speech is open.
+        speechOwner = savedInstanceState?.getString("listening")
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val choices = ProfileChoices(prefs.all)
         classic = choices.classic
@@ -560,6 +562,7 @@ class MainActivity : ComponentActivity() {
                 status = "Could not save the removal. Reconnect to check the profile."
                 return@launch
             }
+            Kept.forget(null)
             client?.close()
             client = null
             recreate()
@@ -958,6 +961,8 @@ class MainActivity : ComponentActivity() {
     internal fun voiceSearch() {
         speechOwner = owner ?: return
         speechResult = null
+        // The listener covers this app, and its search page is made again afterwards.
+        Kept.phrase = catalogMemory.phrase
         catalogMemory.voiceNotice = ""
         try {
             voice.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -979,7 +984,13 @@ class MainActivity : ComponentActivity() {
         speechResult = null
         if (owner != expected) return
         if (place.path != "#typing") go("#typing")
-        if (result.isNotEmpty()) catalogMemory.phrase = result
+        val before = catalogMemory.phrase.ifBlank { Kept.phrase }
+        Kept.phrase = ""
+        if (before.isNotBlank()) catalogMemory.phrase = before
+        if (result.isNotEmpty()) {
+            if (before.isBlank() || before.trim() == result) catalogMemory.phrase = result
+            else stage?.question = Question("Replace your search?", "You typed “$before”. The phone heard “$result”.", "Use what it heard", "Keep mine") { catalogMemory.phrase = result }
+        }
         else catalogMemory.voiceNotice = "No speech received. Try again or type a search."
     }
     private var playerReady = false
@@ -1204,6 +1215,11 @@ class MainActivity : ComponentActivity() {
         restorePaused = retain
         interruptSite()
         super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        speechOwner?.let { outState.putString("listening", it) }
     }
 
     override fun onDestroy() {

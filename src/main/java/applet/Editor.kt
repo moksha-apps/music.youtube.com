@@ -13,14 +13,20 @@ import kotlinx.coroutines.launch
     val scope = rememberCoroutineScope()
     var first by remember { mutableStateOf<Choice?>(null) }
     if (first?.section.isNullOrEmpty() && form != null) first = form
-    val start = first
-    var name by remember(start != null) { mutableStateOf(start?.title ?: entry.title) }
-    var about by remember(start != null) { mutableStateOf(start?.detail.orEmpty()) }
-    var audience by remember(start?.section) { mutableStateOf(start?.section.orEmpty()) }
+    val drafts = LocalDrafts.current
+    // What was typed before the account had to prove itself again comes back, together with the values it was typed over.
+    val draft = remember(first != null) { drafts[entry.route] }
+    val start = first?.let { draft?.start ?: it }
+    var name by remember(start != null) { mutableStateOf(draft?.name ?: start?.title ?: entry.title) }
+    var about by remember(start != null) { mutableStateOf(draft?.about ?: start?.detail.orEmpty()) }
+    var audience by remember(start?.section) { mutableStateOf(draft?.audience ?: start?.section.orEmpty()) }
     var out by remember { mutableStateOf(emptyList<Entry>()) }
     var busy by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     val changed = start != null && (name.trim() != start.title || about != start.detail || audience != start.section || out.isNotEmpty())
+    val typed = start != null && (name != start.title || about != start.detail || audience != start.section)
+    LaunchedEffect(start, name, about, audience) { if (start != null && start.section.isNotEmpty()) drafts[entry.route] = if (typed) Draft(start, name, about, audience) else null }
+    val close = { drafts[entry.route] = null; close() }
     fun leave() {
         if (busy) return
         if (changed) ask(Question("Discard changes?", "The name, details and removals go back to how they were.", "Discard", "Keep editing", danger = true, answer = close)) else close()
@@ -30,8 +36,14 @@ import kotlinx.coroutines.launch
         PageBar("Edit playlist", ::leave, close = true) {
             Action(if (busy) "Saving…" else "Save", Modifier.padding(end = 12.dp), Tone.MAIN, enabled = changed && !busy && !unsure && form != null && audience.isNotEmpty() && name.isNotBlank(), height = 43.dp) {
                 val ready = form ?: return@Action
-                busy = true
-                scope.launch { try { done(save(ready, name.trim(), about, audience, out)) } finally { busy = false } }
+                fun send() {
+                    busy = true
+                    scope.launch { try { done(save(ready, name.trim(), about, audience, out).also { if (!it.stay) drafts[entry.route] = null }) } finally { busy = false } }
+                }
+                // Somebody changed the playlist in the meantime. Their words are not written over without asking.
+                if (start != null && (ready.title != start.title || ready.detail != start.detail || ready.section != start.section))
+                    ask(Question("Replace newer details?", "This playlist changed on YouTube Music after you opened it. It is now called “${ready.title}”.", "Replace", "Keep editing", danger = true, answer = ::send))
+                else send()
             }
         }
         if (start == null) {
