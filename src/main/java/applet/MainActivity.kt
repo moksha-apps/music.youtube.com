@@ -172,7 +172,7 @@ class MainActivity : ComponentActivity() {
                             visibleSite = event.context.takeIf { event.visible }
                             soundDialog?.dismiss()
                             if (!event.visible && event.context == "player") interruptedPlayer = false
-                            if (visiting && event.context == "main") siteExposed = true
+                            if (visiting && event.context == "main") { siteExposed = true; expose() }
                             if (visiting) {
                                 stage?.closePlayer()
                                 catalogMemory = CatalogMemory()
@@ -505,11 +505,20 @@ class MainActivity : ComponentActivity() {
         attempt = next
         prefs.edit().putString("attempt", next?.stored()).apply()
     }
+    /** Writes down that a person is about to use this browser profile. False when that could not be stored, and then no page is shown. */
+    private fun expose(): Boolean {
+        val open = unfinished?.takeIf { !it.opened } ?: return true
+        val next = SignIn(open.handle, open.from, open.created, true)
+        if (!prefs.edit().putString("attempt", next.stored()).commit()) return false
+        attempt = next
+        return true
+    }
 
     /** Leaves an unfinished sign-in for [handle], by default the account it was begun from. A slot made for it goes too, once nothing can be signed in there. */
     private fun abandon(sign: SignIn, handle: String = sign.from) {
         if (changingProfile || !mounted) return
-        val unused = sign.created && (!sign.opened || signedOut)
+        // Only a profile made for this attempt that nobody has used may be erased. Any other one stays in the list.
+        val unused = sign.created && !sign.opened && owner == null
         note(null)
         if (unused) forgetCurrent(handle) else switchTo(slots.indexOf(handle))
     }
@@ -786,6 +795,8 @@ class MainActivity : ComponentActivity() {
                     endBrowseGuard()
                     catalogMemory.restoreLibrary(prefs, slots[selected], key)
                     owner = key
+                    // A profile with an account in it is in use, even if the sign-in could not be finished.
+                    expose()
                     presentSpeech()
                     if (playing && playerReady) {
                         guardPlayback()
@@ -1102,6 +1113,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (!foreground || client !== session) return@launch
+            // Whatever happens next, this profile counts as used from here on.
+            if (!expose()) {
+                problem = "Could not save this step. Try again."
+                checkOwner()
+                return@launch
+            }
             if (guestPath != null) {
                 val opened = try {
                     session.isGuest(source) && mounted && foreground && !visiting && client === session &&
