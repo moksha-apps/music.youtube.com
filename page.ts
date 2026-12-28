@@ -1540,7 +1540,7 @@ startAgent(definePageModule({
         videoWidth: media instanceof HTMLVideoElement ? media.videoWidth : 0,
         videoHeight: media instanceof HTMLVideoElement ? media.videoHeight : 0,
         buffering: !media.paused && media.readyState < 3, id, ahead: bufferedAhead(media), title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
-        playing: !media.paused && !media.ended, position: Math.floor(media.currentTime || 0),
+        playing: !media.paused && !media.ended, ended: media.ended, position: Math.floor(media.currentTime || 0),
         duration: Number.isFinite(media.duration) ? Math.floor(media.duration) : 0, ad: false };
       const next = JSON.stringify(info);
       if (next !== lastState) {

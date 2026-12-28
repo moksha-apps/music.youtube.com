@@ -54,8 +54,6 @@ class Transport(private val context: Context, private val browser: Session,
     internal var queuePlan by mutableStateOf<QueuePlan?>(null)
     internal var queueRequest by mutableStateOf<QueueRequest?>(null)
         private set
-    internal var queueNotice by mutableStateOf("")
-        private set
     private var queueDeadline: Job? = null
 
     /** Links to the song's artist and album, and how far the site has loaded ahead. */
@@ -72,6 +70,13 @@ class Transport(private val context: Context, private val browser: Session,
     private var queueShown = false
     // Each song may hand over to the next one only once.
     private var handed = ""
+    // The song the listener chose to leave, so leaving it doesn't count as its end.
+    private var left = ""
+    // Where the site's queue last showed a song. It must survive the song's own end.
+    private var playedAt: Pair<String, Int>? = null
+    private var guide: Job? = null
+    /** Tells the listener something, with a button when the second text isn't empty. */
+    internal var say: (String, String, () -> Unit) -> Unit = { _, _, _ -> }
 
     /** Songs added here with Play next and Add to queue. They play before the site's own queue. */
     internal var waiting by mutableStateOf<List<Entry>>(emptyList())
@@ -96,7 +101,7 @@ class Transport(private val context: Context, private val browser: Session,
     private fun followQueue() {
         val live = track
         val ending = live != null && live.duration > 0 && live.duration - live.position < 20
-        val key = if (live != null && !live.pauseOnly && "Up next" in live.tabs && (queueShown || queuePlan != null && ending)) live.id else null
+        val key = if (live != null && !live.pauseOnly && "Up next" in live.tabs && (queueShown || guide != null || queuePlan != null && ending)) live.id else null
         if (key == queueKey) return
         queueJob?.cancel()
         queueKey = key
@@ -106,83 +111,127 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** Skips to what this screen says comes next. */
     internal fun next() {
-        if (track?.pauseOnly != false) return
+        guide?.cancel()
+        val live = track ?: return
+        if (live.pauseOnly) return
+        left = live.id
         if (takeWaiting()) return
         val plan = queuePlan ?: return command("next")
-        val id = track?.id ?: return
-        scope.launch {
-            val shown = queueShown
-            showQueue(true)
-            withTimeoutOrNull(3_000) { while (!queue.ready) delay(80) }
-            if (!shown) queueShown = false
-            val row = plan.next(queue.current)?.let(queue::row)
-            if (track?.id != id) return@launch
-            if (queuePlan === plan && queue.ready && row != null) playEntry(row) else command("next")
-            followQueue()
-        }
+        guide(plan, null, false)
     }
 
-    private fun handOver(live: Track) {
-        val left = live.duration - live.position
-        if (live.duration <= 0 || !live.playing || live.pauseOnly || handed == live.id && left <= 2) return
-        if (left > 2) { if (handed == live.id && left > 5) handed = ""; return }
-        if (sleepAtEnd == live.id) {
-            if (left <= 1) { handed = live.id; sleepAtEnd = ""; command("pause") }
-            return
-        }
-        if (waiting.isNotEmpty()) {
-            if (left <= 1) { handed = live.id; takeWaiting() }
-            return
-        }
+    /**
+     * A song played to its end, or the site moved past it. What the listener arranged decides what follows.
+     * The song that just played is still named here, because the site can load its own next one at any moment.
+     */
+    private fun finished(done: Track) {
+        if (handed == done.id || done.pauseOnly || queueRequest != null || guide?.isActive == true) return
+        handed = done.id
+        if (sleepAtEnd == done.id) { sleepAtEnd = ""; halt(); return }
+        if (one(done.repeatLabel) || takeWaiting()) return
         val plan = queuePlan ?: return
-        if (!queue.ready || queue.current < 0) return
-        val target = plan.next(queue.current)
-        if (target == queue.current + 1) return
-        handed = live.id
-        if (target == null) { command("pause"); queueNotice = "That was the last song in your order." }
-        else queue.row(target)?.let(::playEntry)
+        val at = playedAt?.takeIf { it.first == done.id }?.second
+        // The site's own next song is the right one, so it goes on without a gap.
+        if (at != null && plan.next(at) == at + 1) return
+        guide(plan, at, true)
+    }
+
+    /** Plays what follows in the listener's order. It selects the song on the site and waits until the site shows it. */
+    private fun guide(plan: QueuePlan, from: Int?, ended: Boolean) {
+        guide?.cancel()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                if (ended) { halt(); pauseRequest?.join() }
+                followQueue()
+                var page = plan.page
+                if (queue.requested != page) queue.turn(page)
+                if (!settled(plan.revision, page)) return@launch astray()
+                // Without the place of the song that ended, the site's current one may already be the next.
+                val at = from ?: queue.current.takeIf { !ended } ?: return@launch astray()
+                if (!plan.leads(at)) return@launch astray()
+                var target = plan.next(at)
+                if (target == null && !plan.closed && queue.last > page) {
+                    page += 1
+                    queue.turn(page)
+                    if (!settled(plan.revision, page)) return@launch astray()
+                    target = queue.rows.firstOrNull { it.optBoolean("playable") }?.optInt("index")
+                }
+                if (target == null) {
+                    say("That was the last song in your queue.", "Play on") { queuePlan = null; command("next") }
+                    return@launch
+                }
+                repeat(2) {
+                    if (queue.current == target) {
+                        if (page != plan.page) queuePlan = null
+                        if (track?.playing == false) command("play")
+                        return@launch
+                    }
+                    select(queue.row(target) ?: return@launch astray())
+                    withTimeoutOrNull(6_000) { while (queueRequest != null) delay(80) }
+                    if (!settled(plan.revision, page)) return@launch astray()
+                }
+                if (queue.current != target) astray() else if (page != plan.page) queuePlan = null
+            } finally {
+                if (guide === coroutineContext[Job]) { guide = null; followQueue() }
+            }
+        }
+        guide = job
+        job.start()
+    }
+
+    private suspend fun settled(revision: String, page: Int) = withTimeoutOrNull(6_000) {
+        while (!queue.ready || queue.page != page || queue.revision != revision) delay(80)
+        true
+    } == true
+
+    private fun astray() {
+        queuePlan = null
+        say("Your queue order was lost. YouTube Music’s own order is back.", "") {}
     }
 
     internal fun playEntry(row: JSONObject) {
+        guide?.cancel()
+        left = track?.id.orEmpty()
+        select(row)
+    }
+
+    private fun select(row: JSONObject) {
         val live = track ?: return
         if (owner == null || owner != currentOwner() || live.pauseOnly || row.optString("id") != live.id || !row.optBoolean("playable") ||
             row.optBoolean("selected") || queueRequest != null) return
-        if (starting?.isActive == true || pauseRequest?.isActive == true) {
-            finishQueueRequest("Wait for the player to finish the previous request.")
-            return
-        }
+        if (starting?.isActive == true || pauseRequest?.isActive == true) return failed("The player is busy. Try that song again.")
         val request = QueueRequest(row.getString("revision"), row.getInt("index"), row.getString("token"))
         queueDeadline?.cancel()
         queueRequest = request
-        queueNotice = "Checking selection of item ${request.index + 1}…"
         queueDeadline = scope.launch {
             delay(5500)
-            if (queueRequest === request) finishQueueRequest("Selection unconfirmed. Check the website queue.")
+            if (queueRequest === request) failed("YouTube Music hasn’t started that song.")
         }
         command("queuePlay", entry = row)
     }
 
     internal fun checkQueue(revision: String, current: Int) {
         val request = queueRequest
+        val id = queueKey
+        if (current >= 0 && id != null) playedAt = id to current
         if (queuePlan != null && (queuePlan?.revision != revision || current == -2)) {
-            queuePlan = null
-            finishQueueRequest("The queue changed. The local plan was discarded.")
-        } else if (request != null && request.revision != revision) {
-            finishQueueRequest("The queue changed. Selection unconfirmed.")
-        } else if (request?.confirmedBy(revision, current) == true) {
-            finishQueueRequest("Item ${current + 1} selected on YouTube Music.")
-        }
+            guide?.cancel()
+            endRequest()
+            astray()
+        } else if (request != null && request.revision != revision) failed("The queue changed. Try that song again.")
+        else if (request?.confirmedBy(revision, current) == true) endRequest()
     }
 
-    private fun finishQueueRequest(message: String) {
+    private fun endRequest() {
         queueDeadline?.cancel()
         queueDeadline = null
         queueRequest = null
-        queueNotice = message
-        if (message.isNotEmpty()) queueDeadline = scope.launch {
-            delay(4500)
-            queueNotice = ""
-        }
+    }
+
+    private fun failed(message: String) {
+        endRequest()
+        // An order that is being followed tries again, and says so itself if it fails.
+        if (guide?.isActive != true) say(message, "") {}
     }
 
     private var watch: Job? = null
@@ -239,13 +288,16 @@ class Transport(private val context: Context, private val browser: Session,
     fun clear() {
         queueOwner = null
         queuePlan = null
-        finishQueueRequest("")
+        endRequest()
         resetPlayback()
     }
 
     private fun resetPlayback() {
         generation++
         error = ""
+        guide?.cancel()
+        guide = null
+        playedAt = null
         starting?.cancel()
         starting = null
         startCheck?.cancel()
@@ -297,7 +349,7 @@ class Transport(private val context: Context, private val browser: Session,
         pauseOnly()
         if (queueOwner != expected) {
             queuePlan = null
-            finishQueueRequest("")
+            endRequest()
         }
         queueOwner = expected
         if (waitingOwner != null && waitingOwner != expected) waiting = emptyList()
@@ -341,6 +393,7 @@ class Transport(private val context: Context, private val browser: Session,
                             ahead = data.optInt("ahead")
                             still = if (next.pauseOnly) "" else data.optString("still")
                             if (next != track) update(next, token)
+                            if (data.optBoolean("ended") && track?.id == next.id) finished(next)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
                     }
@@ -367,21 +420,10 @@ class Transport(private val context: Context, private val browser: Session,
                 from: String? = null, press: String? = null, onRefused: (() -> Unit)? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             cancelStart()
-            if (queueRequest != null) finishQueueRequest("Pause requested. Check the current item.")
-            starting?.cancel()
-            startCheck?.cancel()
-            val token = generation
-            if (pauseRequest?.isActive == true) return
-            pauseRequest = scope.launch {
-                val paused = withTimeoutOrNull(1200) {
-                    try {
-                        browser.control("player", "transport", JSONObject().put("action", "pause"), Arguments) { it == "true" }
-                    } catch (_: ClientFailure) { false }
-                }
-                if (token == generation && paused != true) interrupt()
-            }
-            return
+            guide?.cancel()
+            return halt()
         }
+        if (action == "previous") { guide?.cancel(); left = track?.id.orEmpty() }
         val expected = owner ?: return
         val item = track ?: return
         val token = generation
@@ -427,7 +469,7 @@ class Transport(private val context: Context, private val browser: Session,
                 val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
                 if (!current()) return@launch
                 if (selection != null && !accepted) {
-                    finishQueueRequest("Item unavailable or changed. Check Up next.")
+                    failed("That song isn’t available any more.")
                     return@launch
                 }
                 error = if (accepted) "" else "Use the site player for this control."
@@ -444,28 +486,44 @@ class Transport(private val context: Context, private val browser: Session,
         if (startsPlayback) starting = operation
     }
 
+    /** Pauses the page without ending what is being arranged. */
+    private fun halt() {
+        endRequest()
+        starting?.cancel()
+        startCheck?.cancel()
+        val token = generation
+        if (pauseRequest?.isActive == true) return
+        pauseRequest = scope.launch {
+            val paused = withTimeoutOrNull(1200) {
+                try {
+                    browser.control("player", "transport", JSONObject().put("action", "pause"), Arguments) { it == "true" }
+                } catch (_: ClientFailure) { false }
+            }
+            if (token == generation && paused != true) interrupt()
+        }
+    }
+
     private fun update(next: Track, token: Int) {
         val before = track
         if (before?.id != next.id || next.playing && !before.playing) error = ""
         // A controller holding the previous session token cannot issue
         // commands after the site advances or playback fails.
         if (before != null && before.id != next.id) {
-            // The site moved on by itself. Added songs still come first.
-            if (sleepAtEnd == before.id) { sleepAtEnd = ""; track = next; command("pause") }
-            else if (waiting.isNotEmpty() && !before.pauseOnly && !next.pauseOnly && queueRequest == null && before.duration > 0 &&
-                before.position >= before.duration - 4 && handed != before.id) { handed = before.id; scope.launch { takeWaiting() } }
+            // The site can move on before it reports the end. That counts as the end only when the song was over.
+            val over = left != before.id && before.duration > 0 && before.position >= before.duration - 3
+            left = ""
+            if (over) { track = next; finished(before) }
         }
+        if (handed == next.id && next.playing && next.position < next.duration - 5) handed = ""
         if (before != null && (before.id != next.id || before.pauseOnly != next.pauseOnly)) releaseMedia()
         track = next
         followQueue()
-        handOver(next)
         val session = media ?: MediaSession(context, "Music").also { created ->
             media = created
         }
         val buttons = next.mediaButtons()
         if (buttons == null) {
-            queuePlan = null
-            finishQueueRequest("")
+            endRequest()
             notice.clear()
             session.setMetadata(null)
             session.setCallback(object : MediaSession.Callback() {

@@ -316,7 +316,7 @@ import org.json.JSONObject
             val live = transport ?: return
             when (action) {
                 "next" -> next()
-                "skipFailed" -> live.waiting.firstOrNull()?.let { live.waiting = live.waiting.drop(1); play(it.path, it) } ?: stopMusic()
+                "skipFailed" -> live.waiting.firstOrNull()?.let { live.waiting = live.waiting.drop(1); app.play(it.path, true) } ?: stopMusic()
                 "repeat" -> live.command(action, onRefused = { said.show("The player didn’t change.") }, onAccepted = {
                     scope.launch { if (withTimeoutOrNull(2_000) { snapshotFlow { one(live.track?.repeatLabel.orEmpty()) }.first { it } } == true) said.show("Repeating this song") }
                 })
@@ -371,7 +371,9 @@ import org.json.JSONObject
         private fun plan(change: QueuePlan.() -> QueuePlan) {
             val live = transport ?: return
             val feed = live.queue
-            val start = live.queuePlan ?: QueuePlan.start(feed.revision, feed.page, feed.rows.filter { it.optBoolean("playable") }.map { it.optInt("index") }) ?: return
+            val start = live.queuePlan ?: QueuePlan.start(feed.revision, feed.page,
+                // It starts at the current song, which the site itself never marks as playable. Without that song there is nothing to follow from.
+                if (feed.row(feed.current) == null) return else listOf(feed.current) + feed.rows.filter { it.optBoolean("playable") }.map { it.optInt("index") }.filter { it > feed.current }) ?: return
             live.queuePlan = start.change()
         }
         override fun play(row: QueueRow) {
@@ -417,7 +419,7 @@ import org.json.JSONObject
             val before = live.waiting
             val old = live.queuePlan
             live.waiting = emptyList()
-            plan { order.drop(order.indexOf(live.queue.current) + 1).fold(this) { next, at -> next.remove(at) } }
+            plan { end(live.queue.current) }
             said.show("Queue cleared", "Undo") { live.waiting = before; live.queuePlan = old }
         }
         override fun restore() { transport?.queuePlan = null }

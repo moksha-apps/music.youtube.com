@@ -25,7 +25,9 @@ import org.json.JSONObject
 
 @Immutable internal class QueueView(val rows: List<QueueRow> = emptyList(), val source: String = "", val chips: List<HeaderButton> = emptyList(),
                                     val autoplay: Boolean? = null, val save: Boolean = false, val ready: Boolean = false, val loading: Boolean = false,
-                                    val page: Int = 0, val last: Int = 0, val changed: Boolean = false)
+                                    val page: Int = 0, val last: Int = 0, val changed: Boolean = false,
+                                    /** False while another page of the queue is shown. An order needs the current song to start from. */
+                                    val here: Boolean = true)
 
 internal interface QueueDeck {
     fun play(row: QueueRow) {}
@@ -67,7 +69,7 @@ internal fun Transport.queueView(): QueueView {
         info?.optString("source").orEmpty(),
         if (chips == null) emptyList() else (0 until chips.length()).mapNotNull { chips.optJSONObject(it) }.map { HeaderButton(it.optString("title"), it.optString("token"), it.optBoolean("on")) },
         when (info?.optString("autoplay")) { "true" -> true; "false" -> false; else -> null },
-        info?.optString("save").orEmpty().isNotEmpty(), feed.ready, feed.rows.isEmpty() && !feed.empty, feed.page, feed.last, plan != null)
+        info?.optString("save").orEmpty().isNotEmpty(), feed.ready, feed.rows.isEmpty() && !feed.empty, feed.page, feed.last, plan != null, plan != null || feed.row(current) != null)
 }
 
 @Composable internal fun UpNextPage(view: QueueView, deck: QueueDeck, moving: Boolean, list: LazyListState = rememberLazyListState()) {
@@ -83,6 +85,9 @@ internal fun Transport.queueView(): QueueView {
     val haptic = LocalHapticFeedback.current
     val byKey = rest.associateBy { it.key }
     val selecting = picked != null
+    val open = view.ready && view.here
+    // The site can only save its own order, so a changed one would save something else.
+    val mixed = view.changed || view.rows.any { it.entry != null }
     if (selecting) HoldBack { picked = null }
 
     fun drag(row: QueueRow, delta: Float) {
@@ -123,7 +128,7 @@ internal fun Transport.queueView(): QueueView {
                             deck.keep(rest.filter { it.key in picked.orEmpty() })
                             picked = null
                         }
-                        Tool(Symbol.Trash, "Remove from the queue", tint = alarm, enabled = count > 0 && view.ready) {
+                        Tool(Symbol.Trash, "Remove from the queue", tint = alarm, enabled = count > 0 && (open || rest.all { it.key !in picked.orEmpty() || it.entry != null })) {
                             deck.remove(rest.filter { it.key in picked.orEmpty() })
                             picked = null
                         }
@@ -136,7 +141,7 @@ internal fun Transport.queueView(): QueueView {
                         Label("Playing from", 12.5f, color = muted)
                         Label(view.source.ifBlank { "Your queue" }, weight = FontWeight.Bold, lines = 1)
                     }
-                    if (view.save) Action("Save", icon = Symbol.Queue, enabled = view.ready, height = 44.dp, action = deck::save)
+                    if (view.save && !mixed) Action("Save", icon = Symbol.Queue, enabled = view.ready, height = 44.dp, action = deck::save)
                     Tool(Symbol.More, "Queue options") { options = true }
                 }
                 if (view.chips.isNotEmpty()) ChipRow(Modifier.padding(vertical = 4.dp)) {
@@ -151,7 +156,7 @@ internal fun Transport.queueView(): QueueView {
                 val lifted = held == row.key
                 val rise = androidx.compose.animation.core.animateFloatAsState(if (lifted) 1f else 0f, Motion.press(), label = "lift")
                 val place = if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset; scaleX = 1f + .02f * rise.value; scaleY = scaleX } else Modifier.animateItem()
-                val grip = if (selecting || !view.ready) null else Modifier.pointerInput(row.key) {
+                val grip = if (selecting || !open) null else Modifier.pointerInput(row.key) {
                     detectDragGestures({ held = row.key; offset = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
                         change.consume()
                         move(row, by.y)
@@ -164,7 +169,7 @@ internal fun Transport.queueView(): QueueView {
                     return true
                 }
                 Line(row, picked?.contains(row.key), lifted, moving, view.ready, place.semantics {
-                    if (view.ready) customActions = listOf(CustomAccessibilityAction("Move up") { shift(-1) }, CustomAccessibilityAction("Move down") { shift(1) },
+                    if (open) customActions = listOf(CustomAccessibilityAction("Move up") { shift(-1) }, CustomAccessibilityAction("Move down") { shift(1) },
                         CustomAccessibilityAction("Remove") { deck.remove(listOf(row)); true })
                 }, {
                     val set = picked
@@ -196,10 +201,11 @@ internal fun Transport.queueView(): QueueView {
     }
     Sheet(if (options) true else null, { options = false }) {
         SheetTitle("Queue")
-        if (view.save) SheetRow("Save queue as a playlist", Symbol.Queue, enabled = view.ready) { options = false; deck.save() }
-        SheetRow("Shuffle what’s next", Symbol.Shuffle, enabled = view.ready && rest.size > 1) { options = false; deck.shuffle() }
+        if (view.save) SheetRow("Save queue as a playlist", Symbol.Queue, enabled = view.ready && !mixed) { options = false; deck.save() }
+        if (view.save && mixed) SheetNote("YouTube Music can only save its own order, without your changes. To save these songs, select them.")
+        SheetRow("Shuffle what’s next", Symbol.Shuffle, enabled = open && rest.size > 1) { options = false; deck.shuffle() }
         SheetRow("Select songs", Symbol.Check, enabled = rest.isNotEmpty()) { options = false; picked = emptySet() }
-        SheetRow("Clear queue", Symbol.Close, danger = true, enabled = view.ready && rest.isNotEmpty()) { options = false; asking = true }
+        SheetRow("Clear queue", Symbol.Close, danger = true, enabled = open && rest.isNotEmpty()) { options = false; asking = true }
     }
     Confirm(if (asking) Question("Clear the queue?", "The current song keeps playing.", "Clear", danger = true) { deck.clear() } else null) { asking = false }
 }

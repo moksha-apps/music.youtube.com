@@ -159,8 +159,11 @@ class MainActivity : ComponentActivity() {
                 }
                 val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = slots[selected])
                 client = session
-                transport = Transport(this@MainActivity, session, scope, ::stopPlayer,
-                    { if (starting) request?.cancel() }, { restorePlayerSound(session) }) { owner }.also { it.playWaiting = { entry -> play(entry.path) } }
+                transport = Transport(this@MainActivity, session, scope, { stopPlayer() },
+                    { if (starting) request?.cancel() }, { restorePlayerSound(session) }) { owner }.also {
+                    it.playWaiting = { entry -> play(entry.path, true) }
+                    it.say = { text, action, run -> stage?.messages?.show(text, action, run = run) }
+                }
                 session.onSignal { event ->
                     when (event) {
                         is SessionSignal.Website -> {
@@ -399,9 +402,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun stopPlayer() {
-        transport?.setSleepTimer(0)
-        stage?.closePlayer()
+    /** [keep] is for a song that takes over from the one before. The player stays open and the sleep timer runs on. */
+    private fun stopPlayer(keep: Boolean = false) {
+        if (!keep) {
+            transport?.setSleepTimer(0)
+            stage?.closePlayer()
+        }
         endBrowseGuard()
         restorePaused = false
         proofDeadline?.cancel()
@@ -923,13 +929,13 @@ class MainActivity : ComponentActivity() {
     private var request: Job? = null
     internal var starting by mutableStateOf(false)
 
-    internal fun play(destination: String) {
+    internal fun play(destination: String, keep: Boolean = false) {
         val session = client ?: return
         val expected = owner ?: return
         if (!destination.startsWith("/watch?") || request?.isActive == true) return
         val id = android.net.Uri.parse(destination).getQueryParameter("v") ?: return
         if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return
-        stopPlayer()
+        stopPlayer(keep)
         starting = true
         request = scope.launch {
             var opened = false
