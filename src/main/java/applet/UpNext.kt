@@ -1,0 +1,224 @@
+package applet
+
+import androidx.compose.animation.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import org.json.JSONObject
+
+/** One line of Up next. [index] is the site's position; added songs have none. */
+@Immutable internal data class QueueRow(val key: String, val title: String, val detail: String, val image: String, val index: Int = -1,
+                                        val current: Boolean = false, val playable: Boolean = true, val options: Boolean = false, val entry: Entry? = null)
+
+@Immutable internal class QueueView(val rows: List<QueueRow> = emptyList(), val source: String = "", val chips: List<HeaderButton> = emptyList(),
+                                    val autoplay: Boolean? = null, val save: Boolean = false, val ready: Boolean = false, val loading: Boolean = false,
+                                    val page: Int = 0, val last: Int = 0, val changed: Boolean = false)
+
+internal interface QueueDeck {
+    fun play(row: QueueRow) {}
+    fun menu(row: QueueRow) {}
+    /** Puts [row] where [target] is. Both always belong to the same group. */
+    fun move(row: QueueRow, target: QueueRow) {}
+    fun remove(rows: List<QueueRow>) {}
+    fun shuffle() {}
+    fun clear() {}
+    fun restore() {}
+    fun tune(chip: HeaderButton) {}
+    fun autoplay(on: Boolean) {}
+    fun save() {}
+    fun find() {}
+    fun turn(page: Int) {}
+}
+
+/** Joins the site's page of the queue with the songs added here and any order chosen here. */
+internal fun Transport.queueView(): QueueView {
+    val feed = queue
+    val info = feed.summary
+    val song = track
+    fun line(row: JSONObject) = QueueRow("site:${row.optInt("index")}:${feed.revision}", row.optString("title").ifBlank { "Unavailable song" },
+        listOf(row.optString("artist"), row.optString("duration")).filter { it.isNotBlank() }.joinToString(" · "), row.optString("image"),
+        row.optInt("index"), row.optBoolean("selected"), row.optBoolean("playable"), row.optBoolean("options"))
+    val current = feed.current
+    val plan = queuePlan?.takeIf { it.revision == feed.revision && it.page == feed.page }
+    val site = when {
+        plan != null -> plan.order.dropWhile { current in plan.order && it != current }.filter { it != current }.mapNotNull(feed::row).map(::line)
+        current / 25 == feed.page && current >= 0 -> feed.rows.filter { it.optInt("index") > current }.map(::line)
+        else -> feed.rows.map(::line)
+    }
+    val head = feed.row(current)?.let(::line)?.copy(current = true)
+        ?: song?.takeIf { !it.pauseOnly }?.let { QueueRow("now", it.title, it.artist, it.image, current = true, playable = false) }
+    val chips = info?.optJSONArray("chips")
+    return QueueView(listOfNotNull(head) + waiting.map { QueueRow("added:${it.path}", it.title, it.subtitle, it.image, entry = it) } + site,
+        info?.optString("source").orEmpty(),
+        if (chips == null) emptyList() else (0 until chips.length()).mapNotNull { chips.optJSONObject(it) }.map { HeaderButton(it.optString("title"), it.optString("token"), it.optBoolean("on")) },
+        when (info?.optString("autoplay")) { "true" -> true; "false" -> false; else -> null },
+        info?.optString("save").orEmpty().isNotEmpty(), feed.ready, feed.rows.isEmpty() && !feed.empty, feed.page, feed.last, plan != null)
+}
+
+@Composable internal fun UpNextPage(view: QueueView, deck: QueueDeck, moving: Boolean, list: LazyListState = rememberLazyListState()) {
+    var picked by remember { mutableStateOf<Set<String>?>(null) }
+    var options by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    val head = view.rows.firstOrNull { it.current }
+    val rest = view.rows.filter { !it.current }
+    // The order under the finger. It returns to the real one as soon as that changes.
+    var order by remember(rest.map { it.key }) { mutableStateOf(rest) }
+    var held by remember { mutableStateOf<String?>(null) }
+    var offset by remember { mutableFloatStateOf(0f) }
+    var target by remember { mutableStateOf<QueueRow?>(null) }
+    val haptic = LocalHapticFeedback.current
+    val byKey = rest.associateBy { it.key }
+    val selecting = picked != null
+    if (selecting) HoldBack { picked = null }
+
+    fun drag(row: QueueRow, delta: Float) {
+        offset += delta
+        val items = list.layoutInfo.visibleItemsInfo
+        val mine = items.firstOrNull { it.key == row.key } ?: return
+        val middle = mine.offset + mine.size / 2 + offset
+        val over = items.firstOrNull { it.key != row.key && byKey[it.key]?.let { other -> (other.entry == null) == (row.entry == null) } == true &&
+            middle.toInt() in it.offset..(it.offset + it.size) } ?: return
+        val from = order.indexOfFirst { it.key == row.key }
+        val to = order.indexOfFirst { it.key == over.key }
+        if (from < 0 || to < 0) return
+        target = byKey[over.key]
+        order = order.toMutableList().apply { add(to, removeAt(from)) }
+        offset += mine.offset - over.offset + if (to > from) mine.size - over.size else 0
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    fun drop() {
+        val row = byKey[held]
+        val at = target
+        held = null
+        offset = 0f
+        target = null
+        if (row != null && at != null && at.key != row.key) deck.move(row, at)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        AnimatedContent(selecting, transitionSpec = { Motion.still() }, label = "queue head") { on ->
+            if (on) {
+                val count = picked?.size ?: 0
+                Column {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 57.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Tool(Symbol.Close, "Stop selecting") { picked = null }
+                        Label("$count selected", Modifier.weight(1f).padding(start = 4.dp), 16, weight = FontWeight.Bold)
+                        Tool(Symbol.Trash, "Remove from the queue", tint = alarm, enabled = count > 0 && view.ready) {
+                            deck.remove(rest.filter { it.key in picked.orEmpty() })
+                            picked = null
+                        }
+                    }
+                    Divider()
+                }
+            } else Column {
+                Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 4.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Label("Playing from", 12.5f, color = muted)
+                        Label(view.source.ifBlank { "Your queue" }, weight = FontWeight.Bold, lines = 1)
+                    }
+                    if (view.save) Action("Save", icon = Symbol.Queue, enabled = view.ready, height = 44.dp, action = deck::save)
+                    Tool(Symbol.More, "Queue options") { options = true }
+                }
+                if (view.chips.isNotEmpty()) ChipRow(Modifier.padding(vertical = 4.dp)) {
+                    items(view.chips, { it.title }) { chip -> Chip(chip.title, chip.on) { deck.tune(chip) } }
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (head != null && !selecting) item("current") { Line(head, null, false, moving, view.ready, Modifier.animateItem(), {}, { deck.menu(head) }) }
+            items(order, { it.key }) { stale ->
+                val row = byKey[stale.key] ?: stale
+                val lifted = held == row.key
+                val rise = androidx.compose.animation.core.animateFloatAsState(if (lifted) 1f else 0f, Motion.press(), label = "lift")
+                val place = if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset; scaleX = 1f + .02f * rise.value; scaleY = scaleX } else Modifier.animateItem()
+                val grip = if (selecting || !view.ready) null else Modifier.pointerInput(row.key) {
+                    detectDragGestures({ held = row.key; offset = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, ::drop, ::drop) { change, by ->
+                        change.consume()
+                        drag(row, by.y)
+                    }
+                }
+                val at = order.indexOf(stale)
+                fun shift(by: Int): Boolean {
+                    val other = order.getOrNull(at + by)?.takeIf { (it.entry == null) == (row.entry == null) } ?: return false
+                    deck.move(row, other)
+                    return true
+                }
+                Line(row, picked?.contains(row.key), lifted, moving, view.ready, place.semantics {
+                    if (view.ready) customActions = listOf(CustomAccessibilityAction("Move up") { shift(-1) }, CustomAccessibilityAction("Move down") { shift(1) },
+                        CustomAccessibilityAction("Remove") { deck.remove(listOf(row)); true })
+                }, {
+                    val set = picked
+                    if (set == null) deck.play(row) else picked = if (row.key in set) set - row.key else set + row.key
+                }, { deck.menu(row) }, grip) { picked = setOf(row.key) }
+            }
+            if (view.loading) item("bones") { Loading { SongBones(6) } }
+            else if (!selecting) {
+                if (rest.isEmpty()) item("empty") {
+                    Column(Modifier.padding(Gutter, 24.dp).animateItem()) {
+                        Label("Nothing after this", size = 19, weight = FontWeight.Bold)
+                        Label("Turn on autoplay to keep going with similar songs, or add your own.", Modifier.padding(top = 4.dp), 14, muted)
+                    }
+                }
+                if (view.page < view.last && !view.changed) item("later") {
+                    SheetRow("Later in the queue", Symbol.Down, enabled = view.ready) { deck.turn(view.page + 1) }
+                }
+                if (view.page > 0 && !view.changed) item("earlier") { SheetRow("Earlier in the queue", Symbol.MoveTop, enabled = view.ready) { deck.turn(view.page - 1) } }
+                if (view.changed) item("restore") { SheetRow("Go back to YouTube Music’s order", Symbol.Refresh, enabled = view.ready) { deck.restore() } }
+                if (view.autoplay != null) item("autoplay") {
+                    Column(Modifier.padding(top = 8.dp).animateItem()) {
+                        Divider()
+                        SwitchRow("Autoplay", view.autoplay, "Adds similar songs when the queue ends") { deck.autoplay(it) }
+                    }
+                }
+                if (rest.isEmpty()) item("find") { Box(Modifier.padding(Gutter)) { Action("Find songs", icon = Symbol.Search, action = deck::find) } }
+            }
+        }
+    }
+    Sheet(if (options) true else null, { options = false }) {
+        SheetTitle("Queue")
+        if (view.save) SheetRow("Save queue as a playlist", Symbol.Queue, enabled = view.ready) { options = false; deck.save() }
+        SheetRow("Shuffle what’s next", Symbol.Shuffle, enabled = view.ready && rest.size > 1) { options = false; deck.shuffle() }
+        SheetRow("Select songs", Symbol.Check, enabled = rest.isNotEmpty()) { options = false; picked = emptySet() }
+        SheetRow("Clear queue", Symbol.Close, danger = true, enabled = view.ready && rest.isNotEmpty()) { options = false; asking = true }
+    }
+    Confirm(if (asking) Question("Clear the queue?", "The current song keeps playing.", "Clear", danger = true) { deck.clear() } else null) { asking = false }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun Line(row: QueueRow, checked: Boolean?, lifted: Boolean, moving: Boolean, ready: Boolean, modifier: Modifier, press: () -> Unit, menu: () -> Unit,
+                             grip: Modifier? = null, hold: () -> Unit = {}) {
+    val back by animateColorAsState(if (row.current) current() else if (lifted) card else Color.Transparent, Motion.press(), label = "row")
+    val usable = checked != null || !row.current && ready && row.playable
+    val haptic = LocalHapticFeedback.current
+    Row(modifier.fillMaxWidth().background(back).combinedClickable(enabled = usable, role = if (checked == null) Role.Button else Role.Checkbox,
+        onLongClick = if (row.current) null else ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold() }), onClick = press)
+        .heightIn(min = 64.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (checked != null) Box(Modifier.size(46.dp), Alignment.Center) { CheckBox(checked) }
+        else if (row.current) Spacer(Modifier.width(Gutter))
+        else Box((grip ?: Modifier).size(54.dp, 48.dp).semantics { contentDescription = "Drag to reorder ${row.title}" }.graphicsLayer { alpha = if (grip == null) .4f else 1f }, Alignment.Center) {
+            Mark(Symbol.Handle, muted, 20)
+        }
+        Box(Modifier.size(50.dp)) {
+            Cover(row.image, Modifier.fillMaxSize())
+            if (row.current) Box(Modifier.fillMaxSize().clip(Square).background(Color(0x8c140b08)), Alignment.Center) { Equaliser(moving) }
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = if (row.playable || row.current) 1f else .5f }) {
+            Label(row.title, color = if (row.current) accent else ink, weight = if (row.current) FontWeight.Bold else FontWeight.Medium, lines = 1)
+            if (row.detail.isNotEmpty()) Label(row.detail, size = 13, color = muted, lines = 1)
+        }
+        if (checked == null && (row.options || row.entry != null)) Tool(Symbol.More, "Options for ${row.title}", tint = muted, enabled = ready || row.entry != null, press = menu)
+    }
+}

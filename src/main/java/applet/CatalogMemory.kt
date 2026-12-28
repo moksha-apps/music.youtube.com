@@ -1,0 +1,71 @@
+package applet
+
+import android.content.SharedPreferences
+import android.net.Uri
+import androidx.compose.runtime.*
+
+/** Shares only the item itself. Queue context, search terms and tracking parameters stay out. */
+internal fun shareAddress(target: String): String? {
+    val uri = Uri.parse(target)
+    if (!uri.isRelative || uri.authority != null) return null
+    val path = uri.encodedPath ?: return null
+    val clean = when {
+        path == "/watch" -> {
+            val id = uri.getQueryParameters("v").singleOrNull() ?: return null
+            if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return null
+            "/watch?v=$id"
+        }
+        path == "/playlist" -> {
+            val id = uri.getQueryParameters("list").singleOrNull() ?: return null
+            if (!id.matches(Regex("(?:PL|OLAK5uy_|RD)[A-Za-z0-9_-]{8,100}"))) return null
+            "/playlist?list=$id"
+        }
+        path.matches(Regex("/(?:channel/UC[A-Za-z0-9_-]{22}|podcast/[A-Za-z0-9_-]{11})")) -> path
+        else -> return null
+    }
+    return "https://music.youtube.com$clean"
+}
+
+/** What one account has typed and chosen while the applet is open. A change of owner starts a new one. */
+internal class CatalogMemory {
+    val artwork = Artwork()
+    var voiceNotice by mutableStateOf("")
+    var phrase by mutableStateOf("")
+    var recent by mutableStateOf(emptyList<String>())
+        private set
+    /** Search the account's own library rather than all of YouTube Music. */
+    var mine by mutableStateOf(false)
+    var order by mutableStateOf("Site order")
+        private set
+    var grid by mutableStateOf(false)
+        private set
+    var collection by mutableStateOf("/library")
+        private set
+    private var preferences: SharedPreferences? = null
+    private var libraryKey: String? = null
+
+    fun remember(query: String) { recent = (listOf(query) + recent.filterNot { it.equals(query, true) }).take(12) }
+    fun forget(query: String? = null) { recent = if (query == null) emptyList() else recent - query }
+
+    /** Only these display choices are saved. Search terms and rows are never written down. */
+    fun restoreLibrary(prefs: SharedPreferences, profile: String, scope: String) {
+        val key = "library.$profile.$scope"
+        if (key == libraryKey) return
+        preferences = prefs
+        libraryKey = key
+        val saved = LibraryChoices(prefs.all[key], collections.keys)
+        collection = saved.collection
+        order = saved.order
+        grid = saved.grid
+    }
+
+    fun display(route: String = collection, sort: String = order, asGrid: Boolean = grid) {
+        if (route == collection && sort == order && asGrid == grid) return
+        if (route != "/library" && route !in collections) return
+        collection = route
+        order = sort
+        grid = asGrid
+        val key = libraryKey ?: return
+        preferences?.edit()?.putString(key, "$route|$sort|" + if (asGrid) "grid" else "list")?.apply()
+    }
+}

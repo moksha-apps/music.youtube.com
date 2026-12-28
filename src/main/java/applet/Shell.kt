@@ -1,0 +1,325 @@
+package applet
+
+import androidx.compose.animation.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.*
+import computer.nirvana.moksha.runtime.MokshaSettings
+
+/** One visited page: where it was scrolled to and, while it slides away, what it last showed. */
+@Stable private class Screen(val place: Place) {
+    val list = LazyListState()
+    var last by mutableStateOf<Page?>(null)
+    var spot = 0 to 0
+}
+
+private val named = mapOf("/charts" to "Charts", "/new_releases" to "New releases", "/podcasts" to "Podcasts", "/explore" to "Explore")
+
+private fun tabOf(path: String) = when {
+    path.startsWith("#search") || path.startsWith("#typing") || path.startsWith("/search") -> Tab.SEARCH
+    path.startsWith("/library") || path.startsWith("/history") -> Tab.LIBRARY
+    path == "/" -> Tab.HOME
+    path in named || path.startsWith("/moods_and_genres") || path.startsWith("#mood") -> Tab.EXPLORE
+    else -> null
+}
+
+@Composable internal fun MainActivity.Dashboard() {
+    val scope = rememberCoroutineScope()
+    val stage = remember { Stage(scope) }
+    DisposableEffect(stage) { this@Dashboard.stage = stage; onDispose { if (this@Dashboard.stage === stage) this@Dashboard.stage = null } }
+    val session = client
+    val desk = remember(session) { session?.let { Desk(this, stage, it, scope) } }
+    DisposableEffect(desk) { onDispose { desk?.stop() } }
+    LaunchedEffect(problem) { if (problem.isNotEmpty()) { stage.messages.show(problem); problem = "" } }
+    val fresh = slots[selected] in pending && !touring && owner == null
+    LaunchedEffect(owner) { if (owner == null) { stage.close(private = true); desk?.stop() } }
+
+    CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held) {
+        Crossfade(fresh || desk == null, Modifier.fillMaxSize(), Motion.page(), "welcome") { welcome ->
+            if (welcome) Box(Modifier.fillMaxSize()) {
+                Welcome(status, mounted && !openingSite && !loading, slots.size > 1, ::visit,
+                    if (signedOut) ({ tour() }) else null, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
+                MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+            } else if (desk != null) Frame(desk)
+        }
+        Layers(stage, desk)
+    }
+}
+
+private object Idle : Host
+
+/** The page, the mini player and the tabs, with the full player above them. */
+@Composable private fun MainActivity.Frame(desk: Desk) {
+    val stage = desk.stage
+    val live = transport
+    val listening = playing || starting
+    var bar by remember { mutableStateOf(Rect.Zero) }
+    var cover by remember { mutableStateOf(Rect.Zero) }
+    LaunchedEffect(listening) { if (!listening) { stage.closePlayer(); placeVideo(null) } }
+    LaunchedEffect(stage.panel, live?.track?.id) {
+        live?.showQueue(stage.panel == "Up next")
+        val name = stage.panel ?: return@LaunchedEffect
+        if (name in live?.track?.tabs.orEmpty()) live?.command("tab", tab = name)
+    }
+    val now = desk.now()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
+                Pages(desk)
+                LocalPages(desk)
+                MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter))
+            }
+            AnimatedVisibility(listening, enter = expandVertically(Motion.page()) + fadeIn(Motion.quick()), exit = shrinkVertically(Motion.leave()) + fadeOut(Motion.quick())) {
+                Mini(desk, now, Modifier.onGloballyPositioned { bar = it.boundsInRoot() }) { cover = it }
+            }
+            AnimatedVisibility(place.path != "#typing" && stage.pages.none { it is Local.Edit },
+                enter = expandVertically(Motion.page()), exit = shrinkVertically(Motion.leave())) {
+                Column(Modifier.background(paper).navigationBarsPadding()) {
+                    Tabs(tabOf(place.path) ?: tab) { next ->
+                        stage.close()
+                        val same = place.path == next.path || next == Tab.LIBRARY && place.path == catalogMemory.collection
+                        if (same) top++ else go(if (next == Tab.LIBRARY) catalogMemory.collection else next.path, way = 0)
+                    }
+                }
+            }
+            if (place.path == "#typing" && listening) Spacer(Modifier.navigationBarsPadding())
+        }
+        PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { Mini(desk, now) }) { name -> Panel(desk, name) }
+        if (stage.lift.up) MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+    }
+}
+
+@Composable private fun MainActivity.Mini(desk: Desk, now: Now, modifier: Modifier = Modifier, found: (Rect) -> Unit = {}) =
+    MiniPlayer(now.track, now.checking, now.notice, false, { space ->
+        Cover(now.track?.image.orEmpty(), space.onGloballyPositioned { found(it.boundsInRoot()) })
+    }, { if (now.track != null) desk.stage.lift.open() }, { if (it == "next") desk.deck.next() else desk.deck.send(it) }, desk::cast, { stopAll() }, modifier)
+
+@Composable private fun MainActivity.Panel(desk: Desk, name: String) {
+    val live = transport ?: return
+    val track = live.track ?: return
+    val session = client ?: return
+    if (name == "Up next") return UpNextPage(live.queueView(), desk.line, track.playing)
+    val view = panel(session, track.id, name)
+    fun open(path: String) = if (path.startsWith("/watch?")) desk.play(path) else desk.open(path)
+    when (name) {
+        "Lyrics" -> LyricsPage(view, track, { openPlayer() }) { lines, done ->
+            val picture = lyricCard(this, lines, track.title, track.artist)
+            val file = keep(picture)
+            done(if (file != null) send(file) else send(lines.joinToString("\n") + "\n\n${track.title} · ${track.artist}"))
+        }
+        "Comments" -> CommentsPage(view, { openPlayer() }, ::open) { copy(it); desk.stage.messages.show("Copied") }
+        "Related" -> RelatedPage(view) { openPlayer() }
+        else -> NotesPage(view, track.episode, { openPlayer() }) { desk.deck.seek(it) }
+    }
+}
+
+/** The pages with an address. The one that leaves keeps its last content until it is gone, never longer. */
+@Composable private fun MainActivity.Pages(desk: Desk) {
+    val screens = remember(lastOwner) { HashMap<Long, Screen>() }
+    val screen = screens.getOrPut(place.serial) { Screen(place) }
+    SideEffect { val known = history.mapTo(HashSet()) { it.serial } + place.serial; screens.keys.retainAll(known) }
+    val proven = !loading && !visiting && (owner != null || signedOut && touring)
+    val here = place
+    val browser = if (!proven) null else remember(client, owner, signedOut, document, here.serial) {
+        val source = document
+        Browser(client!!, source, if (here.path.startsWith("#mood")) here.path else if (here.path.startsWith("#")) path else here.path, owner == null) { route -> arrived(here.serial, source, route) }
+    }
+    SideEffect { desk.browser = browser }
+    LaunchedEffect(browser) { browser?.follow() }
+    val page = browser?.page
+    SideEffect { screen.last = page }
+    // Coming back finds the page where it was left, once its rows are there again.
+    LaunchedEffect(screen, page != null) {
+        if (page != null && screen.spot.first > screen.list.firstVisibleItemIndex) screen.list.scrollToItem(screen.spot.first, screen.spot.second)
+        if (page != null) snapshotFlow { screen.list.firstVisibleItemIndex to screen.list.firstVisibleItemScrollOffset }.collect { screen.spot = it }
+    }
+    LaunchedEffect(top) { if (top > 0) { if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
+    val waiting = loading || checking || proven
+    val trouble = when {
+        pageFailed -> "slow"
+        browser != null -> browser.trouble
+        !waiting && !visiting && !openingSite && mounted -> "account"
+        else -> ""
+    }
+    val expired = signedOut && touring && slots[selected] !in pending
+    val far = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.roundToPx() }
+    val near = far * 3 / 8
+    AnimatedContent(screen, Modifier.fillMaxSize().graphicsLayer {
+        val part = if (desk.stage.pages.isEmpty() && !desk.stage.lift.up) desk.stage.pulled.value else 0f
+        translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
+    }, transitionSpec = {
+        when { way > 0 -> Motion.push(far); way < 0 -> Motion.pop(far); else -> Motion.swap(if (tabOf(targetState.place.path).rank() >= tabOf(initialState.place.path).rank()) near else -near) }
+    }, contentKey = { it.place.serial }, label = "page") { shown ->
+        val current = shown === screen
+        DisposableEffect(shown) { onDispose { if (shown !== screen) shown.last = null } }
+        Column(Modifier.fillMaxSize().background(paper)) {
+            if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
+            if (current && trouble == "account") Unproven(desk)
+            else Pull({ if (current && proven) reload() }, Modifier.weight(1f)) {
+                Body(desk, shown, if (current) page else shown.last, if (current) trouble else "", current && browser?.ended == true)
+            }
+        }
+    }
+}
+
+private fun Tab?.rank() = this?.ordinal ?: 9
+
+/** The account could not be checked. Nothing of it is shown until it can. */
+@Composable private fun MainActivity.Unproven(desk: Desk) = Column(Modifier.fillMaxSize()) {
+    TopBar(tabOf(place.path)?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "YouTube Music")
+    Blank("Couldn’t check your account", status, Art.Hills) {
+        Action("Try again", tone = Tone.MAIN) { if (mounted) checkOwner() else recreate() }
+        Action("Sign in", action = desk::signIn)
+    }
+}
+
+@Composable private fun MainActivity.Body(desk: Desk, screen: Screen, page: Page?, trouble: String, ended: Boolean) {
+    val place = screen.place
+    val memory = catalogMemory
+    val list = screen.list
+    val base = place.path.substringBefore('?')
+    when {
+        base == "#search" -> SearchHome(memory, list, "", { desk.type() }, desk::search)
+        base == "#typing" -> TypingPage(memory, page?.rows.orEmpty(), ::back, desk::search)
+        base == "/" -> HomePage(page, trouble, list, ended)
+        base == "/explore" -> ExplorePage(page, trouble, list, ended)
+        base == "/moods_and_genres" -> MoodsPage(page, trouble, list, ended)
+        base == "/history" -> HistoryPage(page, trouble, list, ended)
+        base == "/search" -> {
+            val phrase = android.net.Uri.parse(place.path).getQueryParameter("q").orEmpty()
+            val library = page?.scopes?.firstOrNull { it.title == "Library" }
+            // The Library side was chosen before the site offered it. Follow it as soon as it does.
+            LaunchedEffect(library != null) { if (memory.mine && library != null && place === this@Body.place && place.hint?.kind != "library") go(library.path, Entry("", phrase, kind = "library"), replace = true) }
+            ResultsPage(phrase, page, trouble, list, memory.mine, { desk.type(phrase) }, { own ->
+                memory.mine = own
+                page?.scopes?.firstOrNull { it.title == if (own) "Library" else "YouTube Music" }?.let { go(it.path, Entry("", phrase, kind = if (own) "library" else ""), replace = true, way = 0) }
+            }, ended)
+        }
+        base == "/library" || base in collections -> LibraryPage(base, page, trouble, list, memory.order, memory.grid, { order, grid -> memory.display(base, order, grid) }, ended)
+        base.startsWith("/podcast/") -> EpisodePageView(place.hint, page, trouble, list)
+        base.startsWith("/channel/") || base.startsWith("/@") -> if (page != null && page.header == null) ShelvesPage(place.path, place.hint?.title.orEmpty(), page, trouble, list, ended)
+            else ArtistPage(place.path, place.hint, page, trouble, list, ended)
+        base in named -> ShelvesPage(place.path, named.getValue(base), page, trouble, list, ended)
+        base.startsWith("#mood") -> ShelvesPage(place.path, place.hint?.title ?: "Mood", page, trouble, list, ended)
+        base == "/playlist" || page?.header != null || place.hint?.image?.isNotEmpty() == true || kindOf(place.path).isNotEmpty() ->
+            DetailPage(place.path, place.hint, page, trouble, list, ended, PageActions({ desk.type() }, desk::edit))
+        else -> ShelvesPage(place.path, place.hint?.title.orEmpty(), page, trouble, list, ended)
+    }
+}
+
+/** Pages without an address slide over the current one. */
+@Composable private fun MainActivity.LocalPages(desk: Desk) {
+    val stage = desk.stage
+    val open = stage.pages.lastOrNull()
+    var depth by remember { mutableIntStateOf(0) }
+    val before = depth
+    SideEffect { depth = stage.pages.size }
+    val deeper = stage.pages.size >= before
+    val far = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.roundToPx() }
+    AnimatedContent(open, Modifier.fillMaxSize().graphicsLayer {
+        val part = if (stage.lift.up) 0f else stage.pulled.value
+        if (stage.pages.isNotEmpty()) { translationX = part * 48.dp.toPx(); alpha = 1f - part * .15f }
+    }, transitionSpec = { if (deeper) Motion.push(far) else Motion.pop(far) }, label = "local") { local ->
+        if (local == null) Spacer(Modifier.fillMaxSize())
+        else Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { LocalPage(desk, local) { stage.back() } }
+    }
+    val settling = stage.pages.any { it is Local.Settings }
+    LaunchedEffect(settling, owner) {
+        if (settling && owner != null) desk.openSettings()
+    }
+    DisposableEffect(settling) { onDispose { if (settling) desk.settings.close() } }
+    val editing = stage.pages.any { it is Local.Edit }
+    DisposableEffect(editing) { onDispose { if (editing) desk.main.close() } }
+}
+
+@Composable private fun MainActivity.LocalPage(desk: Desk, local: Local, back: () -> Unit) {
+    val stage = desk.stage
+    val remote = desk.settings
+    fun nothing() = stage.messages.show("This phone has no screen for that.")
+    when (local) {
+        is Local.ShelfOf -> ShelfPage(local.shelf, back)
+        Local.Settings -> SettingsPage(owner != null, accountList().firstOrNull { it.current }, slots.size, remote.rows, remote.lost, back, { tab ->
+            if (!tab.on) remote.press(tab)
+            desk.local(Local.Section(tab.title))
+        }, { stage.sheet = Local.Switcher }, desk::visit, desk::local)
+        is Local.Section -> SectionPage(local.title, remote.rows, remote.lost, remote.busy, back, { remote.press(it) { taken -> if (!taken) stage.messages.show("YouTube Music didn’t take that.") } }, desk::visit)
+        Local.Accounts -> AccountsPage(accountList(), if (deleting.isNotEmpty()) "An account’s data is still being erased. It finishes the next time the app opens." else "", back,
+            { stage.sheet = Local.AccountMenu(it.slot) }, { switchAccount(null) }) { account, to -> reorder(account.handle, to) }
+        Local.Clock -> ClockPage(this, transport?.track?.let { if (transport?.sleepAtEnd?.isNotEmpty() == true) "End of song" else transport?.sleepMinutes?.takeIf { it > 0 }?.let { "$it min left" } ?: "Off" }.orEmpty(), back,
+            { stage.playerSheet = PlayerSheet.SLEEP }, ::nothing)
+        Local.Help -> HelpPage(this, back, desk::visit, { stage.close(); if (mounted) reloadHome() else recreate() }, ::nothing)
+        Local.About -> AboutPage(this, back) { stage.messages.show(it) }
+        Local.Appearance -> AppearancePage(classic, back, ::appearance)
+        is Local.Edit -> EditPage(local.entry, desk.main.rows?.firstOrNull { it.kind == "form" }, desk.main.lost, desk.browser?.page?.rows.orEmpty().filter { it.path.startsWith("/watch?") }, desk::visit,
+            { stage.question = it }, { stage.pages.remove(local) }, desk::edit) { wrong -> stage.pages.remove(local); stage.messages.show(wrong ?: "Playlist saved") }
+        else -> Unit
+    }
+}
+
+/** Sheets and questions, which close with their own movement and keep their content while they do. */
+@Composable private fun MainActivity.Layers(stage: Stage, desk: Desk?) {
+    val shut: () -> Unit = { desk?.closeSheet() ?: run { stage.sheet = null } }
+    Sheet(stage.sheet, shut) { sheet ->
+        when (sheet) {
+            Local.Switcher -> SwitcherSheet(accountList(), owner != null, { stage.sheet = null; if (!it.current) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
+                { stage.sheet = null; if (desk == null) stage.pages.add(Local.Accounts) else desk.local(Local.Accounts) }, { stage.close(); visit() }) { desk?.local(Local.Settings) }
+            is Local.AccountMenu -> accountList().firstOrNull { it.slot == sheet.slot }?.let { account ->
+                AccountSheet(account, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }) {
+                    stage.sheet = null
+                    stage.question = Question("Remove ${account.name}?", "Its sign-in and site data leave this phone. The Google account and its playlists stay on YouTube.", "Remove", danger = true) { forgetCurrent() }
+                }
+            }
+            is Local.Share -> ShareSheet(sheet.item, { stage.messages.show(it) }, shut)
+            Local.HistoryOptions -> {
+                SheetTitle("Watch history")
+                SheetRow("Pause or clear history", Symbol.Pause, value = "In Settings") { desk?.local(Local.Settings) }
+                SheetRow("Manage on Google", Symbol.Site, value = "Opens page") { desk?.visit() }
+            }
+            is Local.Menu -> if (desk != null) {
+                val remote = if (sheet.player) desk.player else desk.main
+                val bare = sheet.entry.menu.isEmpty() && !sheet.player
+                SiteSheet(sheet.entry.title, sheet.entry.subtitle, sheet.entry.image, sheet.entry.person, if (bare) listOf(Choice("", "")) else remote.rows, remote.lost, remote.busy,
+                    if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { desk.press(remote, it) }, { form, name, about, audience -> desk.submit(remote, form, name, about, audience) }, { stage.sheet = null; if (sheet.player) openPlayer() else visit() }, shut)
+            }
+            is Local.Options, Local.NewPlaylist -> if (desk != null) {
+                val remote = if (sheet is Local.Options && sheet.title == "Video quality") desk.player else desk.main
+                SiteSheet((sheet as? Local.Options)?.title ?: "New playlist", "", "", false, remote.rows, remote.lost, remote.busy, emptyList(), { desk.press(remote, it) },
+                    { form, name, about, audience -> desk.submit(remote, form, name, about, audience) }, { stage.sheet = null; visit() }, shut)
+            }
+            else -> Unit
+        }
+    }
+    val answers = desk?.settings?.rows?.filter { it.kind == "choice" }?.takeIf { it.isNotEmpty() && stage.pages.lastOrNull() is Local.Section }
+    Sheet(answers, { desk?.settings?.close(); desk?.openSettings() }) { choices ->
+        SheetTitle("Choose one")
+        choices.forEach { choice -> ChoiceRow(choice.title, choice.on, choice.detail) { desk?.settings?.press(choice) } }
+    }
+    Sheet(stage.playerSheet, { stage.playerSheet = null }) { sheet ->
+        val live = transport
+        val track = live?.track
+        when (sheet) {
+            PlayerSheet.SLEEP -> SleepSheet(live?.sleepMinutes ?: 0, live?.sleepAtEnd?.isNotEmpty() == true) { minutes ->
+                if (minutes < 0) live?.sleepAfterSong() else live?.setSleepTimer(minutes)
+                stage.playerSheet = null
+                stage.messages.show(if (minutes < 0) "The music stops after this song" else if (minutes == 0) "Sleep timer is off" else "The music stops in $minutes minutes")
+            }
+            PlayerSheet.SPEED -> if (track != null) SpeedSheet(track.speed) { live.command("speed", rate = it) }
+            PlayerSheet.STATS -> if (track != null) StatsSheet(track, live.ahead) { copy(it); stage.messages.show("Copied") }
+        }
+    }
+    Confirm(stage.question) { stage.question = null }
+    if (stage.full && desk != null) Dialog({ stage.full = false }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PlainWindow()
+        FullVideo(desk.now(), desk.deck, { stage.full = false; openPlayer() }, desk::quality) { stage.full = false }
+    }
+    LaunchedEffect(stage.full) { fullVideo(stage.full) }
+}

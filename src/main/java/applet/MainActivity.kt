@@ -7,16 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import computer.nirvana.moksha.client.*
 import computer.nirvana.moksha.runtime.*
 import computer.nirvana.moksha.sdk.*
@@ -31,44 +25,62 @@ private object Empty : Codec<Unit> {
     override fun decode(json: String) = Unit
 }
 
+/** Holds the player's page. While its picture shows inside the native player, touches pass through it. */
+private class Picture(context: android.content.Context) : FrameLayout(context) {
+    var through = false
+    override fun dispatchTouchEvent(event: android.view.MotionEvent) = !through && super.dispatchTouchEvent(event)
+}
+
 class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs by lazy { getSharedPreferences("browsers", MODE_PRIVATE) }
-    private var classic by mutableStateOf(false)
+    internal var classic by mutableStateOf(false)
     private val palette get() = if (classic) Classic else Moksha
     private fun applyAppearance() {
         val style = if (classic) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
         enableEdgeToEdge(style, style)
     }
 
-    private var slots by mutableStateOf(listOf<String>())
+    internal var slots by mutableStateOf(listOf<String>())
     private var displayOrder by mutableStateOf(emptyList<String>())
-    private var selected by mutableIntStateOf(0)
-    private var client: Session? = null
-    private var status by mutableStateOf("Connecting…")
-    private var mounted by mutableStateOf(false)
+    internal var selected by mutableIntStateOf(0)
+    internal var client: Session? = null
+    internal var status by mutableStateOf("Connecting…")
+    internal var mounted by mutableStateOf(false)
     private var foreground = false
-    private var visibleSite: String? = null
-    private val visiting get() = visibleSite != null
+    private var visibleSite by mutableStateOf<String?>(null)
+    internal val visiting get() = visibleSite != null
     private var interruptedPlayer = false
     private var returnToCatalog = false
     private var soundDialog: android.app.AlertDialog? = null
     private var siteExposed = false
     private var verifyPlayerReturn = false
     private var proof: Job? = null
-    private var checking by mutableStateOf(false)
-    private var pending by mutableStateOf(setOf<String>())
-    private var confirmingRemoval by mutableStateOf(false)
+    internal var checking by mutableStateOf(false)
+    internal var pending by mutableStateOf(setOf<String>())
     private var changingProfile by mutableStateOf(false)
-    private var deleting by mutableStateOf(setOf<String>())
-    private var signedOut by mutableStateOf(false)
-    private var guestBrowse by mutableStateOf(false)
-    private var openingSite by mutableStateOf(false)
-    private var accounts by mutableStateOf(false)
-    private var path by mutableStateOf("/")
-    private val history = ArrayDeque<String>()
+    internal var deleting by mutableStateOf(setOf<String>())
+    internal var signedOut by mutableStateOf(false)
+    /** Browsing without an account, or after the site ended the session. */
+    internal var touring by mutableStateOf(false)
+        private set
+    internal var openingSite by mutableStateOf(false)
+    internal var path by mutableStateOf("/")
+    /** What is on screen. [path] is the address the site itself is on, which can lag behind or serve several places. */
+    internal var place by mutableStateOf(Place("/"))
+        private set
+    internal val history = mutableStateListOf<Place>()
+    /** Which way the last change went: 1 deeper, -1 back, 0 sideways. */
+    internal var way = 0
+        private set
+    /** Counts requests to scroll the current page to its top. */
+    internal var top by mutableIntStateOf(0)
+    internal var tab = Tab.HOME
+        private set
+    private var serial = 0L
+    internal var stage by mutableStateOf<Stage?>(null)
     private var navigation: Job? = null
-    private var owner by mutableStateOf<String?>(null)
+    internal var owner by mutableStateOf<String?>(null)
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,19 +99,17 @@ class MainActivity : ComponentActivity() {
         displayOrder = choices.order
         if (slots.isEmpty()) addSlot()
         selected = choices.selected
-        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                when {
-                    guestBrowse -> guestBrowse = false
-                    confirmingRemoval -> confirmingRemoval = false
-                    accounts -> accounts = false
-                    history.isNotEmpty() && (owner != null || loading || checking || pageFailed) -> move(history.removeLast(), false)
-                    else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
-                }
-            }
-        })
+        val gesture = object : androidx.activity.OnBackPressedCallback(false) {
+            override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) { stage?.drag(0f) }
+            override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) { stage?.drag(backEvent.progress) }
+            override fun handleOnBackCancelled() { stage?.rest() }
+            override fun handleOnBackPressed() = back()
+        }
+        onBackPressedDispatcher.addCallback(this, gesture)
+        // With nothing left to close, Android plays its own way out of the app.
+        scope.launch { snapshotFlow { stage?.busy == true || history.isNotEmpty() || touring && slots[selected] in pending }.collect { gesture.isEnabled = it } }
         val root = FrameLayout(this)
-        playerRoot = FrameLayout(this)
+        playerRoot = Picture(this)
         setContentView(FrameLayout(this).apply {
             addView(playerRoot)
             addView(root)
@@ -149,7 +159,7 @@ class MainActivity : ComponentActivity() {
                 val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = slots[selected])
                 client = session
                 transport = Transport(this@MainActivity, session, scope, ::stopPlayer,
-                    { if (starting) request?.cancel() }, { restorePlayerSound(session) }) { owner }
+                    { if (starting) request?.cancel() }, { restorePlayerSound(session) }) { owner }.also { it.playWaiting = { entry -> play(entry.path) } }
                 session.onSignal { event ->
                     when (event) {
                         is SessionSignal.Website -> {
@@ -158,13 +168,14 @@ class MainActivity : ComponentActivity() {
                             if (!event.visible && event.context == "player") interruptedPlayer = false
                             if (visiting && event.context == "main") siteExposed = true
                             if (visiting) {
-                                playerUi.close()
+                                stage?.closePlayer()
                                 catalogMemory = CatalogMemory()
                             }
                             if (event.context == "player") {
                                 if (visiting) {
                                     transport?.setSleepTimer(0)
                                     verifyPlayerReturn = true
+                                    placeVideo(null)
                                     playerRoot.bringToFront()
                                 } else root.bringToFront()
                             }
@@ -214,11 +225,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private var binding: Job? = null
-    private var document by mutableStateOf("")
-    private var playerDocument = ""
-    private var loading by mutableStateOf(false)
-    private var pageFailed by mutableStateOf(false)
-    private var problem by mutableStateOf("")
+    internal var document by mutableStateOf("")
+    internal var playerDocument = ""
+    internal var loading by mutableStateOf(false)
+    internal var pageFailed by mutableStateOf(false)
+    internal var problem by mutableStateOf("")
     private var stop: Job? = null
 
     private suspend fun Session.documentKey(context: String, previous: String? = null): String? = try {
@@ -350,7 +361,6 @@ class MainActivity : ComponentActivity() {
     // A failed confirmation may still have changed the policy for a future page.
     private var mutedSite = false
     private var siteMuteConfirmed = false
-    private val playerUi = PlayerUi()
 
     private suspend fun Session.browserMute(context: String, muted: Boolean): Boolean =
         try { setAudioMuted(context, muted) } catch (_: ClientFailure) { false }
@@ -390,7 +400,7 @@ class MainActivity : ComponentActivity() {
 
     private fun stopPlayer() {
         transport?.setSleepTimer(0)
-        playerUi.close()
+        stage?.closePlayer()
         endBrowseGuard()
         restorePaused = false
         proofDeadline?.cancel()
@@ -477,12 +487,11 @@ class MainActivity : ComponentActivity() {
             .putStringSet("pending", pending).apply()
     }
 
-    private fun forgetCurrent() {
+    internal fun forgetCurrent() {
         val handle = slots[selected]
         val remaining = slots - handle
         val blocked = deleting + handle
         val waiting = pending - handle
-        confirmingRemoval = false
         request?.cancel()
         changingProfile = true
         stopPlayer()
@@ -525,11 +534,51 @@ class MainActivity : ComponentActivity() {
             proceed()
             return
         }
-        soundDialog = android.app.AlertDialog.Builder(this)
-            .setMessage("Switch profiles and stop playback?")
-            .setNegativeButton("Keep listening", null)
-            .setPositiveButton("Stop and switch") { _, _ -> if (mounted && foreground && !visiting) proceed() }
-            .show()
+        stage?.question = Question("Switch accounts?", "The music stops and its queue is cleared.", "Switch", "Keep listening") {
+            if (mounted && foreground && !visiting) proceed()
+        }
+    }
+
+    internal fun accountList() = (displayOrder.filter { it in slots } + slots.filter { it !in displayOrder })
+        .map { Account(it, slots.indexOf(it), slots.indexOf(it) == selected, it in pending) }
+
+    internal fun reorder(handle: String, to: Int) {
+        val order = accountList().map { it.handle }.toMutableList()
+        if (!order.remove(handle)) return
+        order.add(to.coerceIn(0, order.size), handle)
+        displayOrder = order
+        prefs.edit().putString("order", order.joinToString(",")).apply()
+    }
+
+    /** Null adds an account. */
+    internal fun switchAccount(slot: Int?) {
+        if (changingProfile) return
+        confirmSwitch { if (slot == null) addSlot(); switchTo(slot ?: slots.lastIndex) }
+    }
+
+    internal fun appearance(dark: Boolean) {
+        classic = dark
+        prefs.edit().putBoolean("classic", dark).apply()
+        applyAppearance()
+    }
+
+    internal fun stopAll() { transport?.forgetWaiting(); request?.cancel(); stopPlayer() }
+
+    /** Shows the site's own picture in [spot], above the page. Touches still go to the controls under it. */
+    internal fun placeVideo(spot: androidx.compose.ui.geometry.Rect?) {
+        if (visibleSite == "player" || !::playerRoot.isInitialized) return
+        val parent = playerRoot.parent as? FrameLayout ?: return
+        playerRoot.through = spot != null
+        playerRoot.layoutParams = if (spot == null) FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            else FrameLayout.LayoutParams(spot.width.toInt(), spot.height.toInt()).apply { leftMargin = spot.left.toInt(); topMargin = spot.top.toInt() }
+        if (spot != null) playerRoot.bringToFront() else parent.getChildAt(0).takeIf { it !== playerRoot }?.bringToFront()
+    }
+
+    internal fun fullVideo(on: Boolean) {
+        if (on) placeVideo(androidx.compose.ui.geometry.Rect(0f, 0f, 0f, 0f)).also {
+            playerRoot.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        requestedOrientation = if (on) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
 
     private fun switchTo(index: Int) {
@@ -581,7 +630,6 @@ class MainActivity : ComponentActivity() {
         if (browseGuard?.isActive != true) guardPlayback()
         owner = null
         signedOut = false
-        guestBrowse = false
         status = "Open YouTube Music to sign in or choose a channel."
     }
 
@@ -590,7 +638,7 @@ class MainActivity : ComponentActivity() {
         control("main", "guest", args, Arguments) { it == "true" }
     } catch (_: ClientFailure) { false }
 
-    private fun checkOwner(arrival: String? = null) {
+    internal fun checkOwner(arrival: String? = null) {
         val session = client ?: return
         if (!mounted || visiting || !foreground || loading || returnToCatalog) return
         proof?.cancel()
@@ -611,26 +659,37 @@ class MainActivity : ComponentActivity() {
                 if (key == null && session.isGuest(arrived)) {
                     ensureActive()
                     if (!foreground || visiting || client !== session) return@launch
+                    if (touring && lastOwner == null) {
+                        document = arrived
+                        checking = false
+                        pageFailed = false
+                        signedOut = true
+                        return@launch
+                    }
                     stopPlayer()
                     pausedOwner = null
+                    transport?.forgetWaiting()
                     catalogMemory = CatalogMemory()
                     history.clear()
                     speechResult = null
                     speechOwner = null
                     owner = null
                     lastOwner = null
-                    path = "/"
                     verifyPlayerReturn = false
                     document = arrived
                     checking = false
                     signedOut = true
-                    status = if (slots[selected] in pending) "Sign in for your library or listen on the website."
+                    pageFailed = false
+                    // An ended session goes on as a guest. A new account starts at the welcome page.
+                    touring = slots[selected] !in pending
+                    if (place.path != "/") show(Place("/", serial = ++serial), 0)
+                    status = if (slots[selected] in pending) ""
                         else "Your session ended. Sign in again to open your library."
                     return@launch
                 }
                 if (key != null) {
                     signedOut = false
-                    guestBrowse = false
+                    touring = false
                     if (verifyPlayerReturn) {
                         val activePlayer = session.readPlayerOwner()
                         ensureActive()
@@ -706,44 +765,86 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun reloadHome() {
+    internal fun reloadHome() {
         history.clear()
         verifyPlayerReturn = false
-        accounts = false
         stopPlayer()
-        move("/", false)
+        way = 0
+        place = Place("/", serial = ++serial)
+        load("/")
     }
 
-    private var moodSelected = false
+    private fun valid(address: String) = address.startsWith("/") && !address.startsWith("//") && '\\' !in address
 
-    private fun chooseMood(token: String, title: String) {
+    /** Goes to a new place and remembers the current one, unless it only stood in for the next. */
+    internal fun go(address: String, hint: Entry? = null, replace: Boolean = false, way: Int = 1) {
+        if (!valid(address) && address != "#search" && address != "#typing") return
+        if (address == place.path) return
+        if (!replace) {
+            if (way == 0) history.removeAll { it.path == address }
+            history.add(place)
+            if (history.size > 24) history.removeAt(0)
+        }
+        show(Place(address, hint, ++serial), way)
+    }
+
+    internal fun back() {
+        if (stage?.back() == true) return
+        stage?.rest()
+        val before = history.removeLastOrNull()
+        if (before != null) show(before, -1)
+        else if (touring && slots[selected] in pending) { touring = false; if (place.path != "/") show(Place("/", serial = ++serial), -1) }
+        else moveTaskToBack(true)
+    }
+
+    private fun show(next: Place, direction: Int) {
+        way = direction
+        place = next
+        when (next.path) { "/" -> tab = Tab.HOME; "/explore" -> tab = Tab.EXPLORE; "#search" -> tab = Tab.SEARCH; "/library", catalogMemory.collection -> tab = Tab.LIBRARY }
+        // Search has no address of its own, and a page the site is still on needs no reload.
+        if (next.path.startsWith("#search") || next.path == "#typing") return
+        if (next.path == path && !loading && !pageFailed && (owner != null || signedOut)) return
+        load(if (next.path.startsWith("#mood")) "/moods_and_genres" else next.path)
+    }
+
+    internal fun reload() { if (valid(path)) load(path) else load("/") }
+
+    internal fun tour() { if (signedOut) touring = true }
+
+    /** Presses a mood or filter on the site. A mood becomes a page of its own. */
+    internal fun choose(token: String, title: String, page: Boolean, done: (Boolean) -> Unit) {
         val session = client ?: return
         val expected = owner ?: return
         val source = document
-        if ((path != "/moods_and_genres" && path != "/") || navigation?.isActive == true) return
+        if (navigation?.isActive == true) return
         navigation = scope.launch {
-            try {
+            val accepted = try {
                 if (session.accountScope("main") != expected || owner != expected || document != source) return@launch
                 val args = org.json.JSONObject().put("token", token).put("title", title).put("document", source)
-                val accepted = session.control("main", "mood", args, Arguments) { it == "true" }
-                if (expected != lastOwner || !foreground || visiting) return@launch
-                if (accepted) moodSelected = true
-                if (accepted && history.lastOrNull() != path) history.addLast(path)
-                problem = if (accepted) "" else "This category changed. Refresh the page and try again."
-            } catch (_: ClientFailure) { problem = "Could not confirm the category. Check the website." }
+                session.control("main", "mood", args, Arguments) { it == "true" }
+            } catch (_: ClientFailure) { false }
+            if (expected != lastOwner || !foreground || visiting) return@launch
+            if (accepted && page) {
+                history.add(place)
+                way = 1
+                path = "#mood"
+                place = Place("#mood:$title", Entry("", title), ++serial)
+            }
+            done(accepted)
         }
     }
 
-    private fun move(destination: String, remember: Boolean = true) {
-        if (!destination.startsWith("/") || destination.startsWith("//") || destination.contains('\\')) return
+    /** The site opened the chosen mood. From now on it has an address to come back to. */
+    internal fun arrived(at: Long, source: String, route: String) {
+        if (place.serial != at || document != source || !valid(route)) return
+        path = route
+        place = place.copy(path = route)
+    }
+
+    private fun load(destination: String) {
         val session = client ?: return
         returnToCatalog = false
-        if (remember && path != destination && history.lastOrNull() != path) {
-            if (history.size == 24) history.removeFirst()
-            history.addLast(path)
-        }
-        problem = if (starting) "Playback start cancelled by navigation." else ""
-        moodSelected = false
+        if (starting) problem = "Playback start cancelled by navigation."
         path = destination
         request?.cancel()
         navigation?.cancel()
@@ -759,21 +860,21 @@ class MainActivity : ComponentActivity() {
                 if (!session.replacePage("main", destination)) {
                     stopPlayer()
                     pageFailed = true
-                    status = "This page took too long to load. Reload Home or open the website."
+                    status = "This page took too long to load."
                     return@launch
                 }
                 siteExposed = false
                 loading = false
                 checkOwner(document)
-            } catch (_: ClientFailure) { stopPlayer(); status = "Could not load music." }
+            } catch (_: ClientFailure) { stopPlayer(); pageFailed = true; status = "Could not load music." }
             finally { if (isActive) loading = false }
         }
     }
 
-    private lateinit var playerRoot: FrameLayout
-    private var transport: Transport? = null
-    private var lastOwner: String? = null
-    private var catalogMemory by mutableStateOf(CatalogMemory())
+    private lateinit var playerRoot: Picture
+    internal var transport: Transport? = null
+    internal var lastOwner by mutableStateOf<String?>(null)
+    internal var catalogMemory by mutableStateOf(CatalogMemory())
     private var speechOwner: String? = null
     private var speechResult: String? = null
     private val voice = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
@@ -807,16 +908,16 @@ class MainActivity : ComponentActivity() {
         speechOwner = null
         speechResult = null
         if (owner != expected) return
-        catalogMemory.searching = true
+        if (place.path != "#typing") go("#typing")
         if (result.isNotEmpty()) catalogMemory.phrase = result
         else catalogMemory.voiceNotice = "No speech received. Try again or type a search."
     }
     private var playerReady = false
-    private var playing by mutableStateOf(false)
+    internal var playing by mutableStateOf(false)
     private var request: Job? = null
-    private var starting by mutableStateOf(false)
+    internal var starting by mutableStateOf(false)
 
-    private fun play(destination: String) {
+    internal fun play(destination: String) {
         val session = client ?: return
         val expected = owner ?: return
         if (!destination.startsWith("/watch?") || request?.isActive == true) return
@@ -888,7 +989,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openPlayer(session: Session, expected: String) {
+    internal fun openPlayer() {
+        val session = client ?: return
+        val expected = owner ?: return
         fun open(restore: Boolean) {
             scope.launch {
                 try {
@@ -905,56 +1008,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (!mutedPlayer) open(false)
-        else soundDialog = android.app.AlertDialog.Builder(this)
-            .setMessage("Restore browser sound and open the player?")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Restore and open") { _, _ -> open(true) }.show()
+        else stage?.question = Question("Turn the sound back on?", "The player was muted when it stopped. Opening the original page restores its sound.", "Restore and open") { open(true) }
     }
 
-    private var openingMenu by mutableStateOf(false)
+    internal fun visit() = visitDestination(null)
 
-    private fun accountMenu(settings: Boolean) {
-        val session = client ?: return
-        val expected = owner ?: return
-        val source = document
-        fun current() = accounts && mounted && foreground && !visiting && client === session &&
-            owner == expected && source == document
-        if (!current() || openingMenu) return
-        openingMenu = true
-        scope.launch {
-            suspend fun open(section: String): Boolean {
-                if (!current() || session.accountScope("main") != expected || !current()) return false
-                val args = org.json.JSONObject().put("document", source).put("section", section)
-                return session.control("main", "accountMenu", args, Arguments) { it == "true" }
-            }
-            try {
-                // Leave channel choice, preference changes and every confirmation
-                // to the site. If the menu is unavailable, show the original page.
-                withTimeoutOrNull(1800) {
-                    if (open("profile") && settings) {
-                        delay(300)
-                        open("settings")
-                    }
-                }
-                if (current() && session.accountScope("main") == expected && current()) visit()
-                else if (current()) checkOwner()
-            } catch (_: ClientFailure) {
-                if (current()) checkOwner()
-            } finally {
-                openingMenu = false
-            }
-        }
-    }
-
-    private fun visit() = visitDestination(null)
-
-    private fun visitDestination(guestPath: String?) {
+    internal fun visitDestination(guestPath: String?) {
         if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return
         if (mutedSite) {
-            soundDialog = android.app.AlertDialog.Builder(this)
-                .setMessage("Restore website sound? Media on the site may still be playing.")
-                .setNegativeButton("Keep muted") { _, _ -> openSite(false, guestPath) }
-                .setPositiveButton("Restore and open") { _, _ -> openSite(true, guestPath) }.show()
+            stage?.question = Question("Restore website sound?", "Something on the site may still be playing.", "Restore and open", "Keep muted",
+                refuse = { openSite(false, guestPath) }) { openSite(true, guestPath) }
         } else openSite(false, guestPath)
     }
 
@@ -1000,10 +1063,7 @@ class MainActivity : ComponentActivity() {
     private fun resumeCatalog() {
         if (!returnToCatalog || !foreground || visiting || !mounted) return
         returnToCatalog = false
-        val showDirectory = moodSelected && path == "/moods_and_genres"
-        move(path, false)
-        if (showDirectory) problem = "Back in Moods. Choose a category again."
-
+        reload()
     }
 
     private fun recoverVisit() {
@@ -1072,213 +1132,5 @@ class MainActivity : ComponentActivity() {
         scope.cancel()
         client?.close()
         super.onDestroy()
-    }
-
-    @Composable private fun Header(size: Int) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Label("YouTube Music", Modifier.weight(1f), size, weight = FontWeight.Bold)
-            Tool(Symbol.Settings, "Moksha Settings") { MokshaSettings.show(this@MainActivity) }
-        }
-    }
-
-    @Composable private fun Dashboard() {
-        val current = client
-        val waiting = loading || (checking && owner == null && !accounts && slots[selected] !in pending)
-        val available = !waiting && current != null && owner != null && !accounts
-        if (waiting || available) {
-            // Only the public tab bar survives a move. Rebuild the catalog under fresh proof.
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                Box(Modifier.fillMaxWidth().weight(1f)) {
-                    if (waiting) {
-                        Column(Modifier.fillMaxSize()) {
-                            Box(Modifier.padding(horizontal = 16.dp)) { Header(22) }
-                            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                Column(Modifier.fillMaxSize().padding(16.dp)) {
-                                    Label(if (checking) "Checking your profile…" else "Loading music…",color=muted)
-                                    if (checking && !loading && mounted && !playing && !starting &&
-                                        !visiting && !returnToCatalog && !openingSite && !openingMenu) {
-                                        Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), action = ::visit)
-                                    }
-                                    PendingRows()
-                                }
-                            }
-                            if (playing && playerUi.open) CheckingPlayer(playerUi) { transport?.command("pause") }
-                            else if (playing) Action("Pause", Modifier.fillMaxWidth(), tone = Tone.MAIN) { transport?.command("pause") }
-                        }
-                    } else if (current != null) {
-                        key(owner) {
-                            val source = document
-                            val expected = owner
-                            Catalog(current, { proof ->
-                                proof != null && expected == proof && owner == proof && document == source &&
-                                    foreground && !visiting && !accounts && client === current
-                            }, catalogMemory, path, document, problem, { move(it) }, ::chooseMood,
-                                { play(it) }, ::visit, { accounts = true }, transport, playing, starting, playerUi,
-                                { request?.cancel(); stopPlayer() }) {
-                                val expected = owner ?: return@Catalog
-                                openPlayer(current, expected)
-                            }
-                        }
-                    }
-                }
-                if (available || (mounted && foreground && !visiting && lastOwner != null)) {
-                    val searchOpen = available && catalogMemory.searching
-                    MusicTabs(if (searchOpen) "search" else path) { target ->
-                        if (target == "search") {
-                            // The panel stays hidden until proof for this catalog returns.
-                            catalogMemory.searching = true
-                        } else {
-                            catalogMemory.searching = false
-                            val destination = if (target == "/library") catalogMemory.collection else target
-                            if (destination != path) move(destination)
-                        }
-                    }
-                }
-            }
-            return
-        }
-        if (guestBrowse && signedOut) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
-                .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                GuestBrowser(::visitDestination) { guestBrowse = false }
-            }
-            return
-        }
-        // A signed-out visitor with a single profile meets the full welcome; management keeps the plain view.
-        if (owner == null && !confirmingRemoval && !changingProfile && displayOrder.size <= 1) {
-            WelcomeScreen()
-            return
-        }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
-            .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Header(28)
-            Group("Profile ${selected + 1}") {
-                Label(status, Modifier.padding(16.dp), color = muted)
-                if (confirmingRemoval || changingProfile) return@Group
-                if (owner == null) {
-                    Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted && !openingSite) { visit() }
-                    if (signedOut) Action("Listen without an account", Modifier.fillMaxWidth(), Tone.PLAIN,
-                        mounted && !openingSite) { guestBrowse = true }
-                    if (openingSite) Label("Opening the website…", Modifier.padding(16.dp), color = muted)
-                } else {
-                    Action("Open YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted && !openingMenu && !openingSite) { visit() }
-                }
-            }
-            ManagementControls()
-        }
-    }
-
-    // The signed-out hero: a full-bleed welcome wash, a reassuring word, and the two next steps
-    // anchored in a cream footer. Every other control still scrolls below the headline.
-    @Composable private fun WelcomeScreen() {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    Box(Modifier.fillMaxWidth()) {
-                        Banner(Modifier.height(330.dp))
-                        Box(Modifier.align(Alignment.TopEnd)
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
-                            .padding(4.dp)) {
-                            Tool(Symbol.Settings, "Moksha Settings") { MokshaSettings.show(this@MainActivity) }
-                        }
-                    }
-                    Column(Modifier.fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                        .padding(horizontal = 16.dp, vertical = 20.dp)) {
-                        Eyebrow("Moksha · music.youtube.com")
-                        Spacer(Modifier.height(10.dp))
-                        Label("Your library,", size = 32, weight = FontWeight.Bold)
-                        Label("and a little more.", size = 32, color = accent, weight = FontWeight.Bold)
-                        Spacer(Modifier.height(20.dp))
-                        Label("You sign in on music.youtube.com itself. Your password goes only to them, and the session stays on this phone.",
-                            color = muted)
-                    }
-                    Column(Modifier.fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                        .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        ManagementControls()
-                    }
-                }
-            }
-            Column(Modifier.fillMaxWidth().background(card)) {
-                Divider()
-                Column(Modifier.fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (status.isNotEmpty()) Label(status, color = muted, size = 13)
-                    Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted && !openingSite) { visit() }
-                    if (signedOut) Action("Listen without an account", Modifier.fillMaxWidth(), Tone.PLAIN,
-                        mounted && !openingSite) { guestBrowse = true }
-                    if (openingSite) Label("Opening the website…", color = muted, size = 13)
-                }
-            }
-        }
-    }
-
-    // The management controls shared by the welcome scroll and the multi-profile view: appearance,
-    // accounts, website settings and reconnect. Each emits straight into the calling column.
-    @Composable private fun ManagementControls() {
-        if (mounted && !openingSite && !confirmingRemoval && owner == null && slots[selected] !in pending)
-            Action("Reload Home", Modifier.fillMaxWidth()) { reloadHome() }
-        if (owner != null) Action("Return to music") { accounts = false }
-        if (playing) Action("Stop playback", action = ::stopPlayer)
-        Group("Appearance") {
-            for (dark in listOf(false, true)) {
-                val name = if (dark) "Classic dark" else "Moksha theme"
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .selectable(selected = dark == classic, role = Role.RadioButton, onClick = {
-                        classic = dark
-                        prefs.edit().putBoolean("classic", dark).apply()
-                        applyAppearance()
-                    }).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Label(name, Modifier.weight(1f), weight = FontWeight.Medium)
-                    if (dark == classic) Label("Selected", color = accent, size = 13)
-                }
-            }
-        }
-        val canEditProfiles = mounted && !confirmingRemoval && !openingMenu && !openingSite
-        Heading("Accounts")
-        displayOrder.forEachIndexed { position, handle ->
-            val index = slots.indexOf(handle)
-            val detail = if (handle in pending) " · Finish sign-in" else ""
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Action("Profile ${index + 1}$detail" + if (index == selected) " · Current" else "",
-                    Modifier.weight(1f), enabled = canEditProfiles && index != selected) {
-                    confirmSwitch { switchTo(index) }
-                }
-                if (position > 0) Action("Move up", tone = Tone.PLAIN, enabled = canEditProfiles) {
-                    displayOrder = displayOrder.toMutableList().apply { add(position - 1, removeAt(position)) }
-                    prefs.edit().putString("order", displayOrder.joinToString(",")).apply()
-                }
-            }
-        }
-        Action("Add account", Modifier.fillMaxWidth(), enabled = canEditProfiles) {
-            confirmSwitch { addSlot(); switchTo(slots.lastIndex) }
-        }
-        if (deleting.isNotEmpty()) Label("Local profile cleanup pending. It will retry on launch.", color = muted)
-        if (confirmingRemoval) {
-            Label("Remove Profile ${selected + 1} from this device? This erases its local sign-in and site data. Your Google account and online library stay intact.")
-            Action("Cancel") { confirmingRemoval = false }
-            Action("Remove local profile", enabled = mounted) { forgetCurrent() }
-        } else Action("Remove this profile", tone = Tone.PLAIN, enabled = canEditProfiles) { confirmingRemoval = true }
-        Label("Each profile keeps its own Google sign-in. Choose a YouTube channel from the site's account menu.",
-            color = muted, size = 14)
-        Group("YouTube Music settings") {
-            Label("On the website, open your profile and choose Settings for playback quality, history, recommendations, downloads, language and location. Some changes also affect YouTube.", Modifier.padding(16.dp))
-            if (playing) Label("Opening the website stops playback.", Modifier.padding(16.dp), color = accent)
-            if (owner != null) {
-                Action("Settings on website", Modifier.fillMaxWidth(), enabled = mounted && !openingMenu && !confirmingRemoval) { accountMenu(true) }
-                Action("Channel and account menu on website", Modifier.fillMaxWidth(), Tone.PLAIN,
-                    mounted && !openingMenu && !confirmingRemoval) { accountMenu(false) }
-            } else Action("Open website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted && !openingSite && !confirmingRemoval) { visit() }
-        }
-        DevicePreferences(this@MainActivity)
-        if (changingProfile) Label("Updating profiles…", color = muted)
-        else Action(if (!mounted) "Reconnect" else if (pageFailed) "Check page again" else "Check sign-in",
-            tone = Tone.PLAIN, enabled = !openingMenu && !openingSite && !confirmingRemoval) {
-            if (mounted) checkOwner() else recreate()
-        }
     }
 }

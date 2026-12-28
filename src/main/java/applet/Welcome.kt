@@ -1,0 +1,35 @@
+package applet
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+
+/** The first screen of an account that has not signed in yet. */
+@Composable internal fun Welcome(status: String, ready: Boolean, other: Boolean, signIn: () -> Unit, listen: (() -> Unit)?, accounts: () -> Unit, settings: () -> Unit) =
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Box {
+                Illustration(Art.Orbit, Modifier.fillMaxWidth().height(330.dp))
+                Tool(Symbol.Settings, "Moksha Settings", Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(4.dp).background(Night.copy(.55f), androidx.compose.foundation.shape.CircleShape), Cream, press = settings)
+            }
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 24.dp)) {
+                Eyebrow("Moksha · music.youtube.com")
+                Column(Modifier.padding(top = 10.dp, bottom = 12.dp).semantics(mergeDescendants = true) { heading() }) {
+                    Label("Your library,", size = 32, weight = FontWeight.Bold, tracking = (-.02).em)
+                    Label("and a little more.", size = 32, color = accent, weight = FontWeight.Bold, tracking = (-.02).em)
+                }
+                Label("You sign in on music.youtube.com itself. Your password goes only to them, and the session stays on this phone.", size = 15, color = soft)
+                if (status.isNotEmpty()) Label(status, Modifier.padding(top = 14.dp).semantics { liveRegion = LiveRegionMode.Polite }, 13, muted)
+            }
+        }
+        Divider()
+        Column(Modifier.background(card).navigationBarsPadding().padding(start = Gutter, end = Gutter, top = 12.dp, bottom = 16.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+            Action("Sign in with Google", Modifier.fillMaxWidth(), Tone.MAIN, ready, action = signIn)
+            if (listen != null) Action("Listen without an account", Modifier.fillMaxWidth(), Tone.PLAIN, action = listen)
+            if (other) Action("Use another account", Modifier.fillMaxWidth(), Tone.PLAIN, action = accounts)
+        }
+    }

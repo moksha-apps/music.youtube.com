@@ -74,6 +74,7 @@ type Row = {
   key: string;
   value: {
     episode?: Episode; scopes?: Credit[]; playlistDialog?: {label: string; token: string};
+    kind?: string; buttons?: Switch[]; choosers?: Omit<Switch, 'on'>[]; wide?: boolean; sectionPath?: string;
     filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string;
     credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean;
     title: string; subtitle: string; path: string; image: string; section: string; route: string; documentKey: string;
@@ -102,6 +103,206 @@ function menuFor(item: Element) {
   const token = crypto.randomUUID();
   menuButtons.set(button, token);
   return token;
+}
+
+// A page header switch such as Subscribe. The title and the pressed state come
+// from the rendered button, so a later press can be checked against both.
+type Switch = { title: string; token: string; on: boolean };
+const switches = new WeakMap<HTMLElement, string>();
+function tokenFor(node: HTMLElement, tokens = switches) {
+  const token = tokens.get(node) ?? crypto.randomUUID();
+  tokens.set(node, token);
+  return token;
+}
+const labelOf = (node: Element) => clean(node) || (node.getAttribute('aria-label') ?? '').trim().slice(0, 150);
+const exposed = (node: HTMLElement | null): node is HTMLElement =>
+  visibleControl(node) && !node!.closest('[aria-hidden=true],[inert]');
+
+function headerSwitches(header: Element) {
+  const found: { button: HTMLElement; value: Switch }[] = [];
+  for (const button of header.querySelectorAll<HTMLElement>(
+    'ytmusic-subscribe-button-renderer button, ytmusic-toggle-button-renderer button, yt-button-renderer button, yt-button-shape button')) {
+    if (!exposed(button)) continue;
+    const text = [clean(button), (button.getAttribute('aria-label') ?? '').trim()];
+    const match = text.map(label => /^(subscribed?|unsubscribe|save to library|remove from library|edit playlist)\b/i.exec(label)?.[1].toLowerCase())
+      .find(Boolean);
+    if (!match) continue;
+    const title = match.startsWith('subscri') || match === 'unsubscribe' ? 'Subscribe' : match === 'edit playlist' ? 'Edit playlist' : 'Save to library';
+    if (found.some(item => item.value.title === title)) continue;
+    found.push({button, value: {title, token: tokenFor(button),
+      on: /^(?:subscribed|unsubscribe|remove)/.test(match) || button.getAttribute('aria-pressed') === 'true' && title !== 'Edit playlist'}});
+  }
+  return found;
+}
+
+function pageHeader(doc: Document) {
+  return Array.from(doc.querySelectorAll('ytmusic-responsive-header-renderer, ytmusic-immersive-header-renderer, ytmusic-visual-header-renderer'))
+    .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page'));
+}
+
+// The site's own drop-downs on a page: chart country, library order, episode order.
+function pageChoosers(doc: Document) {
+  const found: { button: HTMLElement; title: string; token: string }[] = [];
+  for (const node of doc.querySelectorAll<HTMLElement>('ytmusic-sort-filter-button-renderer')) {
+    if (!exposed(node) || node.closest('ytmusic-player-page')) continue;
+    const button = node.querySelector<HTMLElement>('a,button,[role=button]') ?? node;
+    const title = labelOf(node);
+    if (title) found.push({button, title, token: tokenFor(button)});
+    if (found.length === 4) break;
+  }
+  return found;
+}
+
+const pagePath = /^\/(watch|browse|channel|playlist|podcast|new_releases|charts|moods_and_genres|podcasts|library|history|@)/;
+function localPath(link: HTMLAnchorElement | null | undefined) {
+  if (!link?.href || link.origin !== origin || link.username || link.password || !pagePath.test(link.pathname)) return;
+  const path = link.pathname + link.search;
+  return path.length <= 1200 ? path : undefined;
+}
+
+// Menus, dialogs and messages the site has opened on top of its page. Each
+// button carries a token for one press. Nothing here is pressed while reading.
+type Choice = {
+  kind: 'choice' | 'playlist' | 'credit' | 'setting' | 'option' | 'tab' | 'dialog' | 'button' | 'form' | 'notice' | 'rate';
+  title: string; detail?: string; path?: string; token?: string; on?: boolean; section?: string;
+};
+const pressable = new WeakMap<HTMLElement, string>();
+function popupChoices(doc: Document) {
+  const rows: Choice[] = [];
+  const targets = new Map<string, HTMLElement>();
+  const add = (row: Choice, button?: HTMLElement | null) => {
+    if (rows.length >= 90 || !row.title) return;
+    if (button) { row.token = tokenFor(button, pressable); targets.set(row.token, button); }
+    rows.push(row);
+  };
+  const all = (selector: string, root: ParentNode = doc) => Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(exposed);
+  for (const menu of all('ytmusic-menu-popup-renderer, ytmusic-multi-select-menu-renderer')) {
+    for (const item of all('ytmusic-menu-navigation-item-renderer, ytmusic-menu-service-item-renderer, ytmusic-toggle-menu-service-item-renderer, ytmusic-multi-select-menu-item-renderer', menu)) {
+      const checked = item.getAttribute('aria-checked') ?? item.getAttribute('aria-selected');
+      add({kind: 'choice', title: clean(item), path: localPath(item.querySelector<HTMLAnchorElement>('a[href]')),
+        on: checked === 'true' || item.hasAttribute('selected')}, item.querySelector<HTMLElement>('a') ?? item);
+    }
+    const mark = all('ytmusic-like-button-renderer', menu)[0]?.getAttribute('like-status');
+    if (mark) {
+      add({kind: 'credit', section: 'rating', title: mark.toLowerCase()});
+      for (const button of all('ytmusic-like-button-renderer button', menu)) {
+        const word = /^(?:remove )?(dislike|like)\b/i.exec((button.getAttribute('aria-label') ?? '').trim())?.[1].toLowerCase();
+        if (word) add({kind: 'rate', title: word, on: button.getAttribute('aria-pressed') === 'true'}, button);
+      }
+    }
+  }
+  for (const box of all('ytmusic-add-to-playlist-renderer')) {
+    for (const item of all('ytmusic-playlist-add-to-option-renderer', box))
+      add({kind: 'playlist', title: clean(item.querySelector('#title, .title')) || clean(item), detail: clean(item.querySelector('#details, .details, .subtitle, .byline')),
+        on: item.querySelector('[aria-checked=true]') !== null || item.getAttribute('aria-checked') === 'true'}, item.querySelector<HTMLElement>('button') ?? item);
+    for (const button of all('.actions button, #actions button, .new-playlist-button button', box))
+      if (/^(?:\+ )?new playlist$/i.test(labelOf(button))) add({kind: 'button', title: 'New playlist'}, button);
+  }
+  for (const box of all('ytmusic-dismissable-dialog-renderer, ytmusic-dialog'))
+    for (const part of all('ytmusic-dismissable-dialog-content-section-renderer', box))
+      add({kind: 'credit', section: clean(part.querySelector('.title, #title')), title: (part.querySelector<HTMLElement>('.subtitle, #subtitle')?.innerText ?? '').replace(/\s*\n\s*/g, '\n').trim().slice(0, 600)});
+  for (const box of all('yt-confirm-dialog-renderer, ytmusic-confirm-dialog-renderer')) {
+    add({kind: 'dialog', title: clean(box.querySelector('#title, .title')) || clean(box.querySelector('yt-formatted-string')),
+      detail: clean(box.querySelector('#scroller, #content, .content'))});
+    for (const button of all('button', box)) add({kind: 'button', title: labelOf(button)}, button);
+  }
+  for (const form of all('ytmusic-playlist-form')) {
+    const save = formParts(form);
+    if (save) add({kind: 'form', title: save.name.value || 'New playlist', detail: save.about?.value ?? '', section: save.privacy,
+      on: !!save.name.value}, save.button);
+  }
+  for (const pane of all('ytmusic-settings-page')) {
+    for (const tab of all('[role=tab], tp-yt-paper-item', pane))
+      if (!tab.closest('ytmusic-setting-category-collection-renderer')) add({kind: 'tab', title: clean(tab), on: tab.getAttribute('aria-selected') === 'true' || tab.classList.contains('iron-selected')}, tab);
+    for (const item of all('ytmusic-setting-boolean-renderer, ytmusic-setting-single-option-menu-renderer, ytmusic-setting-action-renderer', pane)) {
+      const title = clean(item.querySelector('#title, .title')) || clean(item);
+      const detail = clean(item.querySelector('#summary, .summary, .subtitle'));
+      const flip = item.querySelector<HTMLElement>('[role=button][aria-pressed], [role=switch], tp-yt-paper-toggle-button, ytmusic-toggle-button-renderer button');
+      if (flip && exposed(flip)) add({kind: 'setting', title, detail,
+        on: (flip.getAttribute('aria-pressed') ?? flip.getAttribute('aria-checked')) === 'true'}, flip);
+      else {
+        const button = item.querySelector<HTMLElement>('tp-yt-paper-dropdown-menu, ytmusic-dropdown-renderer, button, [role=button]');
+        if (button && exposed(button)) add({kind: 'option', title, detail: detail || clean(button)}, button);
+      }
+    }
+  }
+  for (const note of all('yt-notification-action-renderer tp-yt-paper-toast, ytmusic-notification-action-renderer tp-yt-paper-toast')) {
+    if (!note.classList.contains('paper-toast-open') && !note.hasAttribute('opened') && note.style?.opacity !== '1') continue;
+    const button = all('button, a', note)[0];
+    add({kind: 'notice', title: clean(note.querySelector('#text, .text')) || clean(note), detail: button ? labelOf(button) : '',
+      path: button instanceof HTMLAnchorElement ? localPath(button) : undefined}, button);
+  }
+  return {rows, targets};
+}
+
+function formParts(form: HTMLElement) {
+  const name = form.querySelector<HTMLInputElement>('#title-input input, input[aria-label="Title"], input');
+  const about = form.querySelector<HTMLTextAreaElement>('#description-textarea textarea, textarea');
+  const chooser = form.querySelector<HTMLElement>('ytmusic-dropdown-renderer');
+  const owner = form.closest('tp-yt-paper-dialog, ytmusic-dialog') ?? form;
+  const saves = Array.from(owner.querySelectorAll<HTMLButtonElement>('button')).filter(button =>
+    exposed(button) && /^(?:create|save|done)$/i.test(labelOf(button)));
+  if (!name || saves.length !== 1) return;
+  const privacy = /private|unlisted|public/i.exec(clean(chooser?.querySelector('[aria-selected=true], .iron-selected, label') ?? chooser))?.[0].toLowerCase() ?? '';
+  return {name, about, chooser, privacy, button: saves[0]};
+}
+
+function watchPopup(key: string, signal: AbortSignal, publish: (rows: Choice[]) => void) {
+  if (!/^popup:[0-9a-f-]{36}$/.test(key)) return;
+  const owner = principal();
+  let last = '';
+  let timer = 0;
+  const read = () => {
+    if (signal.aborted) return;
+    const rows = owner && principal() === owner ? popupChoices(document).rows : [];
+    const data = JSON.stringify(rows);
+    if (data !== last) { last = data; publish(rows); }
+    timer = window.setTimeout(read, 220);
+  };
+  signal.addEventListener('abort', () => window.clearTimeout(timer), {once: true});
+  read();
+}
+
+// One press for one gesture. A used token never presses anything twice.
+function pressPopup(args: Record<string, any>, doc: Document) {
+  if (!principal() || args.document !== documentKey) return false;
+  if (args.action === 'close') {
+    doc.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, composed: true} as KeyboardEventInit));
+    return true;
+  }
+  const {rows, targets} = popupChoices(doc);
+  const button = targets.get(args.token);
+  const row = rows.find(item => item.token === args.token);
+  if (!args.token || !button || !row || row.title !== args.title) return false;
+  if (args.action === 'press' && row.kind !== 'form') {
+    pressable.delete(button);
+    button.click();
+    return true;
+  }
+  if (args.action !== 'submit' || row.kind !== 'form') return false;
+  const form = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-playlist-form')).find(exposed);
+  const parts = form && formParts(form);
+  const name = typeof args.name === 'string' ? args.name.trim() : '';
+  if (!parts || parts.button !== button || !name || name.length > 150) return false;
+  const write = (field: HTMLInputElement | HTMLTextAreaElement, text: string) => {
+    field.value = text;
+    field.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
+    field.dispatchEvent(new Event('change', {bubbles: true, composed: true}));
+  };
+  write(parts.name, name);
+  if (parts.about && typeof args.about === 'string') write(parts.about, args.about.slice(0, 5000));
+  if (args.privacy && args.privacy !== parts.privacy) {
+    // Never submit with an audience other than the one the person picked.
+    const choice = Array.from(parts.chooser?.querySelectorAll<HTMLElement>('tp-yt-paper-item, [role=option]') ?? [])
+      .find(item => clean(item).toLowerCase().startsWith(args.privacy));
+    if (!choice) return false;
+    choice.click();
+    if (formParts(form)?.privacy !== args.privacy) return false;
+  }
+  if (parts.name.value !== name || parts.button.disabled) return false;
+  pressable.delete(button);
+  parts.button.click();
+  return true;
 }
 
 type Filter = { title: string; token: string; selected: boolean };
@@ -329,6 +530,39 @@ function readEntry(item: Element, title: string, link: HTMLAnchorElement | null,
   return entry;
 }
 
+const kinds = /^(album|single|ep|playlist|podcast|audiobook|artist|profile|your playlist|collaborative playlist|auto playlist|mix)\b/i;
+function headerKind(header: Element) {
+  const text = clean(header.querySelector('.strapline-text')) + '|' + clean(header.querySelector('.subtitle-wrapper, .subtitle'));
+  if (header.querySelector('ytmusic-editable-playlist-detail-header-renderer, button[aria-label="Edit playlist"]')) return 'Your playlist';
+  return text.split('|').map(part => kinds.exec(part)?.[1]).find(Boolean) ?? '';
+}
+
+function headerCredits(header: Element) {
+  const found = new Map<string, string>();
+  for (const link of header.querySelectorAll<HTMLAnchorElement>('.strapline a[href], .strapline-text a[href], .subtitle a[href]')) {
+    const path = localPath(link);
+    const title = clean(link);
+    if (title && path && /^\/(?:channel\/|@|browse\/|podcast\/|playlist)/.test(path)) found.set(path, title);
+    if (found.size === 6) break;
+  }
+  return Array.from(found, ([path, title]) => ({title, path}));
+}
+
+function headerLinks(bar: Element) {
+  const links = Array.from(bar.querySelectorAll?.<HTMLAnchorElement>('.byline a[href]') ?? []).flatMap(link => {
+    const path = localPath(link);
+    const title = clean(link);
+    return title && path && !path.startsWith('/watch') ? [{title, path}] : [];
+  }).slice(0, 6);
+  return links.length ? links : undefined;
+}
+
+function shelfPath(controls: Element | null) {
+  const links = Array.from(controls?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []);
+  return localPath(links.find(link => /^(?:more|see all|show all)$/i.test(clean(link))) ??
+    links.find(link => link.closest('h2, .title')));
+}
+
 function catalog(doc: Document) {
   const rows: Row[] = [];
   const pathname = location.pathname;
@@ -342,8 +576,7 @@ function catalog(doc: Document) {
   }
   const seen = new Map<string, number>();
   let skip = batch * batchSize;
-  const header = Array.from(doc.querySelectorAll('ytmusic-responsive-header-renderer, ytmusic-immersive-header-renderer, ytmusic-visual-header-renderer'))
-    .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page'));
+  const header = pageHeader(doc);
   const heading = clean(header?.querySelector('h1, .title'));
   if (!batch && header && heading && ['/playlist', '/browse/', '/channel/', '/podcast/', '/@'].some(prefix => location.pathname.startsWith(prefix))) {
     const subtitle = ['.subtitle-wrapper, .subtitle', '.second-subtitle-container, .subscriber-count'].map(selector => clean(header.querySelector(selector)))
@@ -353,6 +586,7 @@ function catalog(doc: Document) {
     rows.push({key: 'detail', value: {title: heading, subtitle, path: route, route, section: '', documentKey,
       menu: playlistMenu(doc)?.token,
       description: description && visibleControl(description) ? description.innerText.trim().slice(0, 1600) : '',
+      kind: headerKind(header), credits: headerCredits(header), buttons: headerSwitches(header).map(item => item.value),
       actions: playbackLinks(header), image: image.startsWith('https://') ? image : ''}});
   }
   const episode = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(location.pathname)?.[1];
@@ -406,14 +640,16 @@ function catalog(doc: Document) {
       ? item.closest('ytmusic-playlist-shelf-renderer') ? 'In this playlist' : 'More from YouTube Music'
       : headingOf(shelf);
     let actions: Credit[] | undefined;
+    let sectionPath: string | undefined;
     if (shelf && !offered.has(shelf)) {
       offered.add(shelf);
       const controls = shelf.querySelector('ytmusic-carousel-shelf-basic-header-renderer, #header, .header');
-      if (controls) actions = playbackLinks(controls);
+      if (controls) { actions = playbackLinks(controls); sectionPath = shelfPath(controls); }
     }
     const number = numbered
       ? clean(item.querySelector('.index, .rank, .track-number')) : '';
-    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, episode: entry.episode, actions, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), image } });
+    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, episode: entry.episode, actions, sectionPath,
+      wide: /16_9$/.test(item.getAttribute?.('aspect-ratio') ?? '') || undefined, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), image } });
   }
   if (!rows.length && !batch) {
     const marker = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer'))
@@ -441,8 +677,10 @@ function catalog(doc: Document) {
     return catalog(doc);
   }
   if (rows.length) {
-    if (location.pathname === '/' && !batch) rows[0].value.filters = homeFilters(doc);
+    if ((location.pathname === '/' || location.pathname === '/search') && !batch) rows[0].value.filters = homeFilters(doc);
     if (location.pathname === '/search') rows[0].value.scopes = searchScopes(doc);
+    const choosers = batch ? [] : pageChoosers(doc);
+    if (choosers.length) rows[0].value.choosers = choosers.map(({title, token}) => ({title, token}));
     const dialog = !batch && playlistDialog(doc);
     if (dialog) rows[0].value.playlistDialog = {label: dialog.label, token: dialog.token};
     const more = rows.length > batchSize + fixed;
@@ -523,7 +761,12 @@ function selectedPanel(doc: Document, name: string) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-type PanelEntry = { text: string; seconds?: number; current?: boolean; path?: string; detail?: string };
+type PanelEntry = { text: string; seconds?: number; current?: boolean; path?: string; detail?: string;
+  image?: string; section?: string; count?: string };
+const picture = (root: Element) => {
+  const src = root.querySelector?.('img')?.src ?? '';
+  return src.startsWith('https://') && src.length <= 1024 ? src : undefined;
+};
 
 function chapterLinks(body: HTMLElement, id: string) {
   const times = new Map<string, number>();
@@ -544,24 +787,34 @@ function chapterLinks(body: HTMLElement, id: string) {
 
 function panelEntries(panel: Element, name: string, id: string): PanelEntry[] {
   const result: PanelEntry[] = [];
-  const exposed = (node: HTMLElement) => visibleControl(node) && !node.closest('[aria-hidden=true],[inert]');
   if (name === 'Related') {
     for (const item of panel.querySelectorAll<HTMLElement>(itemSelector)) {
       if (!exposed(item)) continue;
       const link = itemLink(item);
       const text = clean(item.querySelector('.title')) || clean(link);
-      if (!text || !link || link.origin !== origin || link.username || link.password || link.pathname !== '/watch') continue;
+      if (!text || !link || link.origin !== origin || link.username || link.password) continue;
+      const section = clean(item.closest('ytmusic-carousel-shelf-renderer')?.querySelector('h2, .title')) || undefined;
+      if (/^\/(?:channel\/|@)/.test(link.pathname)) {
+        result.push({text, detail: clean(item.querySelector('.subtitle')), path: link.pathname, image: picture(item), section});
+        continue;
+      }
+      if (link.pathname !== '/watch') continue;
       const id = new URLSearchParams(link.search).get('v');
       if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) continue;
-      result.push({text, detail: clean(item.querySelector('.subtitle, .secondary-flex-columns')), path: '/watch?v=' + id});
+      result.push({text, detail: clean(item.querySelector('.subtitle, .secondary-flex-columns')), path: '/watch?v=' + id,
+        image: picture(item), section});
       if (result.length === 40) break;
     }
+    const about = panel.querySelector?.<HTMLElement>('ytmusic-description-shelf-renderer .description, ytmusic-description-shelf-renderer #description');
+    if (about && exposed(about)) result.push({text: about.innerText.trim().slice(0, 1600), section: 'About the artist'});
   } else if (name === 'Comments') {
     for (const comment of panel.querySelectorAll<HTMLElement>('yt-comment-view-model, ytmusic-comment-renderer, ytd-comment-renderer')) {
       const body = comment.querySelector<HTMLElement>('#content-text, .comment-text');
       if (!body || !exposed(body)) continue;
       const text = body.textContent?.trim().slice(0, 500);
-      if (text) result.push({text, detail: clean(comment.querySelector('#author-text, .author'))});
+      if (text) result.push({text, detail: clean(comment.querySelector('#author-text, .author')),
+        image: picture(comment), section: clean(comment.querySelector('#published-time-text, .published-time')) || undefined,
+        count: clean(comment.querySelector('#vote-count-middle, .vote-count')) || undefined});
       if (result.length === 40) break;
     }
   } else {
@@ -667,7 +920,15 @@ function matchesWatch(address: string, id: string) {
 
 // A title can be repeated. Show a rating only if the player bar itself
 // identifies this item and both controls expose unambiguous pressed states.
-function playerRating(doc: Document, id: string) {
+function bufferedAhead(media: HTMLMediaElement) {
+  const ranges = media.buffered;
+  for (let i = 0; i < (ranges?.length ?? 0); i++)
+    if (ranges.start(i) <= media.currentTime && media.currentTime <= ranges.end(i)) return Math.floor(ranges.end(i) - media.currentTime);
+  return 0;
+}
+
+function playerRating(doc: Document, id: string) { return ratingButtons(doc, id)?.value; }
+function ratingButtons(doc: Document, id: string) {
   const visible = (node: HTMLElement) => visibleControl(node) && !node.closest('[aria-hidden=true],[inert]');
   const groups = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-player-bar ytmusic-like-button-renderer')).filter(visible);
   if (groups.length !== 1) return;
@@ -681,12 +942,12 @@ function playerRating(doc: Document, id: string) {
     const matches = buttons.filter(button => label.test((button.getAttribute('aria-label') || '').trim()));
     if (matches.length !== 1) return;
     const value = matches[0].getAttribute('aria-pressed');
-    if (value === 'true' || value === 'false') return value === 'true';
+    if (value === 'true' || value === 'false') return {on: value === 'true', button: matches[0]};
   }
   const liked = pressed(/^(?:remove )?like(?: this (?:song|video|episode))?$/i);
   const disliked = pressed(/^(?:remove )?dislike(?: this (?:song|video|episode))?$/i);
-  if (liked === undefined || disliked === undefined || liked && disliked) return;
-  return liked ? 'liked' : disliked ? 'disliked' : 'none';
+  if (!liked || !disliked || liked.on && disliked.on) return;
+  return {value: liked.on ? 'liked' : disliked.on ? 'disliked' : 'none', like: liked.button, dislike: disliked.button};
 }
 
 function songMenu(doc: Document) {
@@ -698,6 +959,38 @@ function saveQueueMenu(panel: Element) {
   return menuLauncher(panel,
     'ytmusic-queue-header-renderer button[aria-haspopup="dialog"], ytmusic-queue-header-renderer button[aria-haspopup="menu"]',
     /^save(?: queue)? (?:as|to) (?:a )?playlist$/i);
+}
+
+// The applet shows this page in a small frame while a video plays. Only the
+// picture belongs there, so the video and everything around it fill the frame.
+// The page gets its own styles back afterwards.
+const staged = new Map<HTMLElement, string | null>();
+function stage(media: HTMLVideoElement, on: boolean) {
+  for (const [node, style] of staged) {
+    if (style === null) node.removeAttribute('style');
+    else node.setAttribute('style', style);
+  }
+  staged.clear();
+  if (!on) return true;
+  for (let node: HTMLElement | null = media; node && node !== document.body; node = node.parentElement) {
+    staged.set(node, node.getAttribute('style'));
+    const rules: Record<string, string> = {position: 'fixed', inset: '0', width: '100%', height: '100%', margin: '0', padding: '0',
+      'max-width': 'none', 'max-height': 'none', transform: 'none', opacity: '1', 'z-index': '2147483647', background: '#231a1d'};
+    if (node === media) rules['object-fit'] = 'contain';
+    for (const [name, value] of Object.entries(rules)) node.style.setProperty(name, value, 'important');
+  }
+  return true;
+}
+
+function queueChips(panel: Element) {
+  return Array.from(panel.querySelectorAll<HTMLElement>('ytmusic-chip-cloud-chip-renderer, yt-chip-cloud-chip-renderer'))
+    .filter(node => exposed(node) && clean(node)).slice(0, 12)
+    .map(node => ({node, title: clean(node), token: tokenFor(node), on: node.hasAttribute?.('selected') ?? false}));
+}
+
+function queueSwitch(panel: Element) {
+  const found = Array.from(panel.querySelectorAll<HTMLElement>('[role="switch"][aria-label="Autoplay"], [role="checkbox"][aria-label="Autoplay"]')).filter(exposed);
+  return found.length === 1 ? found[0] : undefined;
 }
 
 function queueSummary(doc: Document) {
@@ -712,7 +1005,8 @@ function queueSummary(doc: Document) {
   const autoplay = unique('[role="switch"][aria-label="Autoplay"], [role="checkbox"][aria-label="Autoplay"]')?.getAttribute('aria-checked');
   const tuning = clean(unique('ytmusic-chip-cloud-chip-renderer[selected], yt-chip-cloud-chip-renderer[selected]'));
   const message = clean(unique('ytmusic-message-renderer, .empty-queue'));
-  return {source, tuning, save: saveQueueMenu(panel)?.token, autoplay: autoplay === 'true' || autoplay === 'false' ? autoplay : '',
+  const chips = queueChips(panel).map(({title, token, on}) => ({title, token, on}));
+  return {source, tuning, chips: chips.length ? chips : undefined, save: saveQueueMenu(panel)?.token, autoplay: autoplay === 'true' || autoplay === 'false' ? autoplay : '',
     empty: /^(?:no items in (?:the |your )?queue|(?:your )?queue is empty)[.!]?$/i.test(message)};
 }
 
@@ -813,6 +1107,14 @@ startAgent(definePageModule({
     browseDocument: value(() => { principal(); return documentKey; }),
     playerDocument: value(() => documentKey),
     catalog: feed({ max: 100 }),
+    // What the site shows everyone. It is published only while nobody is signed in.
+    guestCatalog: feed({ max: 100 }),
+    popup: feed({ max: 100, keyed: true, load(key, signal, dest) {
+      watchPopup(key, signal, rows => dest.publish(rows.map((value, i) => ({key: String(i), value})), {complete: true}));
+    }}),
+    playerPopup: feed({ max: 100, keyed: true, load(key, signal, dest) {
+      watchPopup(key, signal, rows => dest.publish(rows.map((value, i) => ({key: String(i), value})), {complete: true}));
+    }}),
     playback: feed({ max: 1 }),
     queue: feed({ max: queueSize }),
     panel: feed({
@@ -876,6 +1178,29 @@ startAgent(definePageModule({
       choices[0].click();
       return true;
     },
+    popup: (args, doc) => pressPopup(args, doc),
+    playerPopup: (args, doc) => !doc.hidden && pressPopup(args, doc),
+    // Presses a page header switch or opens one of the page's drop-downs. The
+    // caller names the state it saw, so a stale page never flips it back.
+    pagePress: (args, doc) => {
+      const route = location.pathname + location.search;
+      const owner = principal();
+      if (!owner || args.document !== documentKey || args.route !== route || batchScope !== owner + ':' + route || !args.token) return false;
+      const header = pageHeader(doc);
+      const flip = header && headerSwitches(header).find(item => item.value.token === args.token);
+      if (flip) {
+        if (flip.value.title !== args.title || flip.value.on !== args.on) return false;
+        switches.delete(flip.button);
+        flip.button.click();
+        scheduleCatalog();
+        return true;
+      }
+      const chooser = pageChoosers(doc).find(item => item.token === args.token && item.title === args.title);
+      if (!chooser) return false;
+      switches.delete(chooser.button);
+      chooser.button.click();
+      return true;
+    },
     openPlaylistDialog: (args, doc) => {
       const owner = principal();
       const route = location.pathname + location.search;
@@ -928,7 +1253,7 @@ startAgent(definePageModule({
       const owner = principal();
       const route = location.pathname + location.search;
       if (!owner || args.document !== documentKey || batchScope !== owner + ':' + route) return false;
-      if (location.pathname === '/') {
+      if (location.pathname === '/' || location.pathname === '/search') {
         for (const chip of doc.querySelectorAll<HTMLElement>(homeChips)) {
           const button = chip.querySelector<HTMLElement>('button,[role="button"],a') ?? chip;
           if (filters.get(button) !== args.token || !args.token || clean(button) !== args.title ||
@@ -981,6 +1306,31 @@ startAgent(definePageModule({
           return !doc.hidden && (links.length === 0 ? matchesWatch(location.href, id) :
             links.length === 1 && matchesWatch(links[0].href, id));
         }
+        case 'rate': {
+          const rating = ratingButtons(doc, id);
+          if (!rating || rating.value !== args.from || doc.hidden) return false;
+          const button = args.menu === 'like' ? rating.like : args.menu === 'dislike' ? rating.dislike : undefined;
+          if (!button) return false;
+          button.click();
+          break;
+        }
+        case 'stage':
+          return media instanceof HTMLVideoElement && stage(media, args.menu === 'on');
+        case 'autoplay': {
+          const panel = selectedPanel(doc, 'Up next');
+          const flip = panel && queueSwitch(panel);
+          if (!flip || flip.getAttribute('aria-checked') !== args.from) return false;
+          flip.click();
+          break;
+        }
+        case 'tune': {
+          const panel = selectedPanel(doc, 'Up next');
+          const chip = panel && queueChips(panel).find(item => item.token === args.token);
+          if (!chip || chip.title !== args.menu) return false;
+          switches.delete(chip.node);
+          (chip.node.querySelector<HTMLElement>('a,button') ?? chip.node).click();
+          break;
+        }
         case 'videoMenu':
           return !doc.hidden && openMenu(videoMenu(doc, media), args.menu);
         case 'songMenu':
@@ -1021,7 +1371,7 @@ startAgent(definePageModule({
           break;
         }
         case 'speed': {
-          if (![0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].includes(args.rate)) return false;
+          if (![0.5, 0.75, 0.8, 1, 1.2, 1.25, 1.5, 1.75, 2].includes(args.rate)) return false;
           const buttons = available(doc);
           if (!buttons.has('rewind') && !buttons.has('forward')) return false;
           media.playbackRate = args.rate;
@@ -1161,10 +1511,10 @@ startAgent(definePageModule({
         repeat: buttons.get('repeat')?.getAttribute('aria-label') ?? '',
         shuffle: buttons.get('shuffle')?.getAttribute('aria-label') ?? '',
         tabs: Array.from(playerTabs(doc).keys()), volume: Math.round(media.volume * 100), muted: media.muted,
-        speed: media.playbackRate,
+        links: bar ? headerLinks(bar) : undefined, speed: media.playbackRate,
         videoWidth: media instanceof HTMLVideoElement ? media.videoWidth : 0,
         videoHeight: media instanceof HTMLVideoElement ? media.videoHeight : 0,
-        buffering: !media.paused && media.readyState < 3, id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
+        buffering: !media.paused && media.readyState < 3, id, ahead: bufferedAhead(media), title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
         playing: !media.paused && !media.ended, position: Math.floor(media.currentTime || 0),
         duration: Number.isFinite(media.duration) ? Math.floor(media.duration) : 0, ad: false };
       const next = JSON.stringify(info);
@@ -1184,11 +1534,17 @@ startAgent(definePageModule({
     for (const event of ['volumechange','ratechange','waiting','stalled','emptied','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
     let timer = 0;
     let last = '';
+    let lastGuest = '';
     const schedule = () => {
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
         if (lastState || activeItem(doc)) state();
+        if (principal() === false && location.pathname !== '/watch') {
+          const rows = catalog(doc);
+          const data = JSON.stringify(rows);
+          if (rows.length && data !== lastGuest) { lastGuest = data; page.feed('guestCatalog').publish(rows, {complete: true}); }
+        } else if (lastGuest && principal()) { lastGuest = ''; page.feed('guestCatalog').publish([], {complete: true}); }
         if (!principal()) { last = ''; entriesByRow = new WeakMap(); return; }
         if (location.pathname === '/watch') return;
         const rows = catalog(doc);

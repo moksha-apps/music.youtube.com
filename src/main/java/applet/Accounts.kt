@@ -1,0 +1,76 @@
+package applet
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+/** One sign-in on this phone. Names stay on the site, so each account goes by its number here. */
+@Immutable internal data class Account(val handle: String, val slot: Int, val current: Boolean, val waiting: Boolean) {
+    val name get() = "Account ${slot + 1}"
+    val state get() = when { waiting -> "Not signed in yet"; current -> "In use"; else -> "Signed in on this phone" }
+}
+
+@Composable private fun AccountRow(account: Account, detail: String, end: @Composable () -> Unit, press: () -> Unit) = Column {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = press).heightIn(min = 60.dp).padding(start = Gutter, end = 8.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).background(fog, CircleShape).border(1.dp, line, CircleShape), Alignment.Center) {
+            Label("${account.slot + 1}", size = 14, weight = FontWeight.Bold, color = if (account.current) accent else soft)
+        }
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Label(account.name, weight = FontWeight.Medium, lines = 1)
+            Label(detail, size = 13, color = muted, lines = 2)
+        }
+        end()
+    }
+    Divider()
+}
+
+/** The quick switcher behind the picture in every top bar. */
+@Composable internal fun SwitcherSheet(accounts: List<Account>, signedIn: Boolean, pick: (Account) -> Unit, add: () -> Unit, manage: () -> Unit, channels: () -> Unit, settings: () -> Unit) {
+    SheetTitle("Accounts")
+    accounts.forEach { account ->
+        AccountRow(account, account.state, { if (account.current) Box(Modifier.size(44.dp), Alignment.Center) { Mark(Symbol.Check, accent, 20) } }) { pick(account) }
+    }
+    SheetRow("Add another account", Symbol.Plus, press = add)
+    if (signedIn) SheetRow("Switch channel", Symbol.Switch, value = "Opens page", press = channels)
+    SheetRow("Manage accounts", Symbol.People, press = manage)
+    SheetRow("Settings", Symbol.Settings, press = settings)
+    SheetNote("Each account keeps its own sign-in and settings inside the YouTube Music applet.")
+}
+
+/** Everything about the accounts on this phone, in the order the switcher lists them. */
+@Composable internal fun AccountsPage(accounts: List<Account>, note: String, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, reorder: (Account, Int) -> Unit) =
+    Column(Modifier.fillMaxSize()) {
+        PageBar("Accounts", back)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item("top") { Eyebrow("On this phone", Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp)) }
+            itemsIndexed(accounts, { _, it -> it.handle }) { index, account ->
+                Box(Modifier.animateItem()) {
+                    AccountRow(account, account.state, {
+                        Row {
+                            if (index > 0) Tool(Symbol.Rise, "Move ${account.name} up", tint = muted) { reorder(account, index - 1) }
+                            Tool(Symbol.More, "Options for ${account.name}", tint = muted) { options(account) }
+                        }
+                    }) { options(account) }
+                }
+            }
+            item("add") { SheetRow("Add another account", Symbol.Plus, press = add) }
+            if (note.isNotEmpty()) item("note") { SheetNote(note) }
+            item("foot") { SheetNote("Each account keeps its own Google sign-in. Removing one here never changes the account itself.") }
+        }
+    }
+
+@Composable internal fun AccountSheet(account: Account, use: () -> Unit, google: () -> Unit, remove: () -> Unit) {
+    SheetTitle(account.name, account.state)
+    if (!account.current) SheetRow("Use this account", Symbol.Switch, press = use)
+    else if (account.waiting) SheetRow("Finish sign-in", Symbol.Person, value = "Opens page", press = google)
+    else SheetRow("Google account and channels", Symbol.Site, value = "Opens page", press = google)
+    if (account.current) SheetRow("Remove from this phone", Symbol.Trash, danger = true, press = remove)
+    else SheetNote("Switch to this account to remove it from this phone.")
+}

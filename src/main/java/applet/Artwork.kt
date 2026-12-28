@@ -82,6 +82,10 @@ class Artwork {
             } finally { http.disconnect() }
         }
 
+    /** The large cover, for a picture the person asked to save. */
+    internal suspend fun picture(address: String): Bitmap? =
+        try { load(address, "1024:$address", 1024) } catch (_: java.io.IOException) { null }
+
     @Composable fun Cover(address: String, geometry: Modifier = Modifier.size(54.dp), expanded: Boolean = false) {
         val edge = if (expanded) with(androidx.compose.ui.platform.LocalDensity.current) {
             360.dp.roundToPx().coerceIn(512, 1024)
@@ -94,10 +98,11 @@ class Artwork {
                 }
             }
         }
-        Box(geometry.clip(RoundedCornerShape(Corner)).background(surface), Alignment.Center) {
-            val cover = bitmap
-            if (cover == null) Label("♪", size = 24, color = accent)
-            else Image(cover.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Box(geometry.clip(RoundedCornerShape(Corner)).background(fog), Alignment.Center) {
+            // The picture fades over its placeholder, so a late cover never pops.
+            androidx.compose.animation.Crossfade(bitmap, animationSpec = Motion.quick(), label = "cover") { cover ->
+                if (cover != null) Image(cover.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
         }
     }
 }

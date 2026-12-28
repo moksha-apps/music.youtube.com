@@ -1,52 +1,63 @@
 package applet
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
-@Composable
-internal fun Modifier.pullRefresh(path: String, refresh: () -> Unit): Modifier {
-    val threshold = with(LocalDensity.current) { 84.dp.toPx() }
-    val reload by rememberUpdatedState(refresh)
-    var distance by remember(path) { mutableFloatStateOf(0f) }
-    val connection = remember(path, threshold) {
+/** Pulling past the top draws three bars that grow with the finger. Letting go beyond the mark asks for new picks. */
+@Composable internal fun Pull(refresh: () -> Unit, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    val scope = rememberCoroutineScope()
+    val pulled = remember { Animatable(0f) }
+    val mark = with(LocalDensity.current) { 72.dp.toPx() }
+    val touch = LocalHapticFeedback.current
+    val run by rememberUpdatedState(refresh)
+    val nested = remember(mark) {
         object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || distance <= 0 || available.y >= 0) return Offset.Zero
-                val consumed = available.y.coerceAtLeast(-distance)
-                distance += consumed
-                return Offset(0f, consumed)
+            fun move(delta: Float) {
+                val next = (pulled.value + delta * .5f).coerceIn(0f, mark * 1.6f)
+                if (pulled.value < mark && next >= mark) touch.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                scope.launch { pulled.snapTo(next) }
             }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || available.y <= 0) return Offset.Zero
-                distance = (distance + available.y).coerceAtMost(threshold * 1.5f)
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y >= 0 || pulled.value == 0f) return Offset.Zero
+                move(available.y * 2)
                 return Offset(0f, available.y)
             }
-
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (available.y <= 0 || source != NestedScrollSource.UserInput) return Offset.Zero
+                move(available.y)
+                return Offset(0f, available.y)
+            }
             override suspend fun onPreFling(available: Velocity): Velocity {
-                val armed = distance >= threshold
-                distance = 0f
-                if (armed) reload()
-                return Velocity.Zero
+                if (pulled.value == 0f) return Velocity.Zero
+                if (pulled.value >= mark) run()
+                pulled.animateTo(0f, Motion.settle(), available.y.coerceAtMost(0f))
+                return available
             }
         }
     }
-    val state by remember(path, threshold) {
-        derivedStateOf { when {
-            distance >= threshold -> "Release to refresh"
-            distance > threshold / 4 -> "Pull to refresh"
-            else -> ""
-        } }
+    Box(modifier.nestedScroll(nested)) {
+        val tint = accent
+        Box(Modifier.fillMaxSize().graphicsLayer { translationY = pulled.value * .6f }, content = content)
+        Canvas(Modifier.align(Alignment.TopCenter).padding(top = 10.dp).size(24.dp).graphicsLayer {
+            alpha = (pulled.value / mark).coerceIn(0f, 1f)
+        }) {
+            val share = (pulled.value / mark).coerceIn(0f, 1f)
+            for (bar in 0..2) {
+                val high = size.height * (.25f + .75f * share * (if (bar == 1) 1f else .7f))
+                drawRect(tint, Offset(bar * size.width * .38f, (size.height - high) / 2), androidx.compose.ui.geometry.Size(size.width * .2f, high))
+            }
+        }
     }
-    if (state.isNotEmpty()) Label(state, Modifier.fillMaxWidth().padding(Gutter), color = accent)
-    return nestedScroll(connection)
 }
