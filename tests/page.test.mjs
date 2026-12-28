@@ -729,3 +729,73 @@ test('playlist options stay distinct from the first track menu', async () => {
   assert.equal(button.clicks, 1);
   assert.equal(item.clicks, 0);
 });
+
+test('the player reports only an exact current rating and never clicks either button', async () => {
+  const page = await fixture(playerPath);
+  page.doc.media = {paused:true};
+  const visible = { getClientRects: () => [1], closest: () => null };
+  const link = {...visible, href:'https://music.youtube.com' + playerPath};
+  const bar = {querySelectorAll: () => [link]};
+  let clicks = 0;
+  const button = label => ({
+    ...visible, pressed:'false', click() { clicks++; },
+    getAttribute(key) { return key === 'aria-label' ? label : this.pressed; },
+  });
+  const like = button('Like this song'), dislike = button('Dislike');
+  const buttons = [like,dislike];
+  const group = {...visible, closest: key => key === 'ytmusic-player-bar' ? bar : null,
+    querySelectorAll: () => buttons};
+  const all = page.doc.querySelectorAll.bind(page.doc);
+  page.doc.querySelectorAll = s => s.endsWith('ytmusic-like-button-renderer') ? [group] : all(s);
+  function rating() {
+    page.events.get('pause')();
+    return page.publications.get('playback')[0].value.rating;
+  }
+  assert.equal(rating(), 'none');
+  like.pressed = 'true';
+  assert.equal(rating(), 'liked');
+  dislike.pressed = 'true';
+  assert.equal(rating(), undefined);
+  like.pressed = 'false';
+  assert.equal(rating(), 'disliked');
+  like.hidden = true;
+  assert.equal(rating(), undefined);
+  like.hidden = false;
+  buttons.push(button('Dislike'));
+  assert.equal(rating(), undefined);
+  buttons.pop();
+  link.href += '&v=BBBBBBBBBBB';
+  assert.equal(rating(), undefined);
+  link.href = 'https://music.youtube.com/watch?v=BBBBBBBBBBB';
+  assert.equal(rating(), undefined);
+  link.href = 'https://music.youtube.com' + playerPath;
+  page.doc.media.error = {code:2};
+  assert.equal(rating(), undefined);
+  assert.equal(clicks, 0);
+});
+
+test('sharing checks the live watch identity and rejects ads, errors and stale documents', async () => {
+  const page = await fixture(playerPath);
+  page.doc.media = {paused:true};
+  const verify = () => page.act('transport', {id:track,action:'checkItem'});
+  assert.equal(await verify(), true);
+  page.doc.ad = {};
+  assert.equal(await verify(), false);
+  page.doc.ad = undefined;
+  page.doc.hidden = true;
+  assert.equal(await verify(), false);
+  page.doc.hidden = false;
+  const all = page.doc.querySelectorAll.bind(page.doc);
+  const link = {href:'https://music.youtube.com/watch?v=BBBBBBBBBBB'};
+  page.doc.querySelectorAll = s => s.includes('ytp-title-link') ? [link] : all(s);
+  assert.equal(await verify(), false);
+  link.href = 'https://music.youtube.com' + playerPath + '&v=' + track;
+  assert.equal(await verify(), false);
+  link.href = 'https://music.youtube.com' + playerPath + '&list=test';
+  assert.equal(await verify(), true);
+  page.doc.media.error = {code:2};
+  assert.equal(await verify(), false);
+  page.doc.media.error = null;
+  page.config.LOGGED_IN = false;
+  assert.equal(await verify(), false);
+});

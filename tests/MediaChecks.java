@@ -1,5 +1,6 @@
 import applet.MediaButtonsKt;
 import applet.Track;
+import applet.TransportKt;
 import java.util.List;
 import java.util.Set;
 
@@ -41,6 +42,12 @@ class MediaChecks {
         expect(MediaButtonsKt.episodeJump(last, "forward") == 60L);
         expect(MediaButtonsKt.episodeJump(last, "next") == null);
         expect(MediaButtonsKt.episodeJump(item("a", 0, song, true, false, false, false), "forward") == null);
-        System.out.println("Playback button and episode seek checks passed");
+        String id = "ABCDEFGHIJK";
+        expect(TransportKt.shareLink(item(id, 0, song, true, false, false, false))
+                .equals("https://music.youtube.com/watch?v=" + id));
+        expect(TransportKt.shareLink(item(id + "&list=private", 0, song, true, false, false, false)) == null);
+        expect(TransportKt.shareLink(item(id, 0, song, true, false, true, false)) == null);
+        expect(TransportKt.shareLink(item(id, 0, song, true, false, false, true)) == null);
+        System.out.println("Playback button, episode seek and item link checks passed");
     }
 }

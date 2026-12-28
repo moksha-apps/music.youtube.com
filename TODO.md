@@ -22,11 +22,13 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Verify the site’s Home filters and mood directory. Check a changed button, selection, repeated tap and return from a mood.
 - [ ] Listen to a mix.
 - [ ] Line up a song.
-- [ ] Verify feedback in the item menu on the website. Before adding native like and dislike, confirm the selected state on the service and recover an interrupted write without sending it twice.
+- [x] ✅ The player reads ratings only from a matching watch link and a unique pair of visible Like and Dislike controls. Synthetic checks reject conflicting states and stale items.
+- [ ] Check rating visibility and the website player on a signed-in account. Leave changes on the website until independent confirmation and interrupted-write recovery are available.
 - [ ] Pin to Listen again.
 - [ ] Verify that long press and overflow open the selected occurrence’s website menu. Check stale rows, hidden controls and the playback warning.
 - [ ] Save a song to a playlist.
-- [ ] Check the share preview for songs, channels, episodes, mixes and playlists. Exclude tracking data and avoid sending.
+- [x] ✅ Sharing the current item checks both owners and the live player. The link contains only the watch ID. Host checks cover ads, failures, stale items and extra parameters.
+- [ ] Check the share preview for the current item, channels, episodes, mixes and playlists on a phone. Dismiss without sending.
 - [ ] Find something you played before.
 - [ ] Remove one song from history.
 - [ ] Pause or clear history.

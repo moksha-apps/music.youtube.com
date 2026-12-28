@@ -32,12 +32,19 @@ data class Track(val id: String, val title: String, val artist: String, val play
     val pauseOnly get() = failed || ad || id.isBlank()
 }
 
+private val watchKey = Regex("[A-Za-z0-9_-]{11}")
+
+internal fun Track.shareLink(): String? =
+    if (!pauseOnly && watchKey.matches(id)) "https://music.youtube.com/watch?v=$id" else null
+
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
                 private val cancelStart: () -> Unit,
                 private val restoreSound: suspend () -> Boolean,
                 private val currentOwner: () -> String?) {
     var track by mutableStateOf<Track?>(null)
+        private set
+    internal var rating by mutableStateOf("")
         private set
     var error by mutableStateOf("")
         private set
@@ -142,6 +149,7 @@ class Transport(private val context: Context, private val browser: Session,
         watch?.cancel()
         watch = null
         owner = null
+        rating = ""
         track = null
         releaseMedia()
     }
@@ -216,6 +224,7 @@ class Transport(private val context: Context, private val browser: Session,
                                     Advertisement(promo.optString("sponsor"), promo.optString("sequence"),
                                         promo.optString("countdown"), promo.optString("token"))
                                 }, data.optBoolean("failed"), data.optString("videoMenu"), data.optString("songMenu"))
+                            rating = if (next.pauseOnly) "" else data.optString("rating")
                             if (next != track) update(next, token)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
@@ -229,9 +238,12 @@ class Transport(private val context: Context, private val browser: Session,
     internal suspend fun canShare(id: String): Boolean {
         val expected = owner ?: return false
         val token = generation
+        fun current() = currentOwner() == expected && generation == token && track?.id == id && track?.pauseOnly == false
         return try {
-            browser.accountScope("main") == expected && browser.accountScope("player") == expected &&
-                currentOwner() == expected && generation == token && track?.id == id && track?.pauseOnly == false
+            val args = JSONObject().put("action", "checkItem").put("id", id)
+            current() && browser.accountScope("main") == expected && current() &&
+                browser.accountScope("player") == expected && current() &&
+                browser.control("player", "transport", args, Arguments) { it == "true" } && current()
         } catch (_: ClientFailure) { false }
     }
 

@@ -1,5 +1,11 @@
 package applet
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -89,6 +95,20 @@ fun PlaybackOptions(track: Track, player: Transport, close: () -> Unit, openPlay
         if (track.repeatLabel.isNotBlank()) Action(track.repeatLabel, Modifier.fillMaxWidth()) {
             player.command("repeat")
         }
+        track.shareLink()?.let { link ->
+            key(track.id) { SharePlayingItem(track.id, link, player) }
+        }
+        val feedback = when (player.rating) {
+            "liked" -> "Liked"
+            "disliked" -> "Disliked"
+            "none" -> "No rating"
+            else -> null
+        }
+        if (feedback != null) {
+            Label("$feedback on YouTube Music", weight = FontWeight.SemiBold)
+            Label("Changing your rating can also affect YouTube.", color = muted, size = 13)
+            Action("Rate on website", Modifier.fillMaxWidth(), action = openPlayer)
+        }
         if (track.videoMenu.isNotBlank()) Action("Quality and captions on website", Modifier.fillMaxWidth()) {
             player.command("videoMenu", menu = track.videoMenu, onAccepted = openPlayer)
         }
@@ -106,4 +126,37 @@ fun PlaybackOptions(track: Track, player: Transport, close: () -> Unit, openPlay
         if (player.error.isNotBlank()) Label(player.error, color = accent)
         Action("Website player", Modifier.fillMaxWidth(), tone = Tone.PLAIN, action = openPlayer)
     }
+}
+
+@Composable
+private fun SharePlayingItem(id: String, link: String, player: Transport) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val view = LocalView.current
+    var checking by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    Action("Share current item…", Modifier.fillMaxWidth(), enabled = !checking) {
+        if (checking) return@Action
+        checking = true
+        notice = ""
+        scope.launch {
+            try {
+                val verified = player.canShare(id)
+                ensureActive()
+                if (!verified || !view.hasWindowFocus()) {
+                    notice = "Could not verify this item. Check the player."
+                    return@launch
+                }
+                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
+                context.startActivity(Intent.createChooser(intent, "Share music link"))
+            } catch (_: ActivityNotFoundException) {
+                notice = "No sharing app available."
+            } catch (_: SecurityException) {
+                notice = "Sharing is blocked on this device."
+            } finally {
+                checking = false
+            }
+        }
+    }
+    if (notice.isNotBlank()) Label(notice, color = muted, size = 13)
 }

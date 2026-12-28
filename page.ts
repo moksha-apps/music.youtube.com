@@ -595,6 +595,39 @@ function videoMenu(doc: Document, media: HTMLMediaElement) {
   return menuLauncher(player, 'button.ytp-settings-button', /^(?:settings|player settings|quality)$/i);
 }
 
+function matchesWatch(address: string, id: string) {
+  try {
+    const url = new URL(address);
+    const keys = url.searchParams.getAll('v');
+    return url.origin === origin && !url.username && !url.password && url.pathname === '/watch' &&
+      keys.length === 1 && keys[0] === id;
+  } catch { return false; }
+}
+
+// A title can be repeated. Show a rating only if the player bar itself
+// identifies this item and both controls expose unambiguous pressed states.
+function playerRating(doc: Document, id: string) {
+  const visible = (node: HTMLElement) => visibleControl(node) && !node.closest('[aria-hidden=true],[inert]');
+  const groups = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-player-bar ytmusic-like-button-renderer')).filter(visible);
+  if (groups.length !== 1) return;
+  const group = groups[0];
+  const bar = group.closest('ytmusic-player-bar');
+  if (!bar) return;
+  const links = Array.from(bar.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')).filter(visible);
+  if (!links.length || !links.every(link => matchesWatch(link.href, id))) return;
+  const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')).filter(visible);
+  function pressed(label: RegExp) {
+    const matches = buttons.filter(button => label.test((button.getAttribute('aria-label') || '').trim()));
+    if (matches.length !== 1) return;
+    const value = matches[0].getAttribute('aria-pressed');
+    if (value === 'true' || value === 'false') return value === 'true';
+  }
+  const liked = pressed(/^(?:remove )?like(?: this (?:song|video|episode))?$/i);
+  const disliked = pressed(/^(?:remove )?dislike(?: this (?:song|video|episode))?$/i);
+  if (liked === undefined || disliked === undefined || liked && disliked) return;
+  return liked ? 'liked' : disliked ? 'disliked' : 'none';
+}
+
 function songMenu(doc: Document) {
   return menuLauncher(doc, 'ytmusic-player-bar ytmusic-menu-renderer button',
     /^(?:action menu|more actions|more options)$/i);
@@ -882,6 +915,11 @@ startAgent(definePageModule({
           if (!media.paused) return true;
           return playMedia(doc, media, id);
         }
+        case 'checkItem': {
+          const links = doc.querySelectorAll<HTMLAnchorElement>('ytmusic-player a.ytp-title-link[href]');
+          return !doc.hidden && (links.length === 0 ? matchesWatch(location.href, id) :
+            links.length === 1 && matchesWatch(links[0].href, id));
+        }
         case 'videoMenu':
           return !doc.hidden && openMenu(videoMenu(doc, media), args.menu);
         case 'songMenu':
@@ -1057,6 +1095,7 @@ startAgent(definePageModule({
       lastCover = image;
       const info = { controls: Array.from(buttons.keys()), mode,
         videoMenu: videoMenu(doc, media)?.token, songMenu: songMenu(doc)?.token,
+        rating: playerRating(doc, id),
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
         repeat: buttons.get('repeat')?.getAttribute('aria-label') ?? '',
         shuffle: buttons.get('shuffle')?.getAttribute('aria-label') ?? '',
