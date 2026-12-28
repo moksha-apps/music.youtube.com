@@ -33,7 +33,8 @@ internal enum class Symbol(val outline: String, val fill: Boolean = false) {
     Playing("M5 10V17 M10 5V20 M15 8V16 M20 11V19"),
     RepeatOne("M4 11V9Q4 6 7 6H20L17 3 M20 6L17 9 M20 13V15Q20 18 17 18H4L7 21 M4 18L7 15 M10.5 11L12.5 9.5V14.5"),
     Repeat("M4 11V9Q4 6 7 6H20L17 3 M20 6L17 9 M20 13V15Q20 18 17 18H4L7 21 M4 18L7 15"),
-    Site("M12 5H4V20H19V12 M14 3H21V10 M21 3L11 13")
+    Site("M12 5H4V20H19V12 M14 3H21V10 M21 3L11 13"),
+    Clock("M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12 M12 7V12L15.5 14")
 }
 
 @Composable internal fun Mark(symbol: Symbol, color: Color = ink, side: Int = 24) {

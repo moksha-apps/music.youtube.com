@@ -9,7 +9,11 @@ import androidx.compose.foundation.text.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,22 +64,18 @@ internal fun ColumnScope.SearchPanel(
         if (memory.voiceNotice.isNotBlank()) item { Label(memory.voiceNotice, color = accent) }
         if (memory.recent.isNotEmpty()) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Recent in this session", Modifier.weight(1f), weight = FontWeight.Bold)
+                Row(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Eyebrow("Recent in this session", Modifier.weight(1f))
                     Action("Clear", tone = Tone.PLAIN) { memory.recent = emptyList(); memory.phrase = "" }
                 }
             }
             items(memory.recent.filter { it.contains(query, true) }, key = { it }) { phrase ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label(phrase, Modifier.weight(1f).clickable(role = Role.Button) {
-                        memory.phrase = phrase
-                        submit()
-                    }.heightIn(min = 48.dp).padding(vertical = 12.dp))
-                    Tool(Symbol.Close, "Forget $phrase") {
+                RecentRow(phrase,
+                    search = { memory.phrase = phrase; submit() },
+                    forget = {
                         memory.recent = memory.recent - phrase
                         if (query.equals(phrase, true)) memory.phrase = ""
-                    }
-                }
+                    })
             }
         }
         if (suggestions.isNotEmpty()) {
@@ -84,9 +84,12 @@ internal fun ColumnScope.SearchPanel(
                 Action(title, Modifier.fillMaxWidth(), Tone.PLAIN) { memory.phrase = title; submit() }
             }
         }
-        item { Label("Browse", Modifier.padding(vertical = 12.dp), 18, weight = FontWeight.Bold) }
-        items(discovery) { (title, path) ->
-            Action(title, Modifier.fillMaxWidth().padding(vertical = 3.dp)) { browse(path) }
+        item { Label("Browse", Modifier.padding(top = 16.dp, bottom = 10.dp), 18, weight = FontWeight.Bold) }
+        items(discovery.chunked(2)) { pair ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { (title, path) -> Destination(path, title, Modifier.weight(1f)) { browse(path) } }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
         }
     }
 }
@@ -117,16 +120,77 @@ internal fun GuestBrowser(open: (String) -> Unit, close: () -> Unit) {
         Action("Go", tone = Tone.MAIN, enabled = query.isNotBlank()) { search() }
     }
     Action("Open YouTube Music", Modifier.fillMaxWidth()) { open("/") }
-    Group("Discover") {
-        val picks = discovery.filterNot { it.second == "/history" }
-        picks.forEachIndexed { index, (label, route) ->
-            if (index > 0) Divider()
-            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(route) }.heightIn(min = 52.dp)
-                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Label(label, Modifier.weight(1f), weight = FontWeight.Medium)
-                Mark(Symbol.Site, muted, 18)
-            }
+    Label("Discover", Modifier.padding(top = 4.dp, bottom = 2.dp), 18, weight = FontWeight.Bold)
+    discovery.filterNot { it.second == "/history" }.chunked(2).forEach { pair ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            pair.forEach { (label, route) -> Destination(route, label, Modifier.weight(1f)) { open(route) } }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
     }
     Action("Back to profiles", Modifier.fillMaxWidth(), Tone.PLAIN, action = close)
 }
+
+/** A session search the visitor ran before: a clock, the phrase to run it again, and a way to forget it. */
+@Composable
+private fun RecentRow(phrase: String, search: () -> Unit, forget: () -> Unit) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(Corner)).clickable(role = Role.Button, onClick = search)
+                .heightIn(min = 52.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Mark(Symbol.Clock, muted, 20)
+                Label(phrase, Modifier.weight(1f).padding(start = 14.dp), lines = 1)
+            }
+            Tool(Symbol.Close, "Forget $phrase", tint = muted, press = forget)
+        }
+        Divider()
+    }
+}
+
+/** A warm, handcrafted browse tile — native-drawn cover art with a destination label. No real artwork
+ *  ships in the app, so these stand in as recognisable, decorative entries to each site section. */
+@Composable
+private fun Destination(route: String, label: String, modifier: Modifier = Modifier, open: () -> Unit) {
+    val cover = covers[route] ?: covers.getValue("/charts")
+    Box(modifier.aspectRatio(2.05f).clip(RoundedCornerShape(Corner))
+        .clickable(role = Role.Button, onClick = open)) {
+        Canvas(Modifier.matchParentSize().clipToBounds()) {
+            val w = size.width; val h = size.height
+            drawRect(Brush.verticalGradient(0f to cover.first(), 1f to cover.last()))
+            if (route == "/podcasts" || route == "/history") {
+                // Stacked warm waves — a sound-like motion for listening sections.
+                cover.forEachIndexed { i, band ->
+                    val y = h * (0.1f + i * 0.2f)
+                    val amp = h * 0.16f
+                    val path = Path().apply {
+                        moveTo(0f, y)
+                        cubicTo(w * .3f, y - amp, w * .52f, y + amp, w * .74f, y)
+                        cubicTo(w * .88f, y - amp * .7f, w * .96f, y - amp, w, y - amp * .4f)
+                        lineTo(w, h); lineTo(0f, h); close()
+                    }
+                    drawPath(path, band)
+                }
+            } else {
+                // Horizontal bands behind a soft orbit — the applet's welcome motif, shrunk to a tile.
+                val n = cover.size
+                cover.forEachIndexed { i, band ->
+                    drawRect(band, topLeft = Offset(0f, h * i / n), size = Size(w, h / n + 1f))
+                }
+                drawCircle(Color.White.copy(alpha = .18f), radius = h * .62f, center = Offset(w * .62f, h * .46f))
+                drawCircle(Color(0x33140b08), radius = h * .62f, center = Offset(w * .62f, h * .46f), style = Stroke(width = h * .02f))
+            }
+            // A soft floor so the white label reads over any band.
+            drawRect(Brush.verticalGradient(.42f to Color.Transparent, 1f to Color(0x9e140b08)))
+        }
+        Label(label, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 6.dp),
+            15, Color.White, FontWeight.Bold, lines = 2)
+    }
+}
+
+// Handcrafted warm cover palettes, one per browse destination. Band order runs top to bottom.
+private val covers = mapOf(
+    "/charts" to listOf(Color(0xff8a5324), Color(0xffb5672e), Color(0xff5a1530), Color(0xffc9824a), Color(0xff7a3b1e)),
+    "/new_releases" to listOf(Color(0xffa9825e), Color(0xffd8b58c), Color(0xffeedcc2), Color(0xffc49a72), Color(0xff8a5f3e)),
+    "/moods_and_genres" to listOf(Color(0xff8f6a1c), Color(0xffb98a2e), Color(0xffd7b45e), Color(0xffa5722f), Color(0xff5c3a16)),
+    "/podcasts" to listOf(Color(0xff7a2420), Color(0xffb14a26), Color(0xffd77a34), Color(0xff8e2f52), Color(0xffc0592a)),
+    "/history" to listOf(Color(0xff4e2c3a), Color(0xff86504e), Color(0xffb57a5e), Color(0xff6a3540), Color(0xffa96a52)),
+)
