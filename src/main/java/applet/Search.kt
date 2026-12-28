@@ -178,10 +178,14 @@ private fun Destination(route: String, label: String, modifier: Modifier = Modif
                 drawCircle(Color.White.copy(alpha = .18f), radius = h * .62f, center = Offset(w * .62f, h * .46f))
                 drawCircle(Color(0x33140b08), radius = h * .62f, center = Offset(w * .62f, h * .46f), style = Stroke(width = h * .02f))
             }
-            // A soft floor so the white label reads over any band.
-            drawRect(Brush.verticalGradient(.42f to Color.Transparent, 1f to Color(0x9e140b08)))
+            // A gentle floor grounds the art; the label carries its own scrim for contrast.
+            drawRect(Brush.verticalGradient(.5f to Color.Transparent, 1f to Color(0x66140b08)))
         }
-        Label(label, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 6.dp),
+        // The label sits on its own dark scrim so white type clears 4.5:1 over even the lightest
+        // band, at any font scale or wrap — the tile is a fixed height, so a floor alone cannot.
+        Label(label, Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(Corner))
+            .background(Brush.verticalGradient(listOf(Color(0x9e140b08), Color(0xdb140b08))))
+            .padding(horizontal = 9.dp, vertical = 5.dp),
             15, Color.White, FontWeight.Bold, lines = 2)
     }
 }
