@@ -14,11 +14,13 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 2. Home and listening history
 
 - [ ] Play something from Home.
+- [ ] Verify pull to refresh, cancelling a short pull and Back during a reload.
 - [ ] Browse by mood.
 - [ ] Listen to a mix.
 - [ ] Line up a song.
 - [ ] Like or dislike a song.
 - [ ] Pin to Listen again.
+- [ ] Verify that long press and overflow open the selected occurrence’s website menu. Check stale rows, hidden controls and the playback warning.
 - [ ] Save a song to a playlist.
 - [ ] Share.
 - [ ] Find something you played before.
@@ -37,9 +39,9 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 4. Finding music
 
 - [ ] Search for music.
-- [ ] Search only your library.
-- [ ] Search by voice.
-- [ ] Tidy recent searches.
+- [ ] ⚠️ Search all library pages. The current search covers only loaded entries on the selected library page.
+- [ ] Verify Android speech recognition, cancellation and unavailable recognition. Confirm the result appears for review after renewed profile proof.
+- [ ] Verify deleting a single recent search and clearing this session. Website history stays separate.
 
 ## 5. Now playing
 
@@ -67,12 +69,12 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 7. Library and offline listening
 
-- [ ] Find something in your library.
+- [ ] Verify collection changes, grid, list and page order when switching tabs. Check isolation on profile change.
 - [ ] Create a playlist.
 - [ ] Add songs to a playlist.
 - [ ] Edit a playlist.
 - [ ] Remove or move one song.
-- [ ] Sort or search inside a playlist.
+- [ ] Verify title sorting and search within the loaded playlist page. Exclude suggestions from search and leave the saved order intact.
 - [ ] Work on a playlist together.
 - [ ] Act on a whole playlist.
 - [ ] Delete a playlist.
@@ -93,7 +95,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## Interaction details
 
-- [ ] Expose recent queries and browse shortcuts before the keyboard.
+- [ ] Check that the Search tab shows recent queries and browse shortcuts before keyboard focus. Verify local suggestions and result section filters.
 - [ ] Offer radio-style mixes, Play all, pinned listening shortcuts and song credits from the appropriate rows.
 - [ ] Show ad position, sponsor and the available skip action.
 - [ ] Keep transport in place while browsing related music, lyrics, discussion and the queue.

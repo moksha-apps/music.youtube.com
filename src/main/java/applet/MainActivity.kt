@@ -568,6 +568,8 @@ class MainActivity : ComponentActivity() {
                         verifyPlayerReturn = false
                     }
                     if (lastOwner != null && lastOwner != key) {
+                        speechOwner = null
+                        speechResult = null
                         catalogMemory = CatalogMemory()
                         lastOwner = null
                         reloadHome()
@@ -595,6 +597,7 @@ class MainActivity : ComponentActivity() {
                     pageFailed = false
                     endBrowseGuard()
                     owner = key
+                    presentSpeech()
                     if (playing && playerReady) {
                         guardPlayback()
                         bindPlayer(key)
@@ -692,7 +695,44 @@ class MainActivity : ComponentActivity() {
     private lateinit var playerRoot: FrameLayout
     private var transport: Transport? = null
     private var lastOwner: String? = null
-    private var catalogMemory = CatalogMemory()
+    private var catalogMemory by mutableStateOf(CatalogMemory())
+    private var speechOwner: String? = null
+    private var speechResult: String? = null
+    private val voice = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        if (speechOwner == null) return@registerForActivityResult
+        speechResult = if (result.resultCode == RESULT_OK) result.data
+            ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()?.take(180).orEmpty()
+            else ""
+        presentSpeech()
+    }
+
+    internal fun voiceSearch() {
+        speechOwner = owner ?: return
+        speechResult = null
+        catalogMemory.voiceNotice = ""
+        try {
+            voice.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+        } catch (_: android.content.ActivityNotFoundException) {
+            speechOwner = null
+            catalogMemory.voiceNotice = "Voice input is unavailable. Type your search instead."
+        } catch (_: SecurityException) {
+            speechOwner = null
+            catalogMemory.voiceNotice = "Voice input is blocked. Type your search instead."
+        }
+    }
+
+    private fun presentSpeech() {
+        val result = speechResult ?: return
+        val expected = speechOwner ?: return
+        if (!foreground || owner == null || visiting) return
+        speechOwner = null
+        speechResult = null
+        if (owner != expected) return
+        catalogMemory.searching = true
+        if (result.isNotEmpty()) catalogMemory.phrase = result
+        else catalogMemory.voiceNotice = "No speech received. Try again or type a search."
+    }
     private var playerReady = false
     private var playing by mutableStateOf(false)
     private var request: Job? = null
@@ -942,7 +982,16 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (available || (mounted && foreground && !visiting && lastOwner != null)) {
-                    MusicTabs(path) { move(it) }
+                    val searchOpen = available && catalogMemory.searching
+                    MusicTabs(if (searchOpen) "search" else path) { target ->
+                        if (target == "search") {
+                            if (available) catalogMemory.searching = true
+                        } else {
+                            catalogMemory.searching = false
+                            val destination = if (target == "/library") catalogMemory.collection else target
+                            if (destination != path) move(destination)
+                        }
+                    }
                 }
             }
             return

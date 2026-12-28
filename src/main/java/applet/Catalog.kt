@@ -8,8 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,11 +15,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.net.Uri
-import androidx.core.net.toUri
 import computer.nirvana.moksha.contracts.*
 import computer.nirvana.moksha.sdk.*
 import kotlinx.coroutines.CancellationException
@@ -59,26 +55,20 @@ private val collections = linkedMapOf(
     "/library/podcast_channels" to "Podcast channels",
 )
 
-private val discovery = listOf("Charts" to "/charts", "New releases" to "/new_releases",
+internal val discovery = listOf("Charts" to "/charts", "New releases" to "/new_releases",
     "Moods" to "/moods_and_genres", "Podcasts" to "/podcasts", "History" to "/history")
-
-@Composable
-private fun CollectionLinks(navigate: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        collections.entries.chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { (route, label) ->
-                    Action(label, Modifier.weight(1f)) { navigate(route) }
-                }
-            }
-        }
-        Action("Listening history", Modifier.fillMaxWidth(), tone = Tone.PLAIN) { navigate("/history") }
-    }
-}
 
 // The activity owns this only while the same verified account browses native pages.
 class CatalogMemory {
     val artwork = Artwork()
+    var searching by mutableStateOf(false)
+    var voiceNotice by mutableStateOf("")
+    var phrase by mutableStateOf("")
+    var recent by mutableStateOf(emptyList<String>())
+    var order by mutableStateOf("Site order")
+    var grid by mutableStateOf(false)
+    var collection by mutableStateOf("/library")
+
     private val positions = LinkedHashMap<String, Pair<Int, Int>>()
     fun position(path: String) = positions[path]
     fun rememberPosition(path: String, index: Int, offset: Int) {
@@ -96,6 +86,10 @@ class CatalogMemory {
     val library = path == "/library" || path in collections
     val heading = collections[path] ?: when (path) {
         "/library" -> "Library"
+        "/" -> "Home"
+        "/charts" -> "Charts"
+        "/new_releases" -> "New releases"
+        "/podcasts" -> "Podcasts"
         "/explore" -> "Explore"
         "/history" -> "History"
         "/moods_and_genres" -> "Moods & genres"
@@ -104,8 +98,15 @@ class CatalogMemory {
     var partial by remember(document) { mutableStateOf(false) }
     var rows by remember(document, path) { mutableStateOf<List<Item<JSONObject>>>(emptyList()) }
     var message by remember(document, path) { mutableStateOf("Loading music…") }
-    var term by remember(path) { mutableStateOf(path.toUri().getQueryParameter("q").orEmpty()) }
-    var searching by remember { mutableStateOf(false) }
+    var term by memory::phrase
+    var searching by memory::searching
+    val playlist = path.startsWith("/playlist?")
+    val results = path.startsWith("/search?")
+    var section by remember(path, document) { mutableStateOf("") }
+    var sort by remember(path, document) { mutableStateOf("Site order") }
+    val order = if (library) memory.order else sort
+    if (library) SideEffect { memory.collection = path }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val list = rememberLazyListState()
     // Keep the original scroll anchor untouched when indices refer to filtered rows.
     val filteredList = remember(path, document) { LazyListState() }
@@ -162,8 +163,11 @@ class CatalogMemory {
     }
     fun search() {
         if (term.isNotBlank()) {
+            val query = term.trim()
+            memory.recent = (listOf(query) + memory.recent.filterNot { it.equals(query, true) }).take(12)
+            focus.clearFocus()
             searching = false
-            navigate("/search?q=" + Uri.encode(term.trim()))
+            navigate("/search?q=" + Uri.encode(query))
         }
     }
     LaunchedEffect(document, path) {
@@ -204,11 +208,27 @@ class CatalogMemory {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { message = "Music is unavailable. Try the website." }
     }
-    val shown = remember(rows, filter) {
-        val term = filter.trim()
-        if (term.isEmpty()) rows else rows.filter {
-            it.value.optString("title").contains(term, ignoreCase = true) ||
-                it.value.optString("subtitle").contains(term, ignoreCase = true)
+    val sections = remember(rows, results) {
+        if (!results) emptyList() else rows.map { it.value.optString("section") }.filter(String::isNotBlank).distinct()
+    }
+    LaunchedEffect(sections) { if (section !in sections) section = "" }
+    val shown = remember(rows, filter, order, section, playlist) {
+        val needle = filter.trim()
+        if (needle.isEmpty() && section.isEmpty() && order == "Site order") return@remember rows
+        val matching = rows.filter { row ->
+            val item = row.value
+            val inSection = section.isBlank() || item.optString("section") == section
+            val member = !playlist || needle.isEmpty() || item.optString("section") == "In this playlist"
+            inSection && member && (needle.isEmpty() || item.optString("title").contains(needle, true) ||
+                item.optString("subtitle").contains(needle, true))
+        }
+        if (order == "Site order") matching else {
+            // Keep header and suggestions outside the locally sorted playlist.
+            fun sortable(row: Item<JSONObject>) = row.id != "detail" &&
+                (!playlist || row.value.optString("section") == "In this playlist")
+            val sorted = matching.filter(::sortable).sortedBy { it.value.optString("title").lowercase() }
+            val ordered = (if (order == "A to Z") sorted else sorted.reversed()).iterator()
+            matching.map { if (sortable(it)) ordered.next() else it }
         }
     }
     LaunchedEffect(filter, batch) { if (filter.isNotBlank()) filteredList.scrollToItem(0) }
@@ -227,35 +247,53 @@ class CatalogMemory {
     }
     val rest = remember(shown, picks) { shown.drop(picks.size) }
     Column(Modifier.fillMaxSize()) {
-        MusicHeader(heading, accounts) {
+        MusicHeader(if (searching) "Search" else heading, accounts) {
             filter = ""
             filtering = false
             searching = !searching
         }
-        if (searching) Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(term, { term = it.take(180) }, Modifier.weight(1f).background(surface).padding(14.dp),
-                singleLine = true, textStyle = TextStyle(color = ink, fontSize = 17.sp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { search() }),
-                decorationBox = { field -> if (term.isBlank()) Label("Songs, artists, podcasts", color = muted); field() })
-            Action("Go", tone = Tone.MAIN) { search() }
+        if (searching) {
+            SearchPanel(memory, rows, { search() }, { destination ->
+                searching = false
+                navigate(destination)
+            }, {
+                searching = false
+                filtering = true
+                filter = it
+            }, library) { (activity as? MainActivity)?.voiceSearch() }
+            PlayerStrip(artwork, session, transport, problem, starting, playing, playerUi, cancelStart, expand)
+            return@Column
+        }
+        if (sections.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Category("All", section.isEmpty()) { section = "" }
+                sections.forEach { name -> Category(name, section == name) { section = name } }
+            }
+        }
+        if (library || playlist || path == "/history") {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Category(if (filtering) "Clear search" else "Find on page", filtering) {
+                    filtering = !filtering
+                    filter = ""
+                }
+                Category(order, order != "Site order") {
+                    val next = when (order) { "Site order" -> "A to Z"; "A to Z" -> "Z to A"; else -> "Site order" }
+                    if (library) memory.order = next else sort = next
+                }
+                if (library) Category(if (memory.grid) "List view" else "Grid view") { memory.grid = !memory.grid }
+                if (playlist || path == "/history") Action("Manage on website", tone = Tone.PLAIN, action = visit)
+            }
         }
         if (library) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-                if (path in collections && rows.isNotEmpty() && first?.optString("path") != "") {
-                    Action(if (filtering) "Clear filter" else "Filter page") {
-                        searching = false
-                        filtering = !filtering
-                        filter = ""
-                    }
-                }
-                if (path != "/library") Action("All collections", tone = Tone.PLAIN) { navigate("/library") }
-                if (path == "/library/artists") Action("Subscriptions") { navigate("/library/subscriptions") }
-                if (path == "/library/podcasts") Action("Channels") { navigate("/library/podcast_channels") }
+                Category("All", path == "/library") { navigate("/library") }
+                collections.forEach { (route, name) -> Category(name, route == path) { navigate(route) } }
                 Action(if (path == "/library/playlists") "Manage playlists on site" else "Open library on site",
                     tone = Tone.PLAIN, action = visit)
             }
-        } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        } else if (!results && !playlist && path != "/history") Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             discovery.forEach { (label, destination) ->
                 Category(label, path == destination) {
                     if (path != destination) navigate(destination)
@@ -269,12 +307,13 @@ class CatalogMemory {
                 singleLine = true, textStyle = TextStyle(color = ink, fontSize = 17.sp),
                 decorationBox = { field -> if (filter.isEmpty()) Label("Filter this page by title or artist", color = muted); field() })
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = if (filter.isBlank()) list else filteredList,
+        val refresh = rememberPullRefresh(path) { navigate(path) }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().then(refresh), state = if (filter.isBlank()) list else filteredList,
             contentPadding = if (picks.isEmpty()) PaddingValues(14.dp) else PaddingValues(vertical = 14.dp)) {
             if (batch > 0) item(key = "previous") {
                 Action("Previous page", Modifier.fillMaxWidth(), enabled = !paging) { turn("back") }
             }
-            if (path == "/library" && batch == 0) item(key = "collections") { CollectionLinks(navigate) }
+            if (path == "/library" && batch == 0) item(key = "history") { Action("Listening history", Modifier.fillMaxWidth()) { navigate("/history") } }
             if (rows.isEmpty() && (path != "/library" || message != "Open the website to see this selection.")) item {
                 if (message == "Loading music…") PendingRows()
                 else Label(message, Modifier.padding(vertical = 24.dp), color = muted)
@@ -285,7 +324,7 @@ class CatalogMemory {
             }
             if (rows.isNotEmpty() && shown.isEmpty()) item {
                 Label("No matches on this page", Modifier.padding(vertical = 16.dp), color = muted)
-                Action("Show all") { filter = ""; filtering = false }
+                Action("Show all") { filter = ""; filtering = false; section = "" }
             }
             if (picks.isNotEmpty()) item(key = "featured") {
                 var selected by remember(picks) { mutableStateOf<JSONObject?>(null) }
@@ -295,6 +334,7 @@ class CatalogMemory {
                     if (route.startsWith("/watch?")) play(route) else navigate(route)
                 }
                 selected?.let { song ->
+                    SiteMenu(song, session, canShare, visit, playing)
                     val link = shareAddress(song.getString("path"))
                     if (activity != null && link != null) key(link) { ShareLink(session,canShare,link,activity) }
                     song.optJSONArray("credits")?.let { credits ->
@@ -307,8 +347,31 @@ class CatalogMemory {
                     }
                 }
             }
-            itemsIndexed(rest, key = { _, row -> row.id }) { index, entry ->
+            if (library && memory.grid && rest.all { it.value.optString("path").startsWith("/") }) {
+                items(rest.chunked(2), key = { "grid:" + it.first().id }) { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        pair.forEach { entry ->
+                            val item = entry.value
+                            val target = item.getString("path")
+                            Column(Modifier.weight(1f).clickable {
+                                if (target.startsWith("/watch?")) play(target) else navigate(target)
+                            }.padding(vertical = 10.dp)) {
+                                artwork.Cover(item.optString("image"), Modifier.fillMaxWidth().aspectRatio(1f))
+                                Label(item.optString("title"), Modifier.padding(top = 6.dp), weight = FontWeight.Bold, lines = 2)
+                                Label(item.optString("subtitle"), color = muted, size = 13, lines = 2)
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            } else itemsIndexed(rest, key = { _, row -> row.id }) { index, entry ->
                 val item = entry.value
+                if (entry.id == "empty") {
+                    Blank(item.getString("title")) {
+                        Action("Search", tone = Tone.MAIN) { searching = true }
+                    }
+                    return@itemsIndexed
+                }
                 if (entry.id == "empty-songs") {
                     Label("No songs saved yet", Modifier.padding(vertical = 24.dp), weight = FontWeight.SemiBold)
                     Action("Explore music", tone = Tone.MAIN) { navigate("/explore") }
@@ -351,10 +414,11 @@ class CatalogMemory {
                 val credits = item.optJSONArray("credits")
                 val link = remember(target) { shareAddress(target) }
                 var expanded by remember(document, entry.id, target) { mutableStateOf(false) }
-                Box(Modifier.padding(horizontal = if (picks.isEmpty()) 0.dp else 14.dp)) { MusicRow(item, artwork, kind, link != null || (credits != null && credits.length() > 0),
+                Box(Modifier.padding(horizontal = if (picks.isEmpty()) 0.dp else 14.dp)) { MusicRow(item, artwork, kind, item.has("menu") || link != null || (credits != null && credits.length() > 0),
                     expanded, { expanded = !expanded }, matchesSong(item,selection)) {
                     if (target.startsWith("/watch?")) play(target) else navigate(target)
                 } }
+                if (expanded) SiteMenu(item, session, canShare, visit, playing)
                 if (expanded && link != null && activity != null) {
                     key(entry.id, link) { ShareLink(session, canShare, link, activity) }
                 }
@@ -384,7 +448,7 @@ class CatalogMemory {
 
 @Composable internal fun MusicTabs(path: String, navigate: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().background(paper).padding(vertical = 4.dp)) {
-        for ((icon, route) in listOf(Symbol.Home to "/", Symbol.Explore to "/explore", Symbol.Library to "/library")) {
+        for ((icon, route) in listOf(Symbol.Home to "/", Symbol.Explore to "/explore", Symbol.Search to "search", Symbol.Library to "/library")) {
             val active = route == path || route == "/library" && path.startsWith("/library/")
             val color = if (active) ink else muted
             Column(Modifier.weight(1f).semantics { selected = active }
@@ -470,6 +534,30 @@ class PlayerUi {
     }
 }
 
+@Composable private fun SiteMenu(item: JSONObject, session: Session, current: (String?) -> Boolean, visit: () -> Unit, playing: Boolean) {
+    val token = item.optString("menu").takeIf { it.isNotBlank() } ?: return
+    val scope = rememberCoroutineScope()
+    var busy by remember(token) { mutableStateOf(false) }
+    var failed by remember(token) { mutableStateOf(false) }
+    if (playing) Label("Opening the website stops playback.", color = muted, size = 13)
+    Action("Open item menu on website", Modifier.fillMaxWidth(), enabled = !busy) {
+        busy = true
+        scope.launch {
+            try {
+                val owner = session.accountScope("main")
+                if (!current(owner)) return@launch
+                val args = JSONObject().put("document", item.getString("documentKey")).put("route", item.getString("route"))
+                    .put("path", item.getString("path")).put("title", item.getString("title")).put("token", token)
+                val accepted = session.control("main", "openRowMenu", args, Arguments) { it == "true" }
+                if (accepted && current(owner)) visit() else failed = true
+            } catch (_: ClientFailure) {
+                failed = true
+            } finally { busy = false }
+        }
+    }
+    if (failed) Label("This item changed. Refresh the page to check its menu.", color = accent)
+}
+
 @Composable private fun ShareLink(session: Session, canShare: (String?) -> Boolean, address: String, activity: androidx.activity.ComponentActivity) {
     val scope = rememberCoroutineScope()
     var notice by remember(address) { mutableStateOf("") }
@@ -513,7 +601,8 @@ class PlayerUi {
 
 @Composable internal fun MusicRow(item: JSONObject, artwork: Artwork, kind: String, links: Boolean,
     expanded: Boolean, toggle: () -> Unit, current: Boolean = false, choose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClickLabel = kind, onClick = choose).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().combinedClickable(onClickLabel = kind, onClick = choose,
+        onLongClick = if (links) toggle else null, onLongClickLabel = if (links) "Show options" else null).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         artwork.Cover(item.optString("image"),Modifier.size(54.dp).then(if (kind == "Artist or profile") Modifier.clip(CircleShape) else Modifier))
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Label(item.optString("title"), color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 2)
@@ -578,7 +667,8 @@ private fun matchesSong(item: JSONObject, song: Selection?): Boolean {
             val current = matchesSong(song,active)
             val playable = song.optString("path").startsWith("/watch?")
             val edge = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) 168.dp else 160.dp
-            Column(Modifier.width(edge).clickable(onClickLabel = if (playable) "Play" else "Open") { select(song) }) {
+            Column(Modifier.width(edge).combinedClickable(onClickLabel = if (playable) "Play" else "Open",
+                onClick = { select(song) }, onLongClick = if (playable) ({ links(song) }) else null)) {
                 Box {
                     artwork.Cover(song.optString("image"), Modifier.size(edge))
                     if (playable) Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp)
@@ -591,7 +681,7 @@ private fun matchesSong(item: JSONObject, song: Selection?): Boolean {
                         Label(song.optString("title"), size = 15, color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 2)
                         Label(song.optString("subtitle"), size = 13, color = muted, lines = 1)
                     }
-                    if (shareAddress(song.optString("path")) != null || (song.optJSONArray("credits")?.length() ?: 0) > 0)
+                    if (song.has("menu") || shareAddress(song.optString("path")) != null || (song.optJSONArray("credits")?.length() ?: 0) > 0)
                         Tool(Symbol.More,"Links for " + song.optString("title")) { links(song) }
                 }
             }

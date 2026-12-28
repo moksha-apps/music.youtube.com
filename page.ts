@@ -40,8 +40,29 @@ function pause(doc: Document) {
 }
 
 type Credit = { title: string; path: string };
-type Row = { key: string, value: { credits?: Credit[]; batch?: number, more?: boolean, continuation?: boolean, title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
+type Row = { key: string, value: { menu?: string; credits?: Credit[]; batch?: number, more?: boolean, continuation?: boolean, title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
 const clean = (n?: Element | null) => n?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 150) ?? '';
+
+const menuButtons = new WeakMap<Element, string>();
+const itemSelector = 'ytmusic-responsive-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-navigation-button-renderer';
+const menuSelector = 'ytmusic-menu-renderer button';
+
+function itemLink(item: Element) {
+  return item.querySelector<HTMLAnchorElement>('.title a[href]') ??
+    item.querySelector<HTMLAnchorElement>('a[href^="watch?"], a[href^="/watch?"]') ??
+    item.querySelector<HTMLAnchorElement>('a[href]');
+}
+
+// Never send a row index back to a virtualized list. A recycled row must
+// still have this exact button, title and destination when the menu opens.
+function menuFor(item: Element) {
+  const buttons = item.querySelectorAll<HTMLButtonElement>(menuSelector);
+  if (buttons.length !== 1 || !availableInQueue(buttons[0])) return undefined;
+  const button = buttons[0];
+  const token = menuButtons.get(button) ?? crypto.randomUUID();
+  menuButtons.set(button, token);
+  return token;
+}
 
 const moodButtons = new WeakMap<HTMLButtonElement, string>();
 
@@ -105,7 +126,7 @@ function catalog(doc: Document) {
       break;
     }
   }
-  const items = doc.querySelectorAll('ytmusic-responsive-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-navigation-button-renderer');
+  const items = doc.querySelectorAll(itemSelector);
   const fixed = rows.length;
   // Several visible cards share the same heading. Cache only for this read.
   const headings = new Map<Element, string>();
@@ -121,9 +142,7 @@ function catalog(doc: Document) {
   for (const item of items) {
     if (rows.length > batchSize + fixed) break;
     if (!item.getClientRects().length || item.closest('[hidden],ytmusic-player-page,ytmusic-player-queue')) continue;
-    const link = item.querySelector<HTMLAnchorElement>('.title a[href]') ??
-      item.querySelector<HTMLAnchorElement>('a[href^="watch?"], a[href^="/watch?"]') ??
-      item.querySelector<HTMLAnchorElement>('a[href]');
+    const link = itemLink(item);
     const title = clean(item.querySelector('.title')) || clean(link) || clean(item);
     if (route === '/moods_and_genres' && title && item.matches('ytmusic-navigation-button-renderer')) {
       const button = item.querySelector('button');
@@ -147,13 +166,26 @@ function catalog(doc: Document) {
     const section = location.pathname === '/playlist'
       ? item.closest('ytmusic-playlist-shelf-renderer') ? 'In this playlist' : 'More from YouTube Music'
       : headingOf(shelf);
-    const subtitle = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
+    const byline = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
+    const duration = clean(item.querySelector('.duration, .fixed-column'));
+    const explicit = item.querySelector('ytmusic-inline-badge-renderer[aria-label="Explicit"]');
+    const subtitle = [byline, duration && !byline.includes(duration) ? duration : '',
+      explicit?.getClientRects().length ? 'Explicit' : ''].filter(Boolean).join(' · ');
     const image = item.querySelector('img')?.src ?? '';
     const key = keyFor(path);
     const occurrence = seen.get(key) ?? 0;
     seen.set(key, occurrence + 1);
     const credits = path.startsWith('/watch?') ? creditsFor(item, path) : undefined;
-    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, image: image.startsWith('https://') ? image : '' } });
+    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, menu: menuFor(item), image: image.startsWith('https://') ? image : '' } });
+  }
+  if (!rows.length && !batch) {
+    const marker = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer'))
+      .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]'));
+    const text = clean(marker);
+    const empty = location.pathname === '/search' && /^No results\b/i.test(text) ? 'No results for this search'
+      : location.pathname === '/history' && /^(?:No (?:watch |listening )?history|Your history is empty)\b/i.test(text)
+        ? 'Nothing in your listening history yet' : '';
+    if (empty) rows.push({key:'empty', value: {title:empty, subtitle:'', path:'', image:'', section:'', route, documentKey}});
   }
   if (!rows.length && !batch && location.pathname === '/library/songs') {
     const notice = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer, h2, h3'))
@@ -261,6 +293,25 @@ startAgent(definePageModule({
     queue: feed({ max: queueSize }),
   },
   controls: {
+    openRowMenu: (args, doc) => {
+      const route = location.pathname + location.search;
+      const owner = principal();
+      if (!owner || args.document !== documentKey || args.route !== route || batchScope !== owner + ':' + route ||
+          typeof args.token !== 'string' || !args.token) return false;
+      for (const button of doc.querySelectorAll<HTMLButtonElement>(menuSelector)) {
+        if (menuButtons.get(button) !== args.token || !availableInQueue(button)) continue;
+        const item = button.closest(itemSelector);
+        if (!item || item.closest('[hidden], [inert], ytmusic-player-page, ytmusic-player-queue')) return false;
+        const link = itemLink(item);
+        if (!link || link.origin !== origin || link.pathname + link.search !== args.path ||
+            (clean(item.querySelector('.title')) || clean(link) || clean(item)) !== args.title) return false;
+        if (menuFor(item) !== args.token) return false;
+        button.scrollIntoView({block: 'center'});
+        button.click();
+        return true;
+      }
+      return false;
+    },
     pageCatalog: (args, doc) => {
       const route = location.pathname + location.search;
       const owner = principal();
