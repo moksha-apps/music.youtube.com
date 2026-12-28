@@ -34,6 +34,10 @@ private class Picture(context: android.content.Context) : FrameLayout(context) {
 class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs by lazy { getSharedPreferences("browsers", MODE_PRIVATE) }
+    /** Every change without a result yet. It belongs to the app, not to a screen. */
+    internal val ledger by lazy { Ledger(prefs) { slots[selected] } }
+    /** The uncertain change the person went to look at. */
+    internal var review by mutableStateOf<Review?>(null)
     internal var classic by mutableStateOf(false)
     private val palette get() = if (classic) Classic else Moksha
     private fun applyAppearance() {
@@ -541,8 +545,10 @@ class MainActivity : ComponentActivity() {
             stop?.join()
             val saved = withContext(Dispatchers.IO) {
                 val library = prefs.all.filterKeys { it.startsWith("library.$handle.") }
+                val attempts = prefs.getStringSet(Ledger.PREFIX + handle, null)?.toSet()
                 val edit = prefs.edit()
                 library.keys.forEach { edit.remove(it) }
+                edit.remove(Ledger.PREFIX + handle)
                 val ok = edit.putString("order", (displayOrder - handle).joinToString(","))
                     .putStringSet("deleting", blocked).putStringSet("pending", waiting)
                     .putString("slots", remaining.joinToString(",")).putInt("selected", remaining.indexOf(next).coerceAtLeast(0)).commit()
@@ -553,6 +559,7 @@ class MainActivity : ComponentActivity() {
                         .putStringSet("deleting", deleting).putStringSet("pending", pending)
                         .putString("slots", slots.joinToString(",")).putInt("selected", selected)
                     library.forEach { (key, value) -> if (value is String) rollback.putString(key, value) }
+                    attempts?.let { rollback.putStringSet(Ledger.PREFIX + handle, it) }
                     rollback.apply()
                 }
                 ok
@@ -562,6 +569,7 @@ class MainActivity : ComponentActivity() {
                 status = "Could not save the removal. Reconnect to check the profile."
                 return@launch
             }
+            ledger.forget(handle)
             Kept.forget(null)
             client?.close()
             client = null
@@ -1097,6 +1105,23 @@ class MainActivity : ComponentActivity() {
 
     internal fun visit() = visitDestination(null)
 
+    /** Opens the site at the item of an uncertain change. Only a page that really came up lets the person settle it afterwards. */
+    internal fun review(next: Review) {
+        if (openingSite || !mounted || visiting || owner != next.owner) return
+        val path = next.path.takeUnless { it.startsWith("#") }.orEmpty()
+        review = next.copy(path = path)
+        visitPlace(path)
+    }
+
+    /** Opens the visible site at one playlist, album or artist of this account, for a person to finish something there. */
+    internal fun visitPlace(path: String) {
+        if (path.isEmpty() || path.startsWith("#") || owner == null) return visit()
+        if (mutedSite) {
+            stage?.question = Question("Restore website sound?", "Something on the site may still be playing.", "Restore and open", "Keep muted",
+                refuse = { openSite(false, null, path) }) { openSite(true, null, path) }
+        } else openSite(false, null, path)
+    }
+
     internal fun visitDestination(guestPath: String?) {
         if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return
         if (mutedSite) {
@@ -1105,8 +1130,9 @@ class MainActivity : ComponentActivity() {
         } else openSite(false, guestPath)
     }
 
-    private fun openSite(restore: Boolean, guestPath: String?) {
+    private fun openSite(restore: Boolean, guestPath: String?, place: String = "") {
         val session = client ?: return
+        val expected = owner
         val source = document
         if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return
         openingSite = true
@@ -1141,14 +1167,29 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
             }
+            if (place.isNotEmpty()) {
+                val opened = try {
+                    session.accountScope("main") == expected && mounted && foreground && !visiting && client === session && session.loadPath("main", place)
+                } catch (_: ClientFailure) { false }
+                ensureActive()
+                if (!opened || !mounted || !foreground || client !== session || visiting) {
+                    problem = "Could not open that page. Try again."
+                    checkOwner()
+                    return@launch
+                }
+            }
             siteExposed = true
-            unfinished?.let { if (guestPath == null) note(SignIn(it.handle, it.from, it.created, true)) }
-            if (!runCatching { session.showWebsite("main") }.getOrDefault(false)) {
+            if (runCatching { session.showWebsite("main") }.getOrDefault(false)) review = review?.takeIf { it.path == place }?.copy(seen = true)
+            else {
                 ensureActive()
                 checkOwner()
                 status = "Could not open the site. Try again."
             }
-        }.invokeOnCompletion { openingSite = false }
+        }.invokeOnCompletion {
+            openingSite = false
+            // A page that never came up settles nothing.
+            if (review?.seen == false) review = null
+        }
     }
 
     private fun resumeCatalog() {

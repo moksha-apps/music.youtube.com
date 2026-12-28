@@ -10,20 +10,6 @@ import kotlinx.coroutines.flow.first
 /** How a change to a playlist ended. [stay] keeps what was typed on screen. */
 @Immutable internal data class Answer(val text: String, val stay: Boolean = false)
 
-/**
- * Changes that were sent and neither confirmed nor refused. Each belongs to one account and one exact thing.
- * It stays until the site was read again, or until the person has gone to look on the site.
- */
-@Stable internal class Doubts {
-    private val open = mutableStateMapOf<String, String>()
-    private fun key(owner: String?, what: String) = "$owner\n$what"
-    fun has(owner: String?, what: String) = key(owner, what) in open
-    /** What was known when it was sent. */
-    fun note(owner: String?, what: String) = open[key(owner, what)]
-    fun add(owner: String?, what: String, note: String = "") { open[key(owner, what)] = note }
-    fun clear(owner: String?, what: String) { open.remove(key(owner, what)) }
-}
-
 /** Changes to playlists. Each one counts only after the site shows it, and stops at the first doubt. */
 @Stable internal class PlaylistWork(private val desk: Desk, private val scope: CoroutineScope) {
     private val saves = Regex("(?i)(?:save|add) to (?:a )?playlist")
@@ -46,17 +32,12 @@ import kotlinx.coroutines.flow.first
         private set
     var busy by mutableStateOf(false)
         private set
-    /** True after a save the site has neither confirmed nor refused. Sending it again could do it twice. */
-    var unsure by mutableStateOf(false)
-        private set
-
     // Adding songs
 
     private fun song(path: String) = android.net.Uri.parse(path).getQueryParameter("v").orEmpty()
-    private fun doubt(item: String, list: String) = "add ${song(item)} $list"
-    /** True while nobody knows whether this song reached that playlist. */
-    fun doubted(item: String, list: String) = song(item).isNotEmpty() && desk.doubts.has(desk.owner, doubt(item, list))
-    fun checked(item: String, list: String) = desk.doubts.clear(desk.owner, doubt(item, list))
+    /** The same words the menus use for this change. */
+    fun effect(item: String, list: String) = "add ${song(item).ifEmpty { "queue" }} $list"
+    private fun place(list: String) = "/playlist?list=" + android.net.Uri.encode(list)
 
     private suspend fun lists(operation: Operation): Boolean {
         val save = operation.await { it.kind == "choice" && saves.matches(it.title) } ?: return false
@@ -72,11 +53,11 @@ import kotlinx.coroutines.flow.first
      */
     suspend fun pick(operation: Operation, spot: Choice, list: Destination): Outcome {
         val owner = desk.owner
-        val key = doubt(operation.item, list.id)
-        if (spot.known && spot.on) { desk.doubts.clear(owner, key); return Outcome.CONFIRMED }
-        // An earlier attempt is still open. Only a fresh and explicit "not in it" allows another one.
-        if (desk.doubts.has(owner, key)) { if (spot.known) desk.doubts.clear(owner, key) else return Outcome.UNKNOWN }
-        desk.doubts.add(owner, key)
+        val key = effect(operation.item, list.id)
+        if (spot.known && spot.on) { desk.ledger.clear(owner, key); return Outcome.CONFIRMED }
+        // An earlier attempt is still open. "Not in it" does not say that it will not arrive any more.
+        if (desk.ledger.has(owner, key)) return Outcome.UNKNOWN
+        if (!desk.ledger.add(owner, key, "on")) return Outcome.REFUSED
         val taken = operation.press(spot)
         val end = if (taken == false) Outcome.REFUSED else operation.until(8_000) {
             val rows = operation.rows.orEmpty()
@@ -89,7 +70,7 @@ import kotlinx.coroutines.flow.first
                 else -> null
             }
         } ?: reread(operation, list)
-        if (end != Outcome.UNKNOWN) desk.doubts.clear(owner, key)
+        if (end != Outcome.UNKNOWN) desk.ledger.clear(owner, key)
         return end
     }
 
@@ -98,7 +79,8 @@ import kotlinx.coroutines.flow.first
         val again = operation.again() ?: return Outcome.UNKNOWN
         try {
             val now = if (lists(again)) spot(again, list) else null
-            return if (now == null || !now.known) Outcome.UNKNOWN else if (now.on) Outcome.CONFIRMED else Outcome.REFUSED
+            // It can still be on its way, so "not in it" is no refusal.
+            return if (now != null && now.known && now.on) Outcome.CONFIRMED else Outcome.UNKNOWN
         } finally { again.close() }
     }
 
@@ -128,7 +110,7 @@ import kotlinx.coroutines.flow.first
                 val rows = operation.rows.orEmpty()
                 when {
                     end == Outcome.CONFIRMED -> { added = added + row.path; operation.close() }
-                    end == Outcome.UNKNOWN -> { operation.close(); desk.unclear("YouTube Music hasn’t confirmed “${row.title}”.") { checked(row.path, id) } }
+                    end == Outcome.UNKNOWN -> { operation.close(); desk.unclear("YouTube Music hasn’t confirmed “${row.title}”.", effect(row.path, id), place(id)) }
                     // The site is asking whether to add it again, or does not say which playlist is which. Then the person chooses.
                     operation.live && (asks(operation) || operation.heard == null && rows.any { it.kind == "playlist" }) -> desk.stage.show(Local.Menu(row), operation)
                     else -> { operation.close(); desk.refused("“${row.title}” wasn’t added.") }
@@ -206,7 +188,7 @@ import kotlinx.coroutines.flow.first
                 if (!desk.still(turn)) return@launch
                 if (end == Outcome.CONFIRMED) done++
                 else return@launch when {
-                    end == Outcome.UNKNOWN -> desk.unclear("YouTube Music hasn’t confirmed “${row.title}”. Saved $done of $all songs.") { checked(row.path, list.id) }
+                    end == Outcome.UNKNOWN -> desk.unclear("YouTube Music hasn’t confirmed “${row.title}”. Saved $done of $all songs.", effect(row.path, list.id), place(list.id))
                     question -> desk.refused("YouTube Music has a question about “${row.title}”. Saved $done of $all songs.")
                     else -> desk.refused("“${row.title}” wasn’t saved. Saved $done of $all songs.")
                 }
@@ -223,21 +205,14 @@ import kotlinx.coroutines.flow.first
         if (busy || !operation.live) return
         val owner = desk.owner
         val turn = desk.turn
-        val key = "create $name"
+        // One new playlist at a time. Without its ID two of them could not be told apart.
+        val key = "create"
+        fun open() = desk.unclear("YouTube Music hasn’t confirmed your new playlist yet.", key, "/library/playlists")
         fun list(path: String) = android.net.Uri.parse(path).getQueryParameter("list").orEmpty()
         fun shown() = desk.browser?.page?.takeIf { it.newPlaylist != null }
-        /** The playlist of that name on the page of playlists that was not there before. */
-        fun fresh(before: Set<String>) = shown()?.rows.orEmpty().any { it.title == name && list(it.path).let { id -> id.isNotEmpty() && id !in before } }
-        if (desk.doubts.has(owner, key)) {
-            val before = desk.doubts.note(owner, key).orEmpty().split(' ').toSet()
-            // The first attempt may have worked. It is never sent again before somebody has looked.
-            if (before.size > 1 && fresh(before)) {
-                desk.doubts.clear(owner, key)
-                desk.stage.sheet = null
-                desk.stage.messages.show("“$name” is already in your playlists")
-            } else desk.unclear("YouTube Music hasn’t confirmed the first “$name” yet.") { desk.doubts.clear(owner, key) }
-            return
-        }
+        /** The single playlist on the page of playlists that was not there before. */
+        fun fresh(before: Set<String>) = shown()?.rows.orEmpty().filter { list(it.path).let { id -> id.isNotEmpty() && id !in before } }.singleOrNull()?.title == name
+        if (desk.ledger.has(owner, key)) return open()
         busy = true
         val page = shown()
         val before = page?.rows.orEmpty().mapNotNullTo(HashSet()) { list(it.path).ifEmpty { null } }
@@ -245,27 +220,30 @@ import kotlinx.coroutines.flow.first
         val whole = page != null && !page.partial && !page.more && !page.continues
         making = scope.launch {
             try {
-                desk.doubts.add(owner, key, if (whole) (before + "-" + "-end").joinToString(" ") else "")
+                if (!desk.ledger.add(owner, key)) return@launch desk.refused("The playlist wasn’t created.")
                 val taken = operation.submit(form, name, about, audience)
                 if (taken == false) {
-                    desk.doubts.clear(owner, key)
+                    desk.ledger.clear(owner, key)
                     if (operation.live && desk.still(turn)) desk.refused("The playlist wasn’t created. Check the name and who can see it.")
                     return@launch
                 }
                 val made = operation.until(9_000) {
                     val words = operation.heard
                     when {
-                        // The site's message links to the new playlist itself.
-                        words != null && words.target.isNotEmpty() && words.target !in before && whole && !bad.containsMatchIn(words.title) -> true
-                        whole && fresh(before) -> true
+                        // The site's message names this song and one playlist.
+                        words != null && words.section == "tied" && words.target.isNotEmpty() && good.containsMatchIn(words.title) -> true
+                        // The form is gone, and a playlist nobody had before is there.
+                        whole && operation.rows.orEmpty().none { it.kind == "form" } && fresh(before) -> true
                         else -> null
                     }
                 } == true
-                if (made) desk.doubts.clear(owner, key)
+                // Sent or not, the words are not needed a second time unless the site refused them.
+                Kept.keep(owner, "new", null)
+                if (made) desk.ledger.clear(owner, key)
                 ensureActive()
                 if (!operation.live && !operation.failed || !desk.still(turn)) return@launch
                 if (desk.stage.work === operation) desk.stage.sheet = null
-                if (!made) desk.unclear("YouTube Music hasn’t confirmed “$name” yet.") { desk.doubts.clear(owner, key) }
+                if (!made) open()
                 else if (operation.heard == null) desk.stage.messages.show("Playlist created")
             } finally { busy = false }
         }
@@ -275,7 +253,6 @@ import kotlinx.coroutines.flow.first
     /** Opens the site's own editor for a playlist. [known] is an operation that already shows its menu. */
     fun edit(entry: Entry, known: Pair<Operation, Choice>? = null) {
         if (known == null || editor !== known.first) editor?.close()
-        unsure = false
         desk.local(Local.Edit(entry))
         val turn = desk.turn
         val operation = known?.first ?: desk.main.start(entry.route, opener = desk.opener(entry, true))
@@ -284,23 +261,26 @@ import kotlinx.coroutines.flow.first
             // The site may take the press and still never show its form.
             val pressed = if (known != null) operation.press(known.second) == true else openForm(operation)
             val form = if (pressed) operation.await(6_000) { it.kind == "form" } else null
-            // The form has to start with this playlist's own name. Another one belongs to an earlier request.
-            val opened = form != null && plain(form.title) == plain(entry.title)
+            // The form itself has to carry this playlist's ID. Its name could be another one's too.
+            val opened = form != null && form.token.isNotEmpty() && form.target.isNotEmpty() && form.target == idOf(entry.route)
             if (!opened && editor === operation && desk.still(turn) && desk.stage.pages.lastOrNull() == Local.Edit(entry)) {
                 closeEditor()
                 desk.stage.pages.removeAll { it is Local.Edit }
-                desk.refused("YouTube Music didn’t open its editor.")
+                desk.stage.messages.show("This playlist can’t be edited here right now.", "Edit on YouTube Music") { desk.finish(entry.route) }
             }
         }
     }
-    private fun plain(title: String) = title.trim().replace(Regex("\\s+"), " ")
     private suspend fun openForm(operation: Operation): Boolean {
         val line = operation.await { it.kind == "choice" && it.title.equals("Edit playlist", true) } ?: return false
+        if (line.section != "edit") return false
         return operation.press(line) == true
     }
-    fun closeEditor() { editor?.close(); editor = null; unsure = false }
-    /** Hands the open editor to the person on the site's own page. */
-    fun leaveEditor() { editor?.leave(); editor = null }
+    fun closeEditor() { editor?.close(); editor = null }
+    fun takeEditor(): Operation? = editor.also { editor = null }
+    private fun editing(entry: Entry) = "edit " + idOf(entry.route)
+    /** True after a save the site has neither confirmed nor refused. Sending it again could do it twice. */
+    fun unsure(entry: Entry) = desk.ledger.has(desk.owner, editing(entry))
+    fun check(entry: Entry) = desk.unclear("YouTube Music hasn’t confirmed your changes yet.", editing(entry), entry.route)
 
     /** The page's own menu button works once. This waits for a new one on the same playlist in the same document. */
     private suspend fun header(entry: Entry, document: String): Entry? = withTimeoutOrNull(6_000) {
@@ -311,23 +291,28 @@ import kotlinx.coroutines.flow.first
     suspend fun save(entry: Entry, form: Choice, name: String, about: String, audience: String, out: List<Entry>): Answer {
         fun same(shown: Choice) = shown.title.trim() == name && shown.detail.trim() == about.trim() && shown.section == audience
         val waiting = Answer("YouTube Music hasn’t confirmed the playlist yet. Check it on the original page.", true)
-        if (busy || unsure) return waiting
+        if (busy) return waiting
+        if (unsure(entry)) { check(entry); return waiting }
+        val owner = desk.owner
+        val key = editing(entry)
         val turn = desk.turn
         val document = desk.document
         busy = true
         try {
             if (!same(form)) {
                 val operation = editor?.takeIf { it.live } ?: return Answer("The editor closed. Open it again.", true)
-                val taken = operation.submit(form, name, about, audience)
-                if (taken == false) return Answer("The playlist wasn’t saved. Check the name and who can see it.", true)
-                unsure = true
+                if (!desk.ledger.add(owner, key)) return Answer("The playlist wasn’t saved. Try again.", true)
+                if (operation.submit(form, name, about, audience) == false) {
+                    desk.ledger.clear(owner, key)
+                    return Answer("The playlist wasn’t saved. Check the name and who can see it.", true)
+                }
                 if (operation.until(8_000) { if (operation.rows.orEmpty().none { it.kind == "form" }) Unit else null } == null || !desk.still(turn)) return waiting
                 val now = header(entry, document) ?: return waiting
                 val check = desk.main.start(now.route, true, opener = desk.opener(now, true))
                 editor = check
                 val shown = if (openForm(check)) check.await(6_000) { it.kind == "form" } else null
-                if (shown == null || !same(shown) || !desk.still(turn)) return waiting
-                unsure = false
+                if (shown == null || shown.target != idOf(entry.route) || !same(shown) || !desk.still(turn)) return waiting
+                desk.ledger.clear(owner, key)
             }
             editor?.close()
             out.forEachIndexed { index, gone ->
@@ -344,15 +329,16 @@ import kotlinx.coroutines.flow.first
         val row = songs().firstOrNull { it.id == gone.id && it.path == gone.path } ?: return false
         val before = there()
         val owner = desk.owner
-        val key = "remove ${gone.path}"
-        // Until the playlist was loaded again, this page cannot say whether an earlier press worked.
-        if (desk.doubts.note(owner, key) == desk.document) return false
-        desk.doubts.clear(owner, key)
+        val key = "remove ${song(gone.path)} ${idOf(list.route)}"
+        // "Still there" does not say that an earlier press will not work any more. A person has to look.
+        if (desk.ledger.has(owner, key)) { desk.unclear("YouTube Music hasn’t confirmed an earlier removal yet.", key, list.route); return false }
         val operation = desk.main.start(row.path, true, opener = desk.opener(row))
         try {
             val line = operation.await { it.kind == "choice" && Regex("(?i)remove from (?:this )?playlist").matches(it.title) } ?: return false
-            desk.doubts.add(owner, key, desk.document)
-            if (operation.press(line) == false) { desk.doubts.clear(owner, key); return false }
+            // The line has to take out this row of this playlist. Otherwise the person does it there.
+            if (line.section != "remove") { desk.stage.messages.show("“${gone.title}” can’t be removed here.", "Remove on YouTube Music") { desk.finish(list.route) }; return false }
+            if (!desk.ledger.add(owner, key, "off")) return false
+            if (operation.press(line) == false) { desk.ledger.clear(owner, key); return false }
             val done = operation.until(8_000) {
                 val words = operation.heard?.takeIf { it.section == "tied" }?.title
                 val page = desk.browser?.page
@@ -364,7 +350,7 @@ import kotlinx.coroutines.flow.first
                     else -> null
                 }
             }
-            if (done != null) desk.doubts.clear(owner, key)
+            if (done != null) desk.ledger.clear(owner, key) else desk.unclear("YouTube Music hasn’t confirmed that “${gone.title}” is out.", key, list.route)
             return done == true
         } finally { operation.close() }
     }
@@ -377,6 +363,5 @@ import kotlinx.coroutines.flow.first
         leaveAdding()
         selection = null
         editor = null
-        unsure = false
     }
 }

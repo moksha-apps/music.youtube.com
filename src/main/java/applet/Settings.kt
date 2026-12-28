@@ -62,7 +62,7 @@ private fun mark(title: String) = title.lowercase().let {
 }
 
 /** One group of the site's settings. Every line presses the site's own control and follows what it then shows. */
-@Composable internal fun SectionPage(title: String, rows: List<Choice>?, lost: Boolean, busy: Boolean, back: () -> Unit, press: (Choice) -> Unit, visit: () -> Unit) {
+@Composable internal fun SectionPage(title: String, rows: List<Choice>?, lost: Boolean, busy: Boolean, back: () -> Unit, press: (Choice) -> Unit, visit: () -> Unit, open: (Choice) -> Boolean = { false }) {
     val here = rows.orEmpty().any { it.kind == "tab" && it.on && it.title == title }
     val lines = if (here) rows.orEmpty().filter { it.kind == "setting" || it.kind == "option" } else emptyList()
     // A switch moves under the finger and goes back when the site keeps its old state.
@@ -82,6 +82,8 @@ private fun mark(title: String) = title.lowercase().let {
                     if (row.kind == "option") SheetRow(row.title, value = row.detail, enabled = !busy, trailing = { Mark(Symbol.Right, muted, 18) }) { press(row) }
                     // The site did not say whether this one is on. Its own page can.
                     else if (!row.known) SheetRow(row.title, value = "Opens page", trailing = { Mark(Symbol.Site, muted, 18) }, press = visit)
+                    // Its last press has no answer. Pressing it offers a look on the site.
+                    else if (open(row)) SheetRow(row.title, value = "Not confirmed", trailing = { Mark(Symbol.Info, muted, 18) }) { press(row) }
                     else SwitchRow(row.title, asked?.takeIf { it.title == row.title }?.on ?: row.on, row.detail, enabled = !busy) { if (it != row.on) { asked = row.copy(on = it); press(row) } }
                 }
             }

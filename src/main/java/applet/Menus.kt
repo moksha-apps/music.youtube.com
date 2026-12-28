@@ -56,7 +56,7 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
     MenuLine(9, "Go to album", Symbol.Album, waiting = true), MenuLine(10, "Go to artist", Symbol.Person, waiting = true))
 
 @Composable private fun MenuRow(line: MenuLine, press: (Choice) -> Unit) {
-    if (!line.waiting) SheetRow(line.text, line.icon, danger = line.danger) { line.run?.invoke() ?: line.choice?.let(press) }
+    if (!line.waiting) SheetRow(line.text, line.icon, value = if (line.choice?.section == "site") "Opens page" else "", danger = line.danger) { line.run?.invoke() ?: line.choice?.let(press) }
     else Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = Gutter, vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             Mark(line.icon, edge, 20)
@@ -119,7 +119,7 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
                     FlowRow(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp), Arrangement.spacedBy(8.dp, Alignment.End)) {
                         val buttons = last.filter { it.kind == "button" && it.title != "New playlist" }
                         buttons.forEachIndexed { index, button ->
-                            Action(button.title, tone = if (index < buttons.lastIndex) Tone.PLAIN else if (button.title.contains("delete", true)) Tone.DANGER else Tone.MAIN,
+                            Action(if (button.section == "site") "Finish on YouTube Music" else button.title, tone = if (index < buttons.lastIndex) Tone.PLAIN else if (button.title.contains("delete", true)) Tone.DANGER else Tone.MAIN,
                                 enabled = !off, height = 44.dp) { press(button) }
                         }
                     }
@@ -173,7 +173,7 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
     if (lists.none { it.token.isNotEmpty() }) SheetNote("YouTube Music didn’t say which songs these playlists are for.")
     if (lists.none { it.token.isNotEmpty() }) SheetRow("Choose there", Symbol.Site, value = "Opens page", press = byHand)
     if (found.isEmpty()) SheetNote("No playlist with that name.")
-    if (create != null) SheetRow("New playlist", Symbol.Plus) { if (!off) press(create) }
+    if (create != null) SheetRow("New playlist", Symbol.Plus, value = if (create.section == "site") "Opens page" else "") { if (!off) press(create) }
     SheetAction("Done", press = close)
 }
 
@@ -188,16 +188,16 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
     var audience by remember(start, form.section.isEmpty()) { mutableStateOf(draft?.audience ?: form.section) }
     LaunchedEffect(name, about, audience) { if (!start && (name.isNotEmpty() || about.isNotEmpty())) drafts["new"] = Draft(form, name, about, audience) }
     SheetTitle(if (form.on) "Edit playlist" else "New playlist")
-    if (form.section.isEmpty()) return Unclear(byHand)
+    if (form.section.isEmpty() || form.token.isEmpty()) return Unclear(byHand)
     PlaylistFields(name, { name = it }, about, { about = it })
     Audience(audience, "On your profile and in search") { audience = it }
     SheetAction(if (busy) "Saving…" else button, name.isNotBlank() && !busy) { save(name.trim(), about, audience) }
 }
 
-/** The site's form did not say who can see the playlist. Only its own form can answer that, so nothing is offered here. */
+/** The site's form did not say which playlist it is for or who can see it, so nothing is offered here. */
 @Composable internal fun Unclear(byHand: () -> Unit) {
-    Label("YouTube Music didn’t say who can see this playlist. Choose that in its own form.", Modifier.padding(horizontal = Gutter, vertical = 12.dp), 14, soft)
-    SheetAction("Open the form", press = byHand)
+    Label("YouTube Music didn’t say enough about this playlist to change it here.", Modifier.padding(horizontal = Gutter, vertical = 12.dp), 14, soft)
+    SheetAction("Open YouTube Music", press = byHand)
 }
 
 @Composable internal fun PlaylistFields(name: String, setName: (String) -> Unit, about: String, setAbout: (String) -> Unit) {

@@ -83,7 +83,8 @@ import org.json.JSONObject
 @Stable internal class Desk(private val app: MainActivity, val stage: Stage, private val session: Session, private val scope: CoroutineScope) : Host {
     val main = Lane(session, "main", scope, { app.document.takeIf { app.owner != null } }) { app.owner }
     val player = Lane(session, "player", scope, { app.playerDocument.takeIf { it.isNotEmpty() } }) { app.owner }
-    val doubts = Doubts()
+    /** Shared with everything else that changes the account, and kept when this desk is made again. */
+    val ledger = app.ledger
     val lists = PlaylistWork(this, scope)
     /** Grows whenever everything in progress is dropped. A job from before may not say anything any more. */
     var turn = 0
@@ -105,8 +106,37 @@ import org.json.JSONObject
     override val casting get() = false
 
     fun refused(what: String = "YouTube Music didn’t take that.") = said.show(what, "Open page", run = ::visit)
-    /** For a change nobody can vouch for. [checked] runs once the person goes to look on the site. */
-    fun unclear(what: String, checked: () -> Unit = {}) = said.show(what, "Check on YouTube Music") { checked(); visit() }
+    /** For a change nobody can vouch for. It stays open until the person has seen [path] on the site and says so. */
+    fun unclear(what: String, effect: String = "", path: String = "") {
+        val expected = app.owner
+        said.show(what, "Check on YouTube Music") {
+            if (effect.isEmpty() || expected == null) visit() else { stage.close(); app.review(Review(expected, effect, path)) }
+        }
+    }
+    /** Asks for the result once the person is back from the site. Only their yes ends the attempt. */
+    fun reviewed(review: Review) {
+        if (review.owner != app.owner) return
+        ask("Did you see the result?", "You were on YouTube Music to check a change that had no answer. If you saw how it ended, you can use that button again.", "I saw it", "Not yet") { ledger.clear(review.owner, review.what) }
+    }
+    /** The page where a person can finish something about [item] themselves. A song in a playlist is found in that playlist. */
+    fun siteOf(item: String): String {
+        val list = android.net.Uri.parse(item).getQueryParameter("list").orEmpty()
+        return when {
+            list.isNotEmpty() -> "/playlist?list=" + android.net.Uri.encode(list)
+            item.startsWith("/watch") || item.isEmpty() -> ""
+            else -> item
+        }
+    }
+    /** Leaves a change to the person, on the site's own page of the same item. Whatever the site had open for it is closed first. */
+    fun finishThere(operation: Operation?) {
+        val item = operation?.item.orEmpty()
+        val player = operation?.player == true
+        operation?.close()
+        stage.close()
+        if (player) app.openPlayer() else app.visitPlace(siteOf(item))
+    }
+    /** The same for a page whose address is known. */
+    fun finish(route: String) { stage.close(); app.visitPlace(route) }
     /** For what only the site's own player can do. */
     fun byPlayer(what: String) = said.show(what, "Open player") { app.openPlayer() }
 
@@ -164,9 +194,19 @@ import org.json.JSONObject
 
     override fun header(entry: Entry, button: HeaderButton) {
         val page = browser ?: return
+        val owner = app.owner ?: return refused()
+        val word = button.title.lowercase()
+        val what = (if ("library" in word) "library " else if ("subscri" in word) "subscribe " else return refused()) + idOf(entry.route)
+        val goal = if (button.on) "off" else "on"
+        // The page already shows what the open attempt asked for.
+        if (ledger.wanted(owner, what).let { it != null && it != goal }) ledger.clear(owner, what)
+        if (waits(what, button.title, entry.route)) return
+        if (!ledger.add(owner, what, goal)) return unsaved()
         scope.launch {
-            val done = page.press(button) ?: return@launch
-            if (!done) { if (browser === page) refused("YouTube Music hasn’t confirmed the change.") }
+            val done = page.press(button)
+            if (done == true || done == null) ledger.clear(owner, what)
+            if (done == null) return@launch
+            if (!done) { if (browser === page) unclear("YouTube Music hasn’t confirmed the change.", what, entry.route) }
             else said.show(when {
                 "library" in button.title.lowercase() -> if (button.on) "Removed from your library" else "Saved to your library"
                 button.title.startsWith("Subscri", true) -> if (button.on) "Unsubscribed" else "Subscribed"
@@ -238,57 +278,103 @@ import org.json.JSONObject
 
     private val immediate = Regex("(?i)^(?:(?:save|add) .*(?:library|later)|remove .*|mark as .*|(?:un)?pin .*|not interested|hide.*|don.t recommend.*)$")
 
-    private fun act(operation: Operation, choice: Choice) = "act ${operation.item} ${operation.expected} ${choice.kind} ${choice.title}"
-    /** Asks for a look on the site instead of sending something twice. True when there is such a doubt. */
-    private fun doubted(what: String, title: String): Boolean {
-        if (!doubts.has(app.owner, what)) return false
-        val owner = app.owner
-        unclear("YouTube Music hasn’t confirmed “$title” yet.") { doubts.clear(owner, what) }
+    /** What a line would change, by ID and kind. Every place that offers the same change gets the same words. */
+    private fun effect(operation: Operation, choice: Choice): String {
+        val id = idOf(operation.item).ifEmpty { "queue" }
+        val word = choice.title.lowercase()
+        return when {
+            choice.kind == "rate" -> "rate $id"
+            choice.kind == "playlist" -> "add $id ${choice.target}"
+            choice.kind == "button" -> "${choice.section.ifEmpty { "answer" }} $id ${choice.target.ifEmpty { operation.expected }}"
+            "library" in word -> "library $id"
+            "later" in word -> "later $id"
+            "pin " in word -> "pin $id"
+            "played" in word -> "played $id"
+            "playlist" in word -> "remove $id ${android.net.Uri.parse(operation.item).getQueryParameter("list").orEmpty()}"
+            "history" in word -> "history $id"
+            "queue" in word -> "queue $id"
+            else -> "hide $id"
+        }
+    }
+    /** Where a line leads: on or off. Empty for a change that cannot be read back. */
+    private fun wanted(choice: Choice) = when {
+        choice.kind == "rate" -> if (choice.on) "none" else choice.title + "d"
+        Regex("(?i)^(?:save|add) .*(?:library|later)|^pin .*|^mark as played").containsMatchIn(choice.title) -> "on"
+        Regex("(?i)^remove .*(?:library|later)|^unpin .*|^mark as unplayed").containsMatchIn(choice.title) -> "off"
+        else -> ""
+    }
+    /** Asks for a look on the site instead of sending something twice. True when there is such an attempt. */
+    private fun waits(what: String, title: String, item: String): Boolean {
+        if (!ledger.has(app.owner, what)) return false
+        unclear("YouTube Music hasn’t confirmed “$title” yet.", what, siteOf(item))
         return true
     }
+    private fun unsaved() = said.show("This change couldn’t be written down on this phone, so it wasn’t sent.")
 
-    /** Presses a line that acts at once. Only the site's own words say that it worked. */
+    /** Presses a line that acts at once. Only words about this very item, or the opposite line in its menu, say that it worked. */
     private suspend fun settle(operation: Operation, choice: Choice) {
         val owner = app.owner
         val turn = turn
-        val what = act(operation, choice)
-        if (doubted(what, choice.title)) return operation.close()
-        doubts.add(owner, what)
+        val what = effect(operation, choice)
+        val goal = wanted(choice)
+        // The menu now offers the way back from the open attempt, so that one worked.
+        if (goal.isNotEmpty() && ledger.wanted(owner, what).let { it != null && it.isNotEmpty() && it != goal }) ledger.clear(owner, what)
+        if (waits(what, choice.title, operation.item)) return operation.close()
+        if (!ledger.add(owner, what, goal)) { operation.close(); return unsaved() }
         if (operation.press(choice) == false) {
-            doubts.clear(owner, what)
+            ledger.clear(owner, what)
             val tell = operation.live && still(turn)
             operation.close()
             if (tell) refused()
             return
         }
         operation.release()
-        if (operation.until(6_000) { operation.heard } != null) doubts.clear(owner, what)
-        else if (still(turn) && (operation.live || operation.failed)) unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.") { doubts.clear(owner, what) }
+        val words = operation.until(6_000) { operation.heard }
+        if (words?.section == "tied") return ledger.clear(owner, what)
+        if (goal.isNotEmpty() && still(turn)) {
+            val again = operation.again()
+            try {
+                if (again?.until(9_000) { again.rows?.firstOrNull { row -> row.kind == "choice" && wanted(row).let { it.isNotEmpty() && it != goal } && effect(again, row) == what } } != null) {
+                    ledger.clear(owner, what)
+                    if (words == null && still(turn)) said.show("Done")
+                    return
+                }
+            } finally { again?.close() }
+        }
+        // The site's own words are already on screen. The attempt stays open, and pressing it again offers the check.
+        if (words == null && still(turn) && (operation.live || operation.failed)) unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.", what, siteOf(operation.item))
+    }
+
+    /** What the site says about a song's rating in a menu: liked, disliked or none. */
+    private fun rating(rows: List<Choice>?): String? {
+        val thumbs = rows.orEmpty().filter { it.kind == "rate" && it.known }
+        return thumbs.firstOrNull { it.on }?.let { it.title + "d" } ?: if (thumbs.size == 2) "none" else null
     }
 
     /** Presses a thumb in a menu and reads the thumb back, from the same menu or from a fresh one. */
     private suspend fun thumb(operation: Operation, choice: Choice) {
         val owner = app.owner
         val turn = turn
-        val what = act(operation, choice)
-        // An explicit thumb in a menu opened after the doubt settles it.
-        doubts.clear(owner, what)
-        doubts.add(owner, what)
-        fun now(from: Operation) = from.rows?.firstOrNull { it.kind == "rate" && it.title == choice.title && it.known }?.on
+        val what = effect(operation, choice)
+        val goal = wanted(choice)
+        ledger.wanted(owner, what)?.let { if (it == rating(operation.rows)) ledger.clear(owner, what) }
+        if (ledger.has(owner, what)) { if (stage.work === operation) stage.sheet = null; waits(what, "your rating", operation.item); return }
+        if (!ledger.add(owner, what, goal)) return unsaved()
         val taken = operation.press(choice)
-        val done: Boolean? = if (taken == false) false else if (operation.until(5_000) { if (now(operation) == !choice.on) Unit else null } != null) true else {
+        val done = taken != false && (operation.until(5_000) { if (rating(operation.rows) == goal) Unit else null } != null || run {
             val again = operation.again()
-            try { again?.until(9_000) { now(again) }?.let { it != choice.on } } finally { again?.close() }
-        }
-        if (done != null) doubts.clear(owner, what)
+            try { again?.until(9_000) { if (rating(again.rows) == goal) Unit else null } != null } finally { again?.close() }
+        })
+        if (done || taken == false) ledger.clear(owner, what)
         if (!still(turn)) return
-        if (done == true) { if (!operation.live && stage.work === operation) stage.sheet = null; return }
+        if (done) { if (!operation.live && stage.work === operation) stage.sheet = null; return }
         if (stage.work === operation) stage.sheet = null else return
-        if (done == false) refused() else unclear("YouTube Music hasn’t confirmed your rating yet.") { doubts.clear(owner, what) }
+        if (taken == false) refused() else unclear("YouTube Music hasn’t confirmed your rating yet.", what, siteOf(operation.item))
     }
 
     /** Presses a line of a site menu for the operation that showed it. */
     fun press(operation: Operation, choice: Choice) {
+        if (choice.section == "site") return finishThere(stage.detach() ?: operation)
         if (choice.path.isNotEmpty()) {
             stage.sheet = null
             if (choice.path.startsWith("/watch?")) play(choice.path) else open(choice.path)
@@ -323,28 +409,30 @@ import org.json.JSONObject
                     when (end) {
                         Outcome.CONFIRMED -> { val told = operation.heard?.section == "tied"; leave(); if (!told) said.show("Saved to ${list.title}") }
                         Outcome.REFUSED -> if (!asks) { leave(false); refused("YouTube Music didn’t save it to ${list.title}.") }
-                        Outcome.UNKNOWN -> { leave(false); unclear("YouTube Music hasn’t confirmed “${list.title}” yet.") { lists.checked(operation.item, list.id) } }
+                        Outcome.UNKNOWN -> { leave(false); unclear("YouTube Music hasn’t confirmed “${list.title}” yet.", lists.effect(operation.item, list.id), "/playlist?list=" + list.id) }
                     }
                     return@launch
                 }
                 val answer = choice.kind == "button" && choice.title != "New playlist" && !Regex("(?i)^(?:cancel|close|no)$").matches(choice.title)
                 val owner = app.owner
-                val what = act(operation, choice)
+                // The question names the playlist, the button only says yes.
+                val about = operation.rows.orEmpty().firstOrNull { it.kind == "dialog" }
+                val what = effect(operation, choice.copy(section = about?.section.orEmpty(), target = about?.target.orEmpty()))
                 if (answer) {
-                    if (doubted(what, choice.title)) return@launch leave(false)
-                    doubts.add(owner, what)
+                    if (waits(what, choice.title, operation.item)) return@launch leave(false)
+                    if (!ledger.add(owner, what)) { leave(false); return@launch unsaved() }
                 }
                 val taken = operation.press(choice)
-                if (answer && taken == false) doubts.clear(owner, what)
+                if (answer && taken == false) ledger.clear(owner, what)
                 if (!mine()) return@launch
                 if (taken == false) { if (operation.live || operation.failed) refused(); return@launch }
                 when {
                     choice.kind == "button" && Regex("(?i)^(?:cancel|close|no)$").matches(choice.title) -> leave(false)
                     answer -> {
                         leave()
-                        // An answer about a playlist has to name that playlist.
-                        if (operation.until(6_000) { operation.heard?.takeIf { operation.expected.isEmpty() || it.section == "tied" } } != null) doubts.clear(owner, what)
-                        else if (still(turn) && (operation.live || operation.failed)) unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.") { doubts.clear(owner, what) }
+                        // An answer has to name the same item. Other words are shown, and the attempt stays open.
+                        if (operation.until(6_000) { operation.heard?.takeIf { it.section == "tied" } } != null) ledger.clear(owner, what)
+                        else if (still(turn) && (operation.live || operation.failed)) unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.", what, siteOf(operation.item))
                     }
                     choice.kind == "choice" && stage.sheet is Local.Options -> leave(false)
                     taken == null -> { leave(false); unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.") }
@@ -363,12 +451,8 @@ import org.json.JSONObject
     /** The operation whose last press has no result yet. Its sheet takes no other press. */
     var pressing by mutableStateOf<Operation?>(null)
         private set
-    /** Shows the site's own page with its dialog still open, for a choice that cannot be read here. */
-    fun byHand() {
-        stage.detach()?.leave()
-        lists.leaveEditor()
-        visit()
-    }
+    /** Goes to the item on the site's own page, for a choice that cannot be read here. */
+    fun byHand() = finishThere(stage.detach() ?: lists.takeEditor())
 
     /** What this phone adds to the site's menu. */
     fun mine(menu: Local.Menu): List<MenuLine> = buildList {
@@ -452,18 +536,16 @@ import org.json.JSONObject
             val live = transport ?: return Outcome.REFUSED
             val owner = app.owner
             if (live.track?.id != id) return Outcome.REFUSED
-            doubts.add(owner, "rate $id")
+            if (!ledger.add(owner, "rate $id", wanted)) return Outcome.REFUSED
             val taken = sent("rate", if (like) "like" else "dislike", from = from)
             val end = if (taken == false) Outcome.REFUSED
                 else if (withTimeoutOrNull(4_500) { snapshotFlow { live.track?.id to live.rating }.first { it.first != id || it.second == wanted } } == id to wanted) Outcome.CONFIRMED
                 else Outcome.UNKNOWN
-            if (end != Outcome.UNKNOWN) doubts.clear(owner, "rate $id")
+            if (end != Outcome.UNKNOWN) ledger.clear(owner, "rate $id")
             return end
         }
-        private fun unrated(id: String, what: String) {
-            val owner = app.owner
-            said.show(what, "Check on YouTube Music") { doubts.clear(owner, "rate $id"); visit() }
-        }
+        /** Liked songs is the one page that shows a like for certain. */
+        private fun unrated(id: String, what: String) = unclear(what, "rate $id", "/playlist?list=LM")
         override fun rate(like: Boolean, refused: () -> Unit) {
             val live = transport ?: return refused()
             val id = live.track?.id ?: return refused()
@@ -471,8 +553,10 @@ import org.json.JSONObject
             val from = live.rating.ifEmpty { "none" }
             val now = if (like) "liked" else "disliked"
             val wanted = if (from == now) "none" else now
-            // The last press has no answer yet. Another one could take it back.
-            if (doubts.has(app.owner, "rate $id")) { refused(); return unrated(id, "YouTube Music hasn’t confirmed your rating yet.") }
+            // The player shows what the last press asked for, so that one worked.
+            if (ledger.wanted(app.owner, "rate $id") == from) ledger.clear(app.owner, "rate $id")
+            // It has no answer yet. Another press could take it back.
+            if (ledger.has(app.owner, "rate $id")) { refused(); return unrated(id, "YouTube Music hasn’t confirmed your rating yet.") }
             val turn = turn
             scope.launch {
                 val end = rated(id, like, from, wanted)
@@ -587,19 +671,36 @@ import org.json.JSONObject
             open
         }
     }
+    /** Settings have no IDs. Their own fixed name stands for them, shortened so that nothing readable is stored. */
+    private fun setting(choice: Choice) = "setting " + Integer.toHexString((choice.section + "/" + choice.title).hashCode())
+    /** True while nobody knows whether the last press on this switch worked. */
+    fun open(choice: Choice) = choice.kind == "setting" && ledger.has(app.owner, setting(choice))
     /** Presses one line of the settings. A switch counts only once the site shows it the other way. */
     fun change(operation: Operation?, choice: Choice) {
+        if (choice.section == "site") return visit()
         if (operation == null || operation.busy || choice.kind == "setting" && !choice.known) return
         val turn = turn
+        val owner = app.owner
+        val what = setting(choice)
+        val goal = if (choice.on) "off" else "on"
+        val counts = choice.kind == "setting" || choice.kind == "button" && !Regex("(?i)^(?:cancel|close|no)$").matches(choice.title)
+        if (counts) {
+            if (choice.kind == "setting" && ledger.wanted(owner, what).let { it != null && it != goal }) ledger.clear(owner, what)
+            if (waits(what, choice.title, "")) return
+            if (!ledger.add(owner, what, goal)) return unsaved()
+        }
         scope.launch {
             val taken = operation.press(choice)
             val done = when {
                 taken == false -> false
-                choice.kind != "setting" -> taken
+                !counts -> taken
+                choice.kind == "button" -> if (operation.until(6_000) { operation.heard?.takeIf { it.section == "tied" } } != null) true else null
                 else -> if (operation.until(6_000) { operation.rows?.firstOrNull { it.kind == "setting" && it.title == choice.title && it.known }?.takeIf { it.on != choice.on } } != null) true else null
             }
+            if (counts && done != null) ledger.clear(owner, what)
             if (done == true || !still(turn) || !operation.live && !operation.failed) return@launch
-            if (done == false) said.show("YouTube Music didn’t take that.") else unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.")
+            if (done == false) said.show("YouTube Music didn’t take that.") else if (counts) unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.", what)
+            else unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.")
         }
     }
     fun closeSettings() { settings?.close(); settings = null }

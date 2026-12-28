@@ -76,6 +76,7 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
     private var open = true
     private val writes get() = open && allowed()
     private var dropped = false
+    val player get() = lane.context == "player"
     var ended by mutableStateOf(false)
         private set
     private val proven get() = owner != null && document != null && owner == lane.owner() && document == lane.document()
@@ -156,7 +157,7 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
         // The button in the site's own message belongs to a change that was already made. It outlives the sheet.
         return try {
             send("press", notice) {
-                put("token", choice.token).put("title", choice.title)
+                put("token", choice.token).put("title", choice.title).put("section", choice.section)
                 if (choice.target.isNotEmpty()) put("target", choice.target)
                 if (choice.known) put("on", choice.on)
             }
@@ -168,7 +169,9 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
         if (busy || !writes) return false
         busy = true
         heard = null
-        return try { send("submit") { put("token", form.token).put("title", form.title).put("name", name).put("about", about).put("privacy", privacy) } }
+        return try { send("submit") { put("token", form.token).put("title", form.title).put("section", form.section).put("name", name).put("about", about).put("privacy", privacy)
+            // What the person saw in the form. The page writes nothing over anything else.
+            .put("wasName", if (form.on) form.title else "").put("wasAbout", form.detail) } }
         finally { busy = false }
     }
 
@@ -204,9 +207,6 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
         open = false
         lane.scope.launch { try { until(8_000) { heard }; delay(6_000) } finally { cancel(false) } }
     }
-
-    /** Leaves the site's own surface open, for a person to finish it there. */
-    fun leave() { open = false; dropped = true; cancel(false) }
 
     fun cancel(clear: Boolean = true) {
         open = false

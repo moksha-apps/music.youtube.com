@@ -51,8 +51,8 @@ import kotlinx.coroutines.launch
             else Loading { repeat(5) { SheetBone(it) } }
             return@Column
         }
-        if (start.section.isEmpty()) return@Column Unclear(byHand)
-        if (unsure) Note("YouTube Music hasn’t confirmed your changes. Check them there before you save again.", Modifier.padding(Gutter)) { TextLink("Open original page", action = byHand) }
+        if (start.section.isEmpty() || form != null && form.token.isEmpty()) return@Column Unclear(byHand)
+        if (unsure) Note("YouTube Music hasn’t confirmed your changes. Check them there before you save again.", Modifier.padding(Gutter)) { TextLink("Check", action = byHand) }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             item("form") {
                 Column {

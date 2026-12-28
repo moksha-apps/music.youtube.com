@@ -43,6 +43,13 @@ private fun tabOf(path: String) = when {
     val session = client
     val desk = remember(session) { session?.let { Desk(this, stage, it, scope) } }
     DisposableEffect(desk) { this@Dashboard.desk = desk; onDispose { desk?.stop(); if (this@Dashboard.desk === desk) this@Dashboard.desk = null } }
+    // Back from looking at an uncertain change. The question waits until the account has proved itself again.
+    LaunchedEffect(review, owner, visiting, desk) {
+        val seen = review?.takeIf { it.seen } ?: return@LaunchedEffect
+        if (visiting || owner == null || desk == null) return@LaunchedEffect
+        review = null
+        desk.reviewed(seen)
+    }
     // Something typed before the account had to prove itself again is offered once it has.
     LaunchedEffect(owner, desk) {
         if (owner == null || desk == null || stage.pages.any { it is Local.Edit }) return@LaunchedEffect
@@ -322,7 +329,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             if (!tab.on) press(tab)
             desk.local(Local.Section(tab.title))
         }, { stage.sheet = Local.Switcher }, desk::visit, desk::local)
-        is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, remote?.busy == true, back, ::press, desk::visit)
+        is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, remote?.busy == true, back, ::press, desk::visit) { desk.open(it) }
         Local.Accounts -> AccountsPage(accountList(), if (deleting.isNotEmpty()) "An account’s data is still being erased. It finishes the next time the app opens." else "", back,
             { stage.sheet = Local.AccountMenu(it.slot) }, { switchAccount(null) }) { account, to -> reorder(account.handle, to) }
         Local.Clock -> ClockPage(this, transport?.track?.let { if (transport?.sleepAtEnd?.isNotEmpty() == true) "End of song" else transport?.sleepMinutes?.takeIf { it > 0 }?.let { "$it min left" } ?: "Off" }.orEmpty(), back,
@@ -341,9 +348,9 @@ private fun Tab?.rank() = this?.ordinal ?: 9
                     else { go(address, replace = away); stage.detour = place.serial }
                 }, ::reload) { if (mine()) lists.add(it, local.entry) }
         }
-        is Local.Edit -> EditPage(local.entry, lists.editor?.rows?.firstOrNull { it.kind == "form" }, lists.editor?.lost != false, lists.unsure,
+        is Local.Edit -> EditPage(local.entry, lists.editor?.rows?.firstOrNull { it.kind == "form" }, lists.editor?.lost != false, lists.unsure(local.entry),
             desk.browser?.page?.rows.orEmpty().filter { it.member && it.path.startsWith("/watch?") }, desk::visit,
-            { stage.question = it }, { stage.pages.remove(local) }, desk::byHand, { form, name, about, audience, out -> lists.save(local.entry, form, name, about, audience, out) }) { answer ->
+            { stage.question = it }, { stage.pages.remove(local) }, { if (lists.unsure(local.entry)) lists.check(local.entry) else desk.byHand() }, { form, name, about, audience, out -> lists.save(local.entry, form, name, about, audience, out) }) { answer ->
             if (!answer.stay) stage.pages.remove(local)
             stage.messages.show(answer.text)
         }
@@ -380,7 +387,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
                 val bare = sheet.entry.menu.isEmpty() && !sheet.player
                 key(work) { SiteSheet(sheet.entry.title, sheet.entry.subtitle, sheet.entry.image, sheet.entry.person, if (bare) listOf(Choice("", "")) else work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work || desk.lists.busy,
                     if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { if (work != null) desk.press(work, it) }, { form, name, about, audience -> if (work != null) desk.lists.create(work, form, name, about, audience) },
-                    { stage.sheet = null; if (sheet.player) openPlayer() else visit() }, shut) { if (sheet.player) { stage.detach()?.leave(); stage.sheet = null; openPlayer() } else desk.byHand() } }
+                    { stage.sheet = null; if (sheet.player) openPlayer() else visit() }, shut, desk::byHand) }
             }
             is Local.Options, Local.NewPlaylist -> if (desk != null) {
                 key(work) { SiteSheet((sheet as? Local.Options)?.title ?: "New playlist", "", "", false, work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work || desk.lists.busy, emptyList(), { if (work != null) desk.press(work, it) },
