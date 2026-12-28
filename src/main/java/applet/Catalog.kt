@@ -384,8 +384,8 @@ class CatalogMemory {
         }
         if (filtering && !searching) {
             BasicTextField(filter, { filter = it.take(120) },
-                Modifier.fillMaxWidth().semantics { contentDescription = "Filter loaded page" }.background(surface).padding(14.dp),
-                singleLine = true, textStyle = TextStyle(color = ink, fontSize = 17.sp),
+                Modifier.fillMaxWidth().semantics { contentDescription = "Filter loaded page" }.clip(RoundedCornerShape(Corner)).background(surface).padding(14.dp),
+                singleLine = true, textStyle = TextStyle(color = ink, fontFamily = Display, fontSize = 17.sp),
                 decorationBox = { field -> if (filter.isEmpty()) Label("Filter this page by title or artist", color = muted); field() })
         }
         val refresh = Modifier.pullRefresh(path) { navigate(path) }
@@ -548,12 +548,12 @@ class CatalogMemory {
         for ((icon, route) in listOf(Symbol.Home to "/", Symbol.Explore to "/explore", Symbol.Search to "search", Symbol.Library to "/library")) {
             val active = route == path || route == "/library" && path.startsWith("/library/") ||
                 route == "search" && path.startsWith("/search?")
-            val color = if (active) ink else muted
+            val color = if (active) accent else muted
             Column(Modifier.weight(1f).semantics { selected = active }
                 .clickable(role = Role.Tab) { if (path != route) navigate(route) }
                 .padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Mark(icon, if (active) accent else color, 22)
-                Label(icon.name, Modifier.padding(top = 3.dp), 12, color, weight = FontWeight.Medium)
+                Mark(icon, color, 22)
+                Label(icon.name, Modifier.padding(top = 3.dp), 12, color, weight = if (active) FontWeight.Bold else FontWeight.Medium)
             }
         }
 
@@ -572,7 +572,7 @@ class PlayerUi {
 
 @Composable internal fun CheckingPlayer(ui: PlayerUi, pause: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = ui::close) {
-        Column(Modifier.fillMaxWidth().background(card, RoundedCornerShape(24.dp)).padding(20.dp),
+        Column(Modifier.fillMaxWidth().background(card, RoundedCornerShape(Corner)).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Label("Checking playback…", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, 20)
             Action("Pause", Modifier.fillMaxWidth(), Tone.MAIN, action = pause)
@@ -746,7 +746,7 @@ class PlayerUi {
     Row(Modifier.fillMaxWidth().combinedClickable(onClickLabel = kind, onClick = choose,
         onLongClick = if (links) toggle else null, onLongClickLabel = if (links) "Show options" else null).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         val number = item.optString("number")
-        if (number.isNotEmpty()) Label(number, Modifier.widthIn(min = 26.dp).padding(end = 6.dp), color = muted, size = 13)
+        if (number.isNotEmpty()) Label(number, Modifier.widthIn(min = 26.dp).padding(end = 6.dp), color = muted, size = 13, mono = true)
         artwork.Cover(item.optString("image"),Modifier.size(54.dp).then(if (kind == "Artist or profile") Modifier.clip(CircleShape) else Modifier))
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Label(item.optString("title"), color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 2)
@@ -778,10 +778,12 @@ private fun matchesSong(item: JSONObject, song: Selection?): Boolean {
 }
 
 @Composable internal fun Category(name: String, current: Boolean = false, onGradient: Boolean = false, action: () -> Unit) {
+    val shape = RoundedCornerShape(Corner)
     Box(Modifier.heightIn(min = 48.dp).semantics { selected = current }.clickable(role = Role.Button,onClick = action),
         contentAlignment = Alignment.Center) {
-        Label(name,Modifier.background(if (current) ink else if (onGradient) line else surface, RoundedCornerShape(10.dp))
-            .padding(horizontal = 14.dp,vertical = 8.dp),14,if (current) paper else ink, FontWeight.Medium)
+        Label(name,Modifier.clip(shape).background(if (current) accent else if (onGradient) line else surface)
+            .then(if (current || onGradient) Modifier else Modifier.border(1.dp, line, shape))
+            .padding(horizontal = 14.dp,vertical = 8.dp),14,if (current) onAccent else ink, FontWeight.Medium)
     }
 }
 

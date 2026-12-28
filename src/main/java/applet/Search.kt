@@ -4,10 +4,12 @@ import android.net.Uri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -32,16 +34,21 @@ internal fun ColumnScope.SearchPanel(
         if (query.isEmpty()) emptyList() else rows.asSequence().map { it.value.optString("title") }
             .filter { it.contains(query, true) && it !in memory.recent }.distinct().take(5).toList()
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = Gutter), verticalAlignment = Alignment.CenterVertically) {
-        BasicTextField(memory.phrase, { memory.phrase = it.take(180) },
-            Modifier.weight(1f).semantics { contentDescription = "Search music" }.background(surface).padding(14.dp),
-            singleLine = true, textStyle = TextStyle(color = ink, fontSize = 17.sp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { submit() }),
-            decorationBox = { field ->
-                if (memory.phrase.isEmpty()) Label("Songs, artists, podcasts", color = muted)
-                field()
-            })
+    Row(Modifier.fillMaxWidth().padding(horizontal = Gutter), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.weight(1f).clip(RoundedCornerShape(Corner)).background(surface).heightIn(min = 48.dp)
+            .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Mark(Symbol.Search, muted, 20)
+            BasicTextField(memory.phrase, { memory.phrase = it.take(180) },
+                Modifier.weight(1f).semantics { contentDescription = "Search music" }.padding(start = 10.dp, top = 12.dp, bottom = 12.dp),
+                singleLine = true, textStyle = TextStyle(color = ink, fontFamily = Display, fontSize = 17.sp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submit() }),
+                decorationBox = { field ->
+                    if (memory.phrase.isEmpty()) Label("Songs, artists, podcasts", color = muted)
+                    field()
+                })
+        }
         Tool(Symbol.Microphone, "Voice search", press = voice)
         Action("Go", tone = Tone.MAIN, enabled = query.isNotEmpty(), action = submit)
     }
@@ -90,23 +97,36 @@ internal fun GuestBrowser(open: (String) -> Unit, close: () -> Unit) {
     fun search() {
         if (query.isNotBlank()) open("/search?q=" + Uri.encode(query.trim()))
     }
-    Label("Listen without an account", size = 22, weight = FontWeight.Bold)
-    Label("Search and playback open on YouTube Music. Your library and saved playlists require sign-in.", color = muted)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        BasicTextField(query, { query = it.take(180) },
-            Modifier.weight(1f).semantics { contentDescription = "Guest search" }.background(surface).padding(14.dp),
-            singleLine = true, textStyle = TextStyle(color = ink, fontSize = 17.sp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { search() }),
-            decorationBox = { field ->
-                if (query.isEmpty()) Label("Songs, artists, podcasts", color = muted)
-                field()
-            })
-        Action("Search", tone = Tone.MAIN, enabled = query.isNotBlank()) { search() }
+    Eyebrow("Listen as a guest")
+    Label("Browse without signing in", size = 24, weight = FontWeight.Bold)
+    Label("Search and playback open on music.youtube.com. Your library and saved playlists need sign-in.", color = muted)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.weight(1f).clip(RoundedCornerShape(Corner)).background(surface).heightIn(min = 48.dp)
+            .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Mark(Symbol.Search, muted, 20)
+            BasicTextField(query, { query = it.take(180) },
+                Modifier.weight(1f).semantics { contentDescription = "Guest search" }.padding(start = 10.dp, top = 12.dp, bottom = 12.dp),
+                singleLine = true, textStyle = TextStyle(color = ink, fontFamily = Display, fontSize = 17.sp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { search() }),
+                decorationBox = { field ->
+                    if (query.isEmpty()) Label("Songs, artists, podcasts", color = muted)
+                    field()
+                })
+        }
+        Action("Go", tone = Tone.MAIN, enabled = query.isNotBlank()) { search() }
     }
     Action("Open YouTube Music", Modifier.fillMaxWidth()) { open("/") }
-    discovery.filterNot { it.second == "/history" }.forEach { (label, route) ->
-        Action(label, Modifier.fillMaxWidth()) { open(route) }
+    Group("Discover") {
+        val picks = discovery.filterNot { it.second == "/history" }
+        picks.forEachIndexed { index, (label, route) ->
+            if (index > 0) Divider()
+            Row(Modifier.fillMaxWidth().clickable { open(route) }.heightIn(min = 52.dp)
+                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Label(label, Modifier.weight(1f), weight = FontWeight.Medium)
+                Mark(Symbol.Site, muted, 18)
+            }
+        }
     }
     Action("Back to profiles", Modifier.fillMaxWidth(), Tone.PLAIN, action = close)
 }

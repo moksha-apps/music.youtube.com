@@ -3,6 +3,7 @@ package applet
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,9 +48,10 @@ internal enum class Symbol(val outline: String, val fill: Boolean = false) {
 
 @Composable internal fun Tool(symbol: Symbol, label: String = symbol.name, large: Boolean = false,
                                tint: Color = ink, press: () -> Unit) {
-    Box(Modifier.size(if (large) 70.dp else 48.dp).clip(CircleShape)
-        .then(if (large) Modifier.background(ink) else Modifier)
+    // The one large control on a screen — the play button — reads as a warm filled key, dark glyph on peach.
+    Box(Modifier.size(if (large) 70.dp else 48.dp).clip(if (large) RoundedCornerShape(Corner) else CircleShape)
+        .then(if (large) Modifier.background(Peach) else Modifier)
         .semantics { contentDescription = label }.clickable(role = Role.Button, onClick = press), Alignment.Center) {
-        Mark(symbol, if (large) paper else tint, if (large) 34 else 24)
+        Mark(symbol, if (large) Color(0xff231a1d) else tint, if (large) 32 else 24)
     }
 }

@@ -61,7 +61,7 @@ import androidx.compose.ui.unit.dp
         }
     }
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        listOf(Color(0xff28282e), paper, paper))).safeDrawingPadding()) {
+        listOf(Color(0xff33232a), paper, paper))).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Tool(Symbol.Collapse, "Collapse player", press = collapse)
             Box(Modifier.weight(1f), Alignment.Center) {
@@ -86,7 +86,7 @@ import androidx.compose.ui.unit.dp
                 Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, color = accent)
             Spacer(Modifier.height(12.dp))
             if (song.episode && song.duration > 0) {
-                Label("${timestamp((song.duration - song.position).coerceAtLeast(0))} left · ${song.speed}×", color = muted, size = 13)
+                Label("${timestamp((song.duration - song.position).coerceAtLeast(0))} left · ${song.speed}×", color = muted, size = 13, mono = true)
             }
             Timeline(song, seek)
             Spacer(Modifier.height(12.dp))

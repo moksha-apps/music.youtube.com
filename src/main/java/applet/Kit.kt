@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -24,6 +25,8 @@ import androidx.compose.ui.node.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,11 +49,15 @@ class Palette(val dark: Boolean, canvas: Long, background: Long, chip: Long,
     val muted = Color(meta)
     val line = Color(border)
     val accent = Color(highlight)
-    val onAccent = if (dark) Color(0xff0c1f1a) else Color.White
+    val onAccent = if (dark) Color(0xff2a1512) else Color.White
 }
 
 internal val Moksha = Palette(false, 0xffffffff, 0xfffbf7ef, 0xfff1e8da, 0xff22100c, 0xff65585e, 0xffe8deda, 0xff5e1a14)
-internal val Classic = Palette(true, 0xff0d0d10, 0xff1c1b20, 0xff29282e, 0xfffaf9fc, 0xffb6b3be, 0xff39383e, 0xffff8797)
+// Classic is YouTube Music's own dark: a warm plum-brown night with a coral highlight.
+internal val Classic = Palette(true, 0xff140f11, 0xff231a1d, 0xff2f2429, 0xfff8f1ec, 0xffb6a9a4, 0xff3a2d30, 0xffff9a84)
+
+/** The warm highlight that lifts a single moment, such as the play button or a welcome wash. */
+internal val Peach = Color(0xffedc9a0)
 
 private val palettes = staticCompositionLocalOf { Moksha }
 internal val paper: Color @Composable get() = palettes.current.paper
@@ -68,6 +75,10 @@ fun Themed(palette: Palette, content: @Composable () -> Unit) =
 
 /** Every screen edge, and the space between groups. */
 internal val Gutter = 16.dp
+
+/** Corners stay crisp: a small radius on every control, card and picture; a softer top on sheets. */
+internal val Corner = 3.dp
+internal val SheetCorner = 14.dp
 
 internal object Motion {
     val ease = CubicBezierEasing(.2f, 0f, 0f, 1f)
@@ -110,11 +121,49 @@ private class PressNode(private val source: InteractionSource) : Modifier.Node()
 
 // ---- Text -----------------------------------------------------------------
 
+// Zen Maru Gothic carries every word; IBM Plex Mono marks times, counts and small labels.
+// Both fall back to the system glyphs, so anything outside the bundled Latin subset still renders.
+internal val Display = FontFamily(
+    Font(applet.android.R.font.zen_maru_regular, FontWeight.Normal),
+    Font(applet.android.R.font.zen_maru_medium, FontWeight.Medium),
+    Font(applet.android.R.font.zen_maru_bold, FontWeight.Bold))
+internal val Mono = FontFamily(Font(applet.android.R.font.ibm_plex_mono, FontWeight.Normal))
+
+/** Headings breathe tighter than body, so large type never drifts apart. */
+private fun leading(size: Int): Float = when { size >= 26 -> 1.12f; size >= 20 -> 1.2f; size >= 17 -> 1.3f; else -> 1.45f }
+
 @Composable
 fun Label(text: String, modifier: Modifier = Modifier, size: Int = 15, color: Color = ink,
-          weight: FontWeight = FontWeight.Normal, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Unspecified) {
+          weight: FontWeight = FontWeight.Normal, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Unspecified,
+          mono: Boolean = false, tracking: TextUnit = TextUnit.Unspecified) {
     BasicText(text, modifier, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TextStyle(color = color,
-        fontSize = size.sp, lineHeight = (size * 1.35f).sp, fontWeight = weight, textAlign = align))
+        fontFamily = if (mono) Mono else Display, fontSize = size.sp, lineHeight = (size * leading(size)).sp,
+        fontWeight = weight, textAlign = align, letterSpacing = tracking))
+}
+
+/** A small uppercase monospace label that titles a section or names the source. */
+@Composable
+fun Eyebrow(text: String, modifier: Modifier = Modifier, color: Color = accent) =
+    Label(text.uppercase(), modifier.semantics { heading() }, 11, color, FontWeight.Medium, mono = true, tracking = 0.08.em)
+
+// ---- Welcome art ----------------------------------------------------------
+
+/** A warm generated wash that greets a signed-out visitor. It settles into the page below it,
+ *  so no hard edge cuts across the screen. Purely decorative — it carries no logo or wordmark. */
+@Composable
+fun Banner(modifier: Modifier = Modifier) {
+    val base = paper
+    Canvas(modifier.fillMaxWidth().clip(RoundedCornerShape(Corner))) {
+        val h = size.height
+        drawRect(Brush.verticalGradient(
+            0f to Color(0xfff2cda4), .42f to Color(0xffe08a4a), .74f to Color(0xffc1502c), 1f to base))
+        val center = Offset(size.width * .4f, h * .52f)
+        val ring = Color(0xff7a241a)
+        for (r in listOf(.56f, .4f, .26f))
+            drawCircle(ring, radius = h * r, center = center, alpha = .55f, style = Stroke(width = h * .012f))
+        drawCircle(Color(0xff5e1a14), radius = h * .12f, center = center)
+        drawCircle(Color(0xff231a1d), radius = h * .05f, center = Offset(center.x + h * .34f, center.y - h * .3f))
+    }
 }
 
 // ---- Controls -------------------------------------------------------------
@@ -127,7 +176,7 @@ fun Action(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.SOFT, 
     val fill by animateColorAsState(when (tone) { Tone.MAIN -> accent; Tone.PLAIN -> Color.Transparent; Tone.SOFT -> surface }, Motion.quick())
     val tint = when (tone) { Tone.MAIN -> onAccent; Tone.PLAIN -> accent; Tone.SOFT -> ink }
     Box(modifier.graphicsLayer { alpha = if (enabled) 1f else .45f }
-        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(14.dp)).background(fill)
+        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(Corner)).background(fill)
         .clickable(enabled = enabled, role = Role.Button, onClick = action)
         .padding(horizontal = if (tone == Tone.PLAIN) 12.dp else 18.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         Label(text, color = tint, weight = FontWeight.Medium, align = TextAlign.Center)
@@ -149,7 +198,7 @@ fun Heading(text: String, modifier: Modifier = Modifier) =
 fun Group(title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth()) {
         if (title != null) Heading(title)
-        val shape = RoundedCornerShape(18.dp)
+        val shape = RoundedCornerShape(Corner)
         Column(Modifier.fillMaxWidth().clip(shape).background(card).border(1.dp, line, shape), content = content)
     }
 }
@@ -171,7 +220,7 @@ fun Note(text: String, modifier: Modifier = Modifier, actions: @Composable RowSc
     Layout({
         Label(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, 14)
         FlowRow { actions() }
-    }, modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(surface).animateContentSize(Motion.quick())
+    }, modifier.fillMaxWidth().clip(RoundedCornerShape(Corner)).background(surface).animateContentSize(Motion.quick())
         .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)) { (message, steps), space ->
         val loose = space.copy(minWidth = 0, minHeight = 0)
         val gap = 8.dp.roundToPx()
@@ -226,7 +275,7 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
         Box(Modifier.fillMaxSize()) {
             Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = .5f * open.value) }
                 .pointerInput(Unit) { detectTapGestures { dismiss() } })
-            val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+            val shape = RoundedCornerShape(topStart = SheetCorner, topEnd = SheetCorner)
             Column(Modifier.align(Alignment.BottomCenter).statusBarsPadding().padding(top = 24.dp).widthIn(max = 560.dp).fillMaxWidth()
                 .onSizeChanged { height = it.height }
                 .graphicsLayer { translationY = (1f - open.value) * size.height }
@@ -269,14 +318,14 @@ fun Loading(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
 /** A dimmed bar as tall as one line of text of [size], so content replaces it without moving anything. */
 @Composable
 fun Bone(width: Float, modifier: Modifier = Modifier, size: Int = 15) {
-    val height = with(LocalDensity.current) { (size * 1.35f).sp.toDp() }
+    val height = with(LocalDensity.current) { (size * leading(size)).sp.toDp() }
     Box(modifier.fillMaxWidth(width).height(height), contentAlignment = Alignment.CenterStart) {
-        Spacer(Modifier.fillMaxWidth().height(height * .6f).background(line, RoundedCornerShape(5.dp)))
+        Spacer(Modifier.fillMaxWidth().height(height * .6f).background(line, RoundedCornerShape(Corner)))
     }
 }
 
 @Composable
-fun BoneShape(width: Dp, height: Dp, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(12.dp)) =
+fun BoneShape(width: Dp, height: Dp, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(Corner)) =
     Spacer(modifier.size(width, height).background(line, shape))
 
 /** A thin line for work that leaves the content in place. It always takes the same space. */

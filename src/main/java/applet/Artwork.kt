@@ -94,7 +94,7 @@ class Artwork {
                 }
             }
         }
-        Box(geometry.clip(RoundedCornerShape(8.dp)).background(surface), Alignment.Center) {
+        Box(geometry.clip(RoundedCornerShape(Corner)).background(surface), Alignment.Center) {
             val cover = bitmap
             if (cover == null) Label("♪", size = 24, color = accent)
             else Image(cover.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

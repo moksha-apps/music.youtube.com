@@ -1139,12 +1139,24 @@ class MainActivity : ComponentActivity() {
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
             .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Header(28)
             if (guestBrowse && signedOut) {
                 GuestBrowser(::visitDestination) { guestBrowse = false }
                 return@Column
             }
-            Group("Profile ${selected + 1}") {
+            // A signed-out visitor meets a warm welcome; the management view keeps the plain header.
+            val welcome = owner == null && !confirmingRemoval && !changingProfile && displayOrder.size <= 1
+            if (welcome) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Tool(Symbol.Settings, "Moksha Settings") { MokshaSettings.show(this@MainActivity) }
+                }
+                Banner(Modifier.height(228.dp))
+                Eyebrow("Moksha · music.youtube.com")
+                Column {
+                    Label("Your library,", size = 32, weight = FontWeight.Bold)
+                    Label("and a little more.", size = 32, color = accent, weight = FontWeight.Bold)
+                }
+            } else Header(28)
+            Group(if (welcome) null else "Profile ${selected + 1}") {
                 Label(status, Modifier.padding(16.dp), color = muted)
                 if (confirmingRemoval || changingProfile) return@Group
                 if (owner == null) {

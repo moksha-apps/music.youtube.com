@@ -81,7 +81,7 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
             kotlinx.coroutines.delay(1500)
         }
     }
-    Column(Modifier.fillMaxWidth().fillMaxHeight(.76f).background(paper, RoundedCornerShape(24.dp)).padding(16.dp)) {
+    Column(Modifier.fillMaxWidth().fillMaxHeight(.76f).background(paper, RoundedCornerShape(SheetCorner)).padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Label("Up next", Modifier.weight(1f), 22, weight = FontWeight.Bold)
             Action("Close", tone = Tone.PLAIN, action = close)
@@ -133,8 +133,8 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
                     initialScroll = false
                     list.requestScrollToItem(0)
                 }, Modifier.weight(1f).semantics { contentDescription = "Find in queue" }
-                    .background(surface, RoundedCornerShape(12.dp)).heightIn(min = 48.dp).padding(12.dp),
-                    singleLine = true, textStyle = TextStyle(color = ink, fontSize = 16.sp),
+                    .background(surface, RoundedCornerShape(Corner)).heightIn(min = 48.dp).padding(12.dp),
+                    singleLine = true, textStyle = TextStyle(color = ink, fontFamily = Display, fontSize = 16.sp),
                     decorationBox = { field -> if (term.isEmpty()) Label("Find in queue", color = muted); field() })
                 if (term.isNotEmpty()) Action("Clear", tone = Tone.PLAIN) {
                     focus.clearFocus(force = true)

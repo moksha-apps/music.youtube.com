@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlaybackOptions(track: Track, player: Transport, close: () -> Unit, openPlayer: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(paper, RoundedCornerShape(24.dp))
+    Column(Modifier.fillMaxWidth().background(paper, RoundedCornerShape(SheetCorner))
         .verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -79,7 +79,7 @@ fun PlaybackOptions(track: Track, player: Transport, close: () -> Unit, openPlay
                 track.playing -> "Playing"
                 else -> "Paused"
             }, weight = FontWeight.Bold)
-            if (track.duration > 0) Label("${timestamp(track.position)} of ${timestamp(track.duration)} · ${track.speed}×")
+            if (track.duration > 0) Label("${timestamp(track.position)} of ${timestamp(track.duration)} · ${track.speed}×", mono = true)
             if (track.mode.isNotBlank()) Label("Mode · ${track.mode}")
             if (track.videoWidth > 0 && track.videoHeight > 0) Label("Video · ${track.videoWidth} × ${track.videoHeight}")
         }

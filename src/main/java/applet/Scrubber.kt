@@ -63,8 +63,8 @@ internal fun timestamp(seconds: Long): String {
             }
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
-            Label(timestamp(position), size = 13, color = muted)
-            Label(timestamp(length), size = 13, color = muted)
+            Label(timestamp(position), size = 13, color = muted, mono = true)
+            Label(timestamp(length), size = 13, color = muted, mono = true)
         }
     }
 }
