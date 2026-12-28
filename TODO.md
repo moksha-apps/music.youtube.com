@@ -8,9 +8,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [x] ✅ A signed-out guest search on Samsung opened website results with the query intact.
 - [ ] Check guest discovery, website return and account switching. Native playback requires matching signed-in owners.
 - [ ] Sign in again after the session ends.
-- [ ] Check cancellation and confirmation when switching profiles during playback. Verify channel selection on the website.
+- [ ] Verify cancelling a switch keeps playback active and confirming stops it before profile flush. Check pending sign-in and channel selection on the website.
 - [ ] Confirm Move up survives relaunch and leaves playback and the selected browser profile unchanged.
-- [ ] Remove an account from this phone.
+- [x] ✅ Host preference checks cover invalid and duplicate profiles, pending removal, selection after filtering and invalid library choices.
+- [ ] Check removal of a synthetic local profile, storage failure and Reconnect. Confirm a failed save does not trigger deletion on relaunch.
 
 ## 2. Home and listening history
 
@@ -70,7 +71,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 7. Library and offline listening
 
-- [ ] Verify collection, grid and page sort order after relaunch. Check isolation between channels and removal of display preferences when forgetting a profile.
+- [ ] Verify collection, layout and order after relaunch and Reset library view. Check channel isolation and removal of preferences when forgetting a profile.
 - [ ] Check the New playlist website dialog. Verify privacy, channel eligibility, cancellation and the resulting list using a synthetic account.
 - [ ] Add songs to a playlist.
 - [ ] Verify the Edit playlist website dialog only for eligible playlists. Check stale buttons and automatic lists.

@@ -87,10 +87,10 @@ class CatalogMemory {
         if (key == libraryKey) return
         preferences = prefs
         libraryKey = key
-        val saved = prefs.getString(key, null)?.split('|').orEmpty()
-        collection = saved.getOrNull(0)?.takeIf { it in collections } ?: "/library"
-        order = saved.getOrNull(1)?.takeIf { it == "A to Z" || it == "Z to A" } ?: "Site order"
-        grid = saved.getOrNull(2) == "grid"
+        val saved = LibraryChoices(prefs.all[key], collections.keys)
+        collection = saved.collection
+        order = saved.order
+        grid = saved.grid
     }
 
     fun display(route: String = collection, sort: String = order, asGrid: Boolean = grid) {
@@ -352,7 +352,18 @@ class CatalogMemory {
                     val next = when (order) { "Site order" -> "A to Z"; "A to Z" -> "Z to A"; else -> "Site order" }
                     if (library) memory.display(sort = next) else sort = next
                 }
-                if (library) Category(if (memory.grid) "List view" else "Grid view") { memory.display(asGrid = !memory.grid) }
+                if (library) {
+                    Category(if (memory.grid) "List view" else "Grid view") { memory.display(asGrid = !memory.grid) }
+                    if (memory.grid || order != "Site order" || path != "/library" || filtering) {
+                        Action("Reset library view", tone = Tone.PLAIN) {
+                            filter = ""
+                            filtering = false
+                            memory.display(sort = "Site order", asGrid = false)
+                            if (path != "/library") navigate("/library")
+                            else pageScope.launch { list.scrollToItem(0) }
+                        }
+                    }
+                }
                 if (playlist || path == "/history") Action("Manage on website", tone = Tone.PLAIN, action = visit)
             }
         }
@@ -384,7 +395,7 @@ class CatalogMemory {
                 Action("Previous page", Modifier.fillMaxWidth(), enabled = !paging) { turn("back") }
             }
             if (path == "/library" && batch == 0) item(key = "history") { Action("Listening history", Modifier.fillMaxWidth()) { navigate("/history") } }
-            if (rows.isEmpty() && (path != "/library" || message != "Open the website to see this selection.")) item {
+            if (rows.isEmpty()) item {
                 if (message == "Loading music…") PendingRows()
                 else Label(message, Modifier.padding(vertical = 24.dp), color = muted)
                 if (message != "Loading music…") {

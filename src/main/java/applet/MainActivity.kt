@@ -59,10 +59,11 @@ class MainActivity : ComponentActivity() {
     private var checking by mutableStateOf(false)
     private var pending by mutableStateOf(setOf<String>())
     private var confirmingRemoval by mutableStateOf(false)
+    private var changingProfile by mutableStateOf(false)
     private var deleting by mutableStateOf(setOf<String>())
     private var signedOut by mutableStateOf(false)
     private var guestBrowse by mutableStateOf(false)
-    private var openingGuest by mutableStateOf(false)
+    private var openingSite by mutableStateOf(false)
     private var accounts by mutableStateOf(false)
     private var path by mutableStateOf("/")
     private val history = ArrayDeque<String>()
@@ -73,19 +74,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        classic = prefs.getBoolean("classic", false)
+        val choices = ProfileChoices(prefs.all)
+        classic = choices.classic
         applyAppearance()
         DebugControls.install(this)
         val noisy = android.content.IntentFilter("android.media.AUDIO_BECOMING_NOISY")
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
         else registerReceiver(unplugged, noisy)
-        slots = prefs.getString("slots", "")!!.split(',').filter { it.matches(Regex("[0-9a-f]{32}")) }
-        deleting = prefs.getStringSet("deleting", emptySet()).orEmpty().toSet()
-        slots = slots.filterNot { it in deleting }
-        pending = prefs.getStringSet("pending", emptySet()).orEmpty().intersect(slots.toSet())
-        displayOrder = (prefs.getString("order", "").orEmpty().split(',').filter { it in slots } + slots).distinct()
+        slots = choices.slots
+        deleting = choices.deleting
+        pending = choices.pending
+        displayOrder = choices.order
         if (slots.isEmpty()) addSlot()
-        selected = prefs.getInt("selected", 0).coerceIn(slots.indices)
+        selected = choices.selected
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
@@ -196,7 +197,7 @@ class MainActivity : ComponentActivity() {
                             if (expected != null && playing && !starting && playerReady && foreground && !visiting)
                                 monitorPlayer(session, expected)
                             invalidateOwner(browsing = browseGuard?.isActive == true)
-                            if (!visiting && foreground && !loading && !openingGuest) checkOwner()
+                            if (!visiting && foreground && !loading && !openingSite) checkOwner()
                         }
                         else -> Unit
                     }
@@ -472,7 +473,8 @@ class MainActivity : ComponentActivity() {
         slots = slots + bytes.joinToString("") { "%02x".format(it) }
         displayOrder = displayOrder + slots.last()
         pending = pending + slots.last()
-        prefs.edit().putString("slots", slots.joinToString(",")).putStringSet("pending", pending).apply()
+        prefs.edit().putString("slots", slots.joinToString(",")).putInt("selected", selected)
+            .putStringSet("pending", pending).apply()
     }
 
     private fun forgetCurrent() {
@@ -481,17 +483,34 @@ class MainActivity : ComponentActivity() {
         val blocked = deleting + handle
         val waiting = pending - handle
         confirmingRemoval = false
+        request?.cancel()
+        changingProfile = true
+        stopPlayer()
         invalidateOwner()
         mounted = false
         scope.launch {
+            request?.join()
+            stop?.join()
             val saved = withContext(Dispatchers.IO) {
+                val library = prefs.all.filterKeys { it.startsWith("library.$handle.") }
                 val edit = prefs.edit()
-                prefs.all.keys.filter { it.startsWith("library.$handle.") }.forEach { edit.remove(it) }
-                edit.putString("order", (displayOrder - handle).joinToString(","))
+                library.keys.forEach { edit.remove(it) }
+                val ok = edit.putString("order", (displayOrder - handle).joinToString(","))
                     .putStringSet("deleting", blocked).putStringSet("pending", waiting)
                     .putString("slots", remaining.joinToString(",")).putInt("selected", 0).commit()
+                // A failed commit can still change the in-memory preferences.
+                // Do not let a later Reconnect start an unsaved deletion.
+                if (!ok) {
+                    val rollback = prefs.edit().putString("order", displayOrder.joinToString(","))
+                        .putStringSet("deleting", deleting).putStringSet("pending", pending)
+                        .putString("slots", slots.joinToString(",")).putInt("selected", selected)
+                    library.forEach { (key, value) -> if (value is String) rollback.putString(key, value) }
+                    rollback.apply()
+                }
+                ok
             }
             if (!saved) {
+                changingProfile = false
                 status = "Could not save the removal. Reconnect to check the profile."
                 return@launch
             }
@@ -518,22 +537,30 @@ class MainActivity : ComponentActivity() {
         navigation?.cancel()
         loading = false
         request?.cancel()
+        changingProfile = true
+        stopPlayer()
         mounted = false
         val previous = client
         scope.launch {
+            request?.join()
+            stop?.join()
             try {
                 withTimeoutOrNull(2000) { previous?.flushProfile() }
             } catch (_: ClientFailure) {
                 // A disconnected session may not be able to persist cookies.
             }
             ensureActive()
-            if (client !== previous) return@launch
+            if (client !== previous) {
+                changingProfile = false
+                return@launch
+            }
             val saved = withContext(Dispatchers.IO) {
-                val ok = prefs.edit().putInt("selected", index).commit()
-                if (!ok) prefs.edit().putInt("selected", selected).commit()
+                val ok = prefs.edit().putString("slots", slots.joinToString(",")).putInt("selected", index).commit()
+                if (!ok) prefs.edit().putInt("selected", selected).apply()
                 ok
             }
             if (!saved) {
+                changingProfile = false
                 mounted = previous != null
                 checkOwner()
                 status = "Could not save this selection. Check device storage and retry."
@@ -922,7 +949,7 @@ class MainActivity : ComponentActivity() {
     private fun visit() = visitDestination(null)
 
     private fun visitDestination(guestPath: String?) {
-        if (openingGuest || !mounted || visiting || (guestPath != null && !signedOut)) return
+        if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return
         if (mutedSite) {
             soundDialog = android.app.AlertDialog.Builder(this)
                 .setMessage("Restore website sound? Media on the site may still be playing.")
@@ -934,8 +961,8 @@ class MainActivity : ComponentActivity() {
     private fun openSite(restore: Boolean, guestPath: String?) {
         val session = client ?: return
         val source = document
-        if (openingGuest || !mounted || visiting || (guestPath != null && !signedOut)) return
-        openingGuest = guestPath != null
+        if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return
+        openingSite = true
         invalidateOwner()
         scope.launch {
             request?.cancelAndJoin()
@@ -967,7 +994,7 @@ class MainActivity : ComponentActivity() {
                 checkOwner()
                 status = "Could not open the site. Try again."
             }
-        }.invokeOnCompletion { openingGuest = false }
+        }.invokeOnCompletion { openingSite = false }
     }
 
     private fun resumeCatalog() {
@@ -1068,6 +1095,10 @@ class MainActivity : ComponentActivity() {
                             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                                 Column(Modifier.fillMaxSize().padding(16.dp)) {
                                     Label(if (checking) "Checking your profile…" else "Loading music…",color=muted)
+                                    if (checking && !loading && mounted && !playing && !starting &&
+                                        !visiting && !returnToCatalog && !openingSite && !openingMenu) {
+                                        Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), action = ::visit)
+                                    }
                                     PendingRows()
                                 }
                             }
@@ -1115,16 +1146,17 @@ class MainActivity : ComponentActivity() {
             }
             Group("Profile ${selected + 1}") {
                 Label(status, Modifier.padding(16.dp), color = muted)
+                if (confirmingRemoval || changingProfile) return@Group
                 if (owner == null) {
-                    Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted && !openingGuest) { visit() }
+                    Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted && !openingSite) { visit() }
                     if (signedOut) Action("Listen without an account", Modifier.fillMaxWidth(), Tone.PLAIN,
-                        mounted && !openingGuest) { guestBrowse = true }
-                    if (openingGuest) Label("Opening the website…", Modifier.padding(16.dp), color = muted)
+                        mounted && !openingSite) { guestBrowse = true }
+                    if (openingSite) Label("Opening the website…", Modifier.padding(16.dp), color = muted)
                 } else {
-                    Action("Open YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted) { visit() }
+                    Action("Open YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted && !openingMenu && !openingSite) { visit() }
                 }
             }
-            if (mounted && owner == null && slots[selected] !in pending)
+            if (mounted && !openingSite && !confirmingRemoval && owner == null && slots[selected] !in pending)
                 Action("Reload Home", Modifier.fillMaxWidth()) { reloadHome() }
             if (owner != null) Action("Return to music") { accounts = false }
             if (playing) Action("Stop playback", action = ::stopPlayer)
@@ -1142,22 +1174,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            val canEditProfiles = mounted && !confirmingRemoval && !openingMenu && !openingSite
             Heading("Accounts")
             displayOrder.forEachIndexed { position, handle ->
                 val index = slots.indexOf(handle)
                 val detail = if (handle in pending) " · Finish sign-in" else ""
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Action("Profile ${index + 1}$detail" + if (index == selected) " · Current" else "",
-                        Modifier.weight(1f), enabled = mounted && index != selected && !confirmingRemoval) {
+                        Modifier.weight(1f), enabled = canEditProfiles && index != selected) {
                         confirmSwitch { switchTo(index) }
                     }
-                    if (position > 0) Action("Move up", tone = Tone.PLAIN, enabled = mounted && !confirmingRemoval) {
+                    if (position > 0) Action("Move up", tone = Tone.PLAIN, enabled = canEditProfiles) {
                         displayOrder = displayOrder.toMutableList().apply { add(position - 1, removeAt(position)) }
                         prefs.edit().putString("order", displayOrder.joinToString(",")).apply()
                     }
                 }
             }
-            Action("Add account", Modifier.fillMaxWidth(), enabled = mounted && !confirmingRemoval) {
+            Action("Add account", Modifier.fillMaxWidth(), enabled = canEditProfiles) {
                 confirmSwitch { addSlot(); switchTo(slots.lastIndex) }
             }
             if (deleting.isNotEmpty()) Label("Local profile cleanup pending. It will retry on launch.", color = muted)
@@ -1165,20 +1198,22 @@ class MainActivity : ComponentActivity() {
                 Label("Remove Profile ${selected + 1} from this device? This erases its local sign-in and site data. Your Google account and online library stay intact.")
                 Action("Cancel") { confirmingRemoval = false }
                 Action("Remove local profile", enabled = mounted) { forgetCurrent() }
-            } else Action("Remove this profile", tone = Tone.PLAIN, enabled = mounted) { confirmingRemoval = true }
+            } else Action("Remove this profile", tone = Tone.PLAIN, enabled = canEditProfiles) { confirmingRemoval = true }
             Label("Each profile keeps its own Google sign-in. Choose a YouTube channel from the site's account menu.",
                 color = muted, size = 14)
             Group("YouTube Music settings") {
                 Label("On the website, open your profile and choose Settings for playback quality, history, recommendations, downloads, language and location. Some changes also affect YouTube.", Modifier.padding(16.dp))
                 if (playing) Label("Opening the website stops playback.", Modifier.padding(16.dp), color = accent)
                 if (owner != null) {
-                    Action("Settings on website", Modifier.fillMaxWidth(), enabled = mounted && !openingMenu) { accountMenu(true) }
+                    Action("Settings on website", Modifier.fillMaxWidth(), enabled = mounted && !openingMenu && !confirmingRemoval) { accountMenu(true) }
                     Action("Channel and account menu on website", Modifier.fillMaxWidth(), Tone.PLAIN,
-                        mounted && !openingMenu) { accountMenu(false) }
-                } else Action("Open website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted) { visit() }
+                        mounted && !openingMenu && !confirmingRemoval) { accountMenu(false) }
+                } else Action("Open website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted && !openingSite && !confirmingRemoval) { visit() }
             }
             DevicePreferences(this@MainActivity)
-            Action(if (!mounted) "Reconnect" else if (pageFailed) "Check page again" else "Check sign-in", tone = Tone.PLAIN) {
+            if (changingProfile) Label("Updating profiles…", color = muted)
+            else Action(if (!mounted) "Reconnect" else if (pageFailed) "Check page again" else "Check sign-in",
+                tone = Tone.PLAIN, enabled = !openingMenu && !openingSite && !confirmingRemoval) {
                 if (mounted) checkOwner() else recreate()
             }
         }
