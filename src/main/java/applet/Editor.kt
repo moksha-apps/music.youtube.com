@@ -8,19 +8,19 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 /** Edits an own playlist. Nothing changes on the site before Save. */
-@Composable internal fun EditPage(entry: Entry, form: Choice?, lost: Boolean, songs: List<Entry>, visit: () -> Unit, ask: (Question) -> Unit, close: () -> Unit,
-                                  save: suspend (Choice, String, String, String, List<Entry>) -> String?, done: (String?) -> Unit) {
+@Composable internal fun EditPage(entry: Entry, form: Choice?, lost: Boolean, unsure: Boolean, songs: List<Entry>, visit: () -> Unit, ask: (Question) -> Unit, close: () -> Unit, byHand: () -> Unit,
+                                  save: suspend (Choice, String, String, String, List<Entry>) -> Answer, done: (Answer) -> Unit) {
     val scope = rememberCoroutineScope()
     var first by remember { mutableStateOf<Choice?>(null) }
     if (first == null && form != null) first = form
     val start = first
     var name by remember(start != null) { mutableStateOf(start?.title ?: entry.title) }
     var about by remember(start != null) { mutableStateOf(start?.detail.orEmpty()) }
-    var audience by remember(start != null) { mutableStateOf(start?.section?.ifEmpty { "private" } ?: "private") }
+    var audience by remember(start != null) { mutableStateOf(start?.section.orEmpty()) }
     var out by remember { mutableStateOf(emptyList<Entry>()) }
     var busy by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
-    val changed = start != null && (name.trim() != start.title || about != start.detail || audience != start.section.ifEmpty { "private" } || out.isNotEmpty())
+    val changed = start != null && (name.trim() != start.title || about != start.detail || audience != start.section || out.isNotEmpty())
     fun leave() {
         if (busy) return
         if (changed) ask(Question("Discard changes?", "The name, details and removals go back to how they were.", "Discard", "Keep editing", danger = true, answer = close)) else close()
@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
     if (changed || busy) HoldBack(::leave)
     Column(Modifier.fillMaxSize().imePadding()) {
         PageBar("Edit playlist", ::leave, close = true) {
-            Action(if (busy) "Saving…" else "Save", Modifier.padding(end = 12.dp), Tone.MAIN, enabled = changed && !busy && form != null && name.isNotBlank(), height = 43.dp) {
+            Action(if (busy) "Saving…" else "Save", Modifier.padding(end = 12.dp), Tone.MAIN, enabled = changed && !busy && !unsure && form != null && audience.isNotEmpty() && name.isNotBlank(), height = 43.dp) {
                 val ready = form ?: return@Action
                 busy = true
                 scope.launch { try { done(save(ready, name.trim(), about, audience, out)) } finally { busy = false } }
@@ -39,6 +39,8 @@ import kotlinx.coroutines.launch
             else Loading { repeat(5) { SheetBone(it) } }
             return@Column
         }
+        if (start.section.isEmpty()) return@Column Unclear(byHand)
+        if (unsure) Note("YouTube Music hasn’t confirmed your changes. Check them there before you save again.", Modifier.padding(Gutter)) { TextLink("Open original page", action = byHand) }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             item("form") {
                 Column {

@@ -287,9 +287,9 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
 }
 
 @Composable private fun Thumbs(id: String, rating: String, deck: Deck) {
-    // The thumb answers the finger at once and goes back if the site keeps its old value.
+    // The thumb answers the finger at once. It takes no second press until the site shows the change, and goes back if it never does.
     var guess by remember(id, rating) { mutableStateOf(rating) }
-    LaunchedEffect(guess) { if (guess != rating) { delay(5_000); guess = rating } }
+    LaunchedEffect(guess) { if (guess != rating) { delay(9_000); guess = rating } }
     for (like in listOf(false, true)) {
         val name = if (like) "liked" else "disliked"
         val on = guess == name

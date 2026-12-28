@@ -164,10 +164,110 @@ function localPath(link: HTMLAnchorElement | null | undefined) {
 // button carries a token for one press. Nothing here is pressed while reading.
 type Choice = {
   kind: 'choice' | 'playlist' | 'credit' | 'setting' | 'option' | 'tab' | 'dialog' | 'button' | 'form' | 'notice' | 'rate';
-  title: string; detail?: string; path?: string; token?: string; on?: boolean; section?: string;
+  title: string; detail?: string; path?: string; token?: string; on?: boolean; section?: string; target?: string;
 };
 const pressable = new WeakMap<HTMLElement, string>();
-function popupChoices(doc: Document) {
+
+// One thing a person asked for. Only its own reader sees the menu or dialog it
+// opened, and a new one waits until the last one has nothing left to open.
+type Operation = { id: string; owner: string; item: string; list: string; videos: Set<string>; before: string; until: number };
+const operationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+let operation: Operation | undefined;
+let unanswered: { id: string; until: number }[] = [];
+const notices = new Map<HTMLElement, { text: string; data: unknown; id: string }>();
+
+// The site keeps the songs and playlists behind a menu on its elements. This is
+// only compared with what was asked for, never followed.
+const dataOf = (node: Element): any => {
+  const part = node as Element & { data?: unknown; polymerController?: { data?: unknown } };
+  return part.data ?? part.polymerController?.data;
+};
+function idsIn(value: unknown, names: string[], found = new Set<string>(), left = { count: 4000 }) {
+  if (!value || typeof value !== 'object' || left.count-- <= 0) return found;
+  for (const [name, part] of Object.entries(value)) {
+    if (typeof part === 'string') { if (names.includes(name) && part.length <= 80) found.add(part); }
+    else idsIn(part, names, found, left);
+  }
+  return found;
+}
+const meets = (found: Set<string>, wanted: Iterable<string>) => Array.from(wanted).some(id => found.has(id));
+
+const messageSelector = 'yt-notification-action-renderer tp-yt-paper-toast, ytmusic-notification-action-renderer tp-yt-paper-toast';
+function openMessages(doc: Document) {
+  return Array.from(doc.querySelectorAll<HTMLElement>(messageSelector)).filter(note => exposed(note) &&
+    (note.classList.contains('paper-toast-open') || note.hasAttribute('opened') || note.style?.opacity === '1'));
+}
+const messageData = (note: HTMLElement) => dataOf(note.closest('yt-notification-action-renderer, ytmusic-notification-action-renderer') ?? note);
+
+// A new message answers the only press still waiting for one. With two waiting,
+// it answers neither, because nothing says which one it means.
+function readMessages(doc: Document) {
+  const now = Date.now();
+  unanswered = unanswered.filter(item => item.until > now);
+  const open = openMessages(doc);
+  for (const note of notices.keys()) if (!open.includes(note)) notices.delete(note);
+  for (const note of open) {
+    const text = clean(note);
+    const data = messageData(note);
+    const known = notices.get(note);
+    if (known && known.text === text && known.data === data) continue;
+    const id = unanswered.length === 1 ? unanswered[0].id : '';
+    notices.set(note, {text, data, id});
+    if (!id) continue;
+    unanswered = [];
+    if (operation?.id === id) operation.until = 0;
+  }
+}
+
+const outline = (rows: Choice[]) => rows.map(row => row.kind + ':' + row.title).join('\n').slice(0, 4000);
+function settle(rows: Choice[]) {
+  if (!operation || !rows.length || outline(rows) === operation.before) return;
+  operation.until = 0;
+  unanswered = unanswered.filter(item => item.id !== operation?.id);
+}
+
+function popupRows(doc: Document, id: string) {
+  readMessages(doc);
+  const own = operation?.id === id;
+  const {rows, targets} = own ? popupChoices(doc, operation) : {rows: [] as Choice[], targets: new Map<string, HTMLElement>()};
+  if (own) settle(rows);
+  for (const [note, known] of notices) {
+    if (known.id !== id) continue;
+    const button = Array.from(note.querySelectorAll<HTMLElement>('button, a')).find(exposed);
+    const row: Choice = {kind: 'notice', title: clean(note.querySelector('#text, .text')) || known.text, detail: button ? labelOf(button) : '',
+      path: button instanceof HTMLAnchorElement ? localPath(button) : undefined};
+    if (!row.title) continue;
+    if (button) { row.token = tokenFor(button, pressable); targets.set(row.token, button); }
+    rows.push(row);
+  }
+  return {rows, targets};
+}
+
+function escapePopup(doc: Document) {
+  doc.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, composed: true} as KeyboardEventInit));
+}
+
+function beginOperation(args: Record<string, any>, doc: Document, owner: string) {
+  if (typeof args.operation !== 'string' || !operationId.test(args.operation) || operation?.id === args.operation) return false;
+  readMessages(doc);
+  const {rows} = popupChoices(doc);
+  settle(rows);
+  if (rows.length) { escapePopup(doc); return false; }
+  if (operation && operation.owner === owner && Date.now() < operation.until) return false;
+  // The same words can answer two presses in a row. Without the site's own data they look like one message.
+  if (args.quiet === true && Array.from(notices.values()).some(note => note.data === undefined)) return false;
+  let item = '';
+  let list = '';
+  if (typeof args.item === 'string' && args.item.startsWith('/')) {
+    const query = new URL(args.item, origin).searchParams;
+    item = query.get('v') ?? '';
+    list = query.get('list') ?? '';
+  }
+  operation = {id: args.operation, owner, item, list, videos: new Set(item ? [item] : []), before: '', until: Date.now() + 4000};
+  return true;
+}
+
+function popupChoices(doc: Document, asked?: Operation) {
   const rows: Choice[] = [];
   const targets = new Map<string, HTMLElement>();
   const add = (row: Choice, button?: HTMLElement | null) => {
@@ -177,6 +277,12 @@ function popupChoices(doc: Document) {
   };
   const all = (selector: string, root: ParentNode = doc) => Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(exposed);
   for (const menu of all('ytmusic-menu-popup-renderer, ytmusic-multi-select-menu-renderer')) {
+    if (asked) {
+      // A menu that names other music belongs to another row.
+      const found = idsIn(dataOf(menu), ['videoId', 'playlistId']);
+      if (asked.item && found.size && !meets(found, [asked.item, asked.list])) continue;
+      for (const id of found) if (asked.videos.size < 40) asked.videos.add(id);
+    }
     for (const item of all('ytmusic-menu-navigation-item-renderer, ytmusic-menu-service-item-renderer, ytmusic-toggle-menu-service-item-renderer, ytmusic-multi-select-menu-item-renderer', menu)) {
       const checked = item.getAttribute('aria-checked') ?? item.getAttribute('aria-selected');
       add({kind: 'choice', title: clean(item), path: localPath(item.querySelector<HTMLAnchorElement>('a[href]')),
@@ -192,8 +298,12 @@ function popupChoices(doc: Document) {
     }
   }
   for (const box of all('ytmusic-add-to-playlist-renderer')) {
+    const songs = idsIn(dataOf(box), ['addedVideoId', 'removedVideoId']);
+    const same = asked && meets(songs, asked.videos);
+    if (asked?.videos.size && songs.size && !same) continue;
     for (const item of all('ytmusic-playlist-add-to-option-renderer', box))
-      add({kind: 'playlist', title: clean(item.querySelector('#title, .title')) || clean(item), detail: clean(item.querySelector('#details, .details, .subtitle, .byline')),
+      // "section" says that the site names the same song. "target" is the playlist itself.
+      add({kind: 'playlist', section: same ? 'same' : '', target: Array.from(idsIn(dataOf(item), ['playlistId']))[0], title: clean(item.querySelector('#title, .title')) || clean(item), detail: clean(item.querySelector('#details, .details, .subtitle, .byline')),
         on: item.querySelector('[aria-checked=true]') !== null || item.getAttribute('aria-checked') === 'true'}, item.querySelector<HTMLElement>('button') ?? item);
     for (const button of all('.actions button, #actions button, .new-playlist-button button', box))
       if (/^(?:\+ )?new playlist$/i.test(labelOf(button))) add({kind: 'button', title: 'New playlist'}, button);
@@ -226,15 +336,10 @@ function popupChoices(doc: Document) {
       }
     }
   }
-  for (const note of all('yt-notification-action-renderer tp-yt-paper-toast, ytmusic-notification-action-renderer tp-yt-paper-toast')) {
-    if (!note.classList.contains('paper-toast-open') && !note.hasAttribute('opened') && note.style?.opacity !== '1') continue;
-    const button = all('button, a', note)[0];
-    add({kind: 'notice', title: clean(note.querySelector('#text, .text')) || clean(note), detail: button ? labelOf(button) : '',
-      path: button instanceof HTMLAnchorElement ? localPath(button) : undefined}, button);
-  }
   return {rows, targets};
 }
 
+const audienceOf = (item: Element) => /^(private|unlisted|public)\b/i.exec(clean(item))?.[1].toLowerCase() ?? '';
 function formParts(form: HTMLElement) {
   const name = form.querySelector<HTMLInputElement>('#title-input input, input[aria-label="Title"], input');
   const about = form.querySelector<HTMLTextAreaElement>('#description-textarea textarea, textarea');
@@ -243,18 +348,22 @@ function formParts(form: HTMLElement) {
   const saves = Array.from(owner.querySelectorAll<HTMLButtonElement>('button')).filter(button =>
     exposed(button) && /^(?:create|save|done)$/i.test(labelOf(button)));
   if (!name || saves.length !== 1) return;
-  const privacy = /private|unlisted|public/i.exec(clean(chooser?.querySelector('[aria-selected=true], .iron-selected, label') ?? chooser))?.[0].toLowerCase() ?? '';
+  // Only one explicit selection says who can see the playlist. A label or a list of every choice does not.
+  const chosen = chooser && exposed(chooser) ? Array.from(chooser.querySelectorAll<HTMLElement>('tp-yt-paper-item, [role=option]'))
+    .filter(item => item.getAttribute('aria-selected') === 'true' || item.classList.contains('iron-selected')) : [];
+  const privacy = chosen.length === 1 ? audienceOf(chosen[0]) : '';
   return {name, about, chooser, privacy, button: saves[0]};
 }
 
 function watchPopup(key: string, signal: AbortSignal, publish: (rows: Choice[]) => void) {
-  if (!/^popup:[0-9a-f-]{36}$/.test(key)) return;
+  const id = key.startsWith('popup:') ? key.slice(6) : '';
+  if (!operationId.test(id)) return;
   const owner = principal();
   let last = '';
   let timer = 0;
   const read = () => {
     if (signal.aborted) return;
-    const rows = owner && principal() === owner ? popupChoices(document).rows : [];
+    const rows = owner && principal() === owner ? popupRows(document, id).rows : [];
     const data = JSON.stringify(rows);
     if (data !== last) { last = data; publish(rows); }
     timer = window.setTimeout(read, 220);
@@ -265,25 +374,36 @@ function watchPopup(key: string, signal: AbortSignal, publish: (rows: Choice[]) 
 
 // One press for one gesture. A used token never presses anything twice.
 function pressPopup(args: Record<string, any>, doc: Document) {
-  if (!principal() || args.document !== documentKey) return false;
-  if (args.action === 'close') {
-    doc.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, composed: true} as KeyboardEventInit));
+  const owner = principal();
+  if (!owner || args.document !== documentKey) return false;
+  if (args.action === 'begin') return beginOperation(args, doc, owner);
+  const own = operation?.id === args.operation && operation?.owner === owner ? operation : undefined;
+  if (args.action === 'end' || args.action === 'close') {
+    if (!own) return false;
+    if (args.action === 'end') own.until = 0;
+    if (popupChoices(doc).rows.length) escapePopup(doc);
     return true;
   }
-  const {rows, targets} = popupChoices(doc);
+  const {rows, targets} = popupRows(doc, args.operation);
   const button = targets.get(args.token);
   const row = rows.find(item => item.token === args.token);
   if (!args.token || !button || !row || row.title !== args.title) return false;
+  const wait = () => {
+    unanswered = [...unanswered.filter(item => item.id !== args.operation), {id: args.operation, until: Date.now() + 10000}];
+    if (own) { own.before = outline(rows.filter(item => item.kind !== 'notice')); own.until = Date.now() + 4000; }
+  };
   if (args.action === 'press' && row.kind !== 'form') {
+    if (row.kind === 'playlist' && args.target && row.target !== args.target) return false;
     pressable.delete(button);
+    if (!/^(?:cancel|close|no)$/i.test(row.title) && !['setting', 'option', 'tab'].includes(row.kind)) wait();
     button.click();
     return true;
   }
-  if (args.action !== 'submit' || row.kind !== 'form') return false;
+  if (!own || args.action !== 'submit' || row.kind !== 'form') return false;
   const form = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-playlist-form')).find(exposed);
   const parts = form && formParts(form);
   const name = typeof args.name === 'string' ? args.name.trim() : '';
-  if (!parts || parts.button !== button || !name || name.length > 150) return false;
+  if (!parts || parts.button !== button || !parts.privacy || !['private', 'unlisted', 'public'].includes(args.privacy) || !name || name.length > 150) return false;
   const write = (field: HTMLInputElement | HTMLTextAreaElement, text: string) => {
     field.value = text;
     field.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
@@ -291,16 +411,18 @@ function pressPopup(args: Record<string, any>, doc: Document) {
   };
   write(parts.name, name);
   if (parts.about && typeof args.about === 'string') write(parts.about, args.about.slice(0, 5000));
-  if (args.privacy && args.privacy !== parts.privacy) {
-    // Never submit with an audience other than the one the person picked.
-    const choice = Array.from(parts.chooser?.querySelectorAll<HTMLElement>('tp-yt-paper-item, [role=option]') ?? [])
-      .find(item => clean(item).toLowerCase().startsWith(args.privacy));
-    if (!choice) return false;
-    choice.click();
-    if (formParts(form)?.privacy !== args.privacy) return false;
+  if (args.privacy !== parts.privacy) {
+    const choices = Array.from(parts.chooser?.querySelectorAll<HTMLElement>('tp-yt-paper-item, [role=option]') ?? [])
+      .filter(item => audienceOf(item) === args.privacy);
+    if (choices.length !== 1) return false;
+    choices[0].click();
   }
-  if (parts.name.value !== name || parts.button.disabled) return false;
+  // Typing or choosing can change the form. Read all of it again and never send another audience than the one picked.
+  const ready = formParts(form);
+  if (!ready || ready.button !== button || ready.privacy !== args.privacy || ready.name.value !== name || button.disabled ||
+      ready.about && typeof args.about === 'string' && ready.about.value !== args.about.slice(0, 5000)) return false;
   pressable.delete(button);
+  wait();
   parts.button.click();
   return true;
 }

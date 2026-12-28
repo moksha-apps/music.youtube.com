@@ -84,7 +84,8 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
  * The surface stays while its content changes, so one task reads as one sheet.
  */
 @Composable internal fun SiteSheet(title: String, detail: String, image: String, round: Boolean, rows: List<Choice>?, lost: Boolean, busy: Boolean,
-                                   mine: List<MenuLine>, press: (Choice) -> Unit, submit: (Choice, String, String, String) -> Unit, visit: () -> Unit, close: () -> Unit) {
+                                   mine: List<MenuLine>, press: (Choice) -> Unit, submit: (Choice, String, String, String) -> Unit, visit: () -> Unit, close: () -> Unit,
+                                   byHand: () -> Unit = visit) {
     val all = rows.orEmpty()
     val mode = when {
         all.any { it.kind == "form" } -> "form"
@@ -101,7 +102,7 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
     }, label = "sheet") { shown ->
         Column {
             when (shown) {
-                "form" -> last.firstOrNull { it.kind == "form" }?.let { form -> PlaylistForm(form, busy) { name, about, audience -> submit(form, name, about, audience) } }
+                "form" -> last.firstOrNull { it.kind == "form" }?.let { form -> PlaylistForm(form, busy, byHand) { name, about, audience -> submit(form, name, about, audience) } }
                 "playlist" -> SaveList(last.filter { it.kind == "playlist" }, last.firstOrNull { it.kind == "button" && it.title == "New playlist" }, press, close)
                 "dialog" -> {
                     val ask = last.first { it.kind == "dialog" }
@@ -166,14 +167,21 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
 }
 
 /** The name, description and audience of a playlist. */
-@Composable internal fun PlaylistForm(form: Choice, busy: Boolean, button: String = if (form.on) "Save" else "Create", save: (String, String, String) -> Unit) {
+@Composable internal fun PlaylistForm(form: Choice, busy: Boolean, byHand: () -> Unit, button: String = if (form.on) "Save" else "Create", save: (String, String, String) -> Unit) {
     var name by remember { mutableStateOf(if (form.on) form.title else "") }
     var about by remember { mutableStateOf(form.detail) }
-    var audience by remember { mutableStateOf(form.section.ifEmpty { "private" }) }
+    var audience by remember { mutableStateOf(form.section) }
     SheetTitle(if (form.on) "Edit playlist" else "New playlist")
+    if (form.section.isEmpty()) return Unclear(byHand)
     PlaylistFields(name, { name = it }, about, { about = it })
     Audience(audience, "On your profile and in search") { audience = it }
     SheetAction(if (busy) "Saving…" else button, name.isNotBlank() && !busy) { save(name.trim(), about, audience) }
+}
+
+/** The site's form did not say who can see the playlist. Only its own form can answer that, so nothing is offered here. */
+@Composable internal fun Unclear(byHand: () -> Unit) {
+    Label("YouTube Music didn’t say who can see this playlist. Choose that in its own form.", Modifier.padding(horizontal = Gutter, vertical = 12.dp), 14, soft)
+    SheetAction("Open the form", press = byHand)
 }
 
 @Composable internal fun PlaylistFields(name: String, setName: (String) -> Unit, about: String, setAbout: (String) -> Unit) {

@@ -191,7 +191,7 @@ fun SheetNote(text: String) = Label(text, Modifier.padding(horizontal = Gutter, 
 
 /** A question that needs an answer before anything happens. */
 data class Question(val title: String, val detail: String, val yes: String, val no: String = "Cancel",
-                    val danger: Boolean = false, val refuse: () -> Unit = {}, val answer: () -> Unit)
+                    val danger: Boolean = false, val refuse: () -> Unit = {}, val plain: Boolean = false, val answer: () -> Unit)
 
 @Composable
 fun Confirm(question: Question?, close: () -> Unit) {
@@ -223,11 +223,16 @@ fun Confirm(question: Question?, close: () -> Unit) {
 /** Short messages above the bars. A newer message replaces the one on screen. */
 @Stable
 internal class Messages {
-    data class Message(val text: String, val action: String, val run: () -> Unit, val serial: Int)
+    data class Message(val text: String, val action: String, val run: () -> Unit, val serial: Int, val plain: Boolean = false)
     var current by mutableStateOf<Message?>(null)
         private set
     private var serial = 0
-    fun show(text: String, action: String = "", run: () -> Unit = {}) { current = Message(text, action, run, ++serial) }
+    /** [plain] ones name nothing of an account, so they may stay when it is no longer proven. */
+    fun show(text: String, action: String = "", plain: Boolean = false, run: () -> Unit = {}) { current = Message(text, action, run, ++serial, plain) }
+    /** Counts discarded messages, so that none of them slides away with its text still readable. */
+    var dropped by mutableIntStateOf(0)
+        private set
+    fun discard() { if (current != null && current?.plain != true) { current = null; dropped++ } }
     fun clear(message: Message? = current) { if (current == message) current = null }
 }
 
@@ -239,7 +244,7 @@ internal fun MessageBar(messages: Messages, modifier: Modifier = Modifier) {
         delay(if (message.action.isEmpty()) 3200 else 5600)
         messages.clear(message)
     }
-    AnimatedContent(message, modifier.fillMaxWidth(), transitionSpec = {
+    key(messages.dropped) { AnimatedContent(message, modifier.fillMaxWidth(), transitionSpec = {
         (slideInVertically(Motion.sheet()) { it / 2 } + fadeIn(Motion.quick())) togetherWith
             (slideOutVertically(Motion.sheetLeave()) { it / 2 } + fadeOut(tween(140))) using SizeTransform(false) { _, _ -> snap() }
     }, label = "message") { shown ->
@@ -250,7 +255,7 @@ internal fun MessageBar(messages: Messages, modifier: Modifier = Modifier) {
                 Label(shown.text, Modifier.weight(1f).padding(vertical = 10.dp), 14, Cream)
                 if (shown.action.isNotEmpty()) TextLink(shown.action, tint = Peach) { messages.clear(shown); shown.run() }
             }
-    }
+    } }
 }
 
 /** A strip under a bar that explains the state of the whole page. */

@@ -41,10 +41,9 @@ private fun tabOf(path: String) = when {
     DisposableEffect(stage) { this@Dashboard.stage = stage; onDispose { if (this@Dashboard.stage === stage) this@Dashboard.stage = null } }
     val session = client
     val desk = remember(session) { session?.let { Desk(this, stage, it, scope) } }
-    DisposableEffect(desk) { onDispose { desk?.stop() } }
-    LaunchedEffect(problem) { if (problem.isNotEmpty()) { stage.messages.show(problem); problem = "" } }
+    DisposableEffect(desk) { this@Dashboard.desk = desk; onDispose { desk?.stop(); if (this@Dashboard.desk === desk) this@Dashboard.desk = null } }
+    LaunchedEffect(problem) { if (problem.isNotEmpty()) { stage.messages.show(problem, plain = true); problem = "" } }
     val fresh = slots[selected] in pending && !touring && owner == null
-    LaunchedEffect(owner) { if (owner == null) { stage.close(private = true); desk?.stop() } }
 
     CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held) {
         Crossfade(fresh || desk == null, Modifier.fillMaxSize(), Motion.page(), "welcome") { welcome ->
@@ -59,6 +58,9 @@ private fun tabOf(path: String) = when {
 }
 
 private object Idle : Host
+
+/** True while something of an account may be on screen: its proof is live, or the guest looks around and there is none. */
+private val MainActivity.open get() = owner != null || touring && lastOwner == null
 
 /** The page, the mini player and the tabs, with the full player above them. */
 @Composable private fun MainActivity.Frame(desk: Desk) {
@@ -193,8 +195,11 @@ private val Unanswered = setOf("slow", "failed")
         when { way > 0 -> Motion.push(far); way < 0 -> Motion.pop(far); else -> Motion.swap(if (tabOf(targetState.place.path).rank() >= tabOf(initialState.place.path).rank()) near else -near) }
     }, contentKey = { it.place.serial }, label = "page") { shown ->
         val current = shown === screen
+        // A page on its way out shows nothing of an account that is no longer proven.
+        val clear = current || proven || touring && lastOwner == null
         DisposableEffect(shown) { onDispose { if (shown !== screen) shown.last = null } }
         Column(Modifier.fillMaxSize().background(paper)) {
+            if (!clear) return@Column
             if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
             if (current && trouble == "account") Unproven(desk)
             else Pull({ if (current && proven) reload() }, Modifier.weight(1f)) {
@@ -220,9 +225,11 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val memory = catalogMemory
     val list = screen.list
     val base = place.path.substringBefore('?')
+    // A name or cover carried over from the page before is the account's too. It waits for the proof.
+    val hint = place.hint.takeIf { open }
     when {
-        base == "#search" -> SearchHome(memory, list, "", { desk.type() }, desk::search)
-        base == "#typing" -> TypingPage(memory, page?.rows.orEmpty(), ::back, desk::search)
+        base == "#search" -> SearchHome(memory, list, "", open, { desk.type() }, desk::search)
+        base == "#typing" -> TypingPage(memory, page?.rows.orEmpty(), open, ::back, desk::search)
         base == "/" -> HomePage(page, trouble, list, ended)
         base == "/explore" -> ExplorePage(page, trouble, list, ended)
         base == "/moods_and_genres" -> MoodsPage(page, trouble, list, ended)
@@ -232,20 +239,20 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             val library = page?.scopes?.firstOrNull { it.title == "Library" }
             // The Library side was chosen before the site offered it. Follow it as soon as it does.
             LaunchedEffect(library != null) { if (memory.mine && library != null && place === this@Body.place && place.hint?.kind != "library") go(library.path, Entry("", phrase, kind = "library"), replace = true) }
-            ResultsPage(phrase, page, trouble, list, memory.mine, { desk.type(phrase) }, { own ->
+            ResultsPage(if (open) phrase else " ", page, trouble, list, memory.mine, { desk.type(phrase) }, { own ->
                 memory.mine = own
                 page?.scopes?.firstOrNull { it.title == if (own) "Library" else "YouTube Music" }?.let { go(it.path, Entry("", phrase, kind = if (own) "library" else ""), replace = true, way = 0) }
             }, ended)
         }
         base == "/library" || base in collections -> LibraryPage(base, page, trouble, list, memory.order, memory.grid, { order, grid -> memory.display(base, order, grid) }, ended)
-        base.startsWith("/podcast/") -> EpisodePageView(place.hint, page, trouble, list)
-        base.startsWith("/channel/") || base.startsWith("/@") -> if (page != null && page.header == null) ShelvesPage(place.path, place.hint?.title.orEmpty(), page, trouble, list, ended)
-            else ArtistPage(place.path, place.hint, page, trouble, list, ended)
+        base.startsWith("/podcast/") -> EpisodePageView(hint, page, trouble, list)
+        base.startsWith("/channel/") || base.startsWith("/@") -> if (page != null && page.header == null) ShelvesPage(place.path, hint?.title.orEmpty(), page, trouble, list, ended)
+            else ArtistPage(place.path, hint, page, trouble, list, ended)
         base in named -> ShelvesPage(place.path, named.getValue(base), page, trouble, list, ended)
-        base.startsWith("#mood") -> ShelvesPage(place.path, place.hint?.title ?: "Mood", page, trouble, list, ended)
+        base.startsWith("#mood") -> ShelvesPage(place.path, hint?.title ?: "Mood", page, trouble, list, ended)
         base == "/playlist" || page?.header != null || place.hint?.image?.isNotEmpty() == true || kindOf(place.path).isNotEmpty() ->
-            DetailPage(place.path, place.hint, page, trouble, list, ended, PageActions({ desk.local(Local.Add(it)) }, desk::edit))
-        else -> ShelvesPage(place.path, place.hint?.title.orEmpty(), page, trouble, list, ended)
+            DetailPage(place.path, hint, page, trouble, list, ended, PageActions({ desk.local(Local.Add(it)) }, { desk.lists.edit(it) }))
+        else -> ShelvesPage(place.path, hint?.title.orEmpty(), page, trouble, list, ended)
     }
 }
 
@@ -253,6 +260,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
 @Composable private fun MainActivity.LocalPages(desk: Desk) {
     val stage = desk.stage
     val open = stage.pages.lastOrNull()
+    val proven = this.open
     var depth by remember { mutableIntStateOf(0) }
     val before = depth
     SideEffect { depth = stage.pages.size }
@@ -263,37 +271,47 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         if (stage.pages.isNotEmpty()) { translationX = part * 48.dp.toPx(); alpha = 1f - part * .15f }
     }, transitionSpec = { if (deeper) Motion.push(far) else Motion.pop(far) }, label = "local") { local ->
         if (local == null) Spacer(Modifier.fillMaxSize())
-        else Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { LocalPage(desk, local) { stage.back() } }
+        else Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { if (!local.private || local.stays || proven) LocalPage(desk, local) { stage.back() } }
     }
     val settling = stage.pages.any { it is Local.Settings }
     LaunchedEffect(settling, owner) {
         if (settling && owner != null) desk.openSettings()
     }
-    DisposableEffect(settling) { onDispose { if (settling) desk.settings.close() } }
+    DisposableEffect(settling) { onDispose { if (settling) desk.closeSettings() } }
     val filling = stage.pages.any { it is Local.Add }
     // Songs are looked for on pages of their own. Afterwards the playlist comes back, with what was added.
     DisposableEffect(filling) { onDispose { if (filling) {
-        val changed = desk.added.isNotEmpty()
-        desk.main.close()
-        desk.added = emptySet()
+        val changed = desk.lists.added.isNotEmpty()
+        desk.lists.added = emptySet()
         if (place.serial == stage.detour) retreat() else if (changed && owner != null) reload()
         stage.detour = -1
     } } }
+    // Add songs waits out a new proof of the same account. For any other account, or none, it closes.
+    LaunchedEffect(owner, signedOut) {
+        if (filling && (signedOut || owner != null && owner != stage.filler)) {
+            stage.detour = -1
+            desk.lists.added = emptySet()
+            stage.pages.removeAll { it is Local.Add }
+        }
+    }
     val editing = stage.pages.any { it is Local.Edit }
-    DisposableEffect(editing) { onDispose { if (editing) desk.main.close() } }
+    DisposableEffect(editing) { onDispose { if (editing) desk.lists.closeEditor() } }
 }
 
 @Composable private fun MainActivity.LocalPage(desk: Desk, local: Local, back: () -> Unit) {
     val stage = desk.stage
     val remote = desk.settings
+    val lists = desk.lists
+    val scope = rememberCoroutineScope()
+    fun press(choice: Choice) { scope.launch { if (remote?.press(choice) != true) stage.messages.show("YouTube Music didn’t take that.") } }
     fun nothing() = stage.messages.show("This phone has no screen for that.")
     when (local) {
         is Local.ShelfOf -> ShelfPage(local.shelf, back)
-        Local.Settings -> SettingsPage(owner != null, accountList().firstOrNull { it.current }, slots.size, remote.rows, remote.lost, back, { tab ->
-            if (!tab.on) remote.press(tab)
+        Local.Settings -> SettingsPage(owner != null, accountList().firstOrNull { it.current }, slots.size, remote?.rows, remote?.lost == true, back, { tab ->
+            if (!tab.on) press(tab)
             desk.local(Local.Section(tab.title))
         }, { stage.sheet = Local.Switcher }, desk::visit, desk::local)
-        is Local.Section -> SectionPage(local.title, remote.rows, remote.lost, remote.busy, back, { remote.press(it) { taken -> if (!taken) stage.messages.show("YouTube Music didn’t take that.") } }, desk::visit)
+        is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, remote?.busy == true, back, ::press, desk::visit)
         Local.Accounts -> AccountsPage(accountList(), if (deleting.isNotEmpty()) "An account’s data is still being erased. It finishes the next time the app opens." else "", back,
             { stage.sheet = Local.AccountMenu(it.slot) }, { switchAccount(null) }) { account, to -> reorder(account.handle, to) }
         Local.Clock -> ClockPage(this, transport?.track?.let { if (transport?.sleepAtEnd?.isNotEmpty() == true) "End of song" else transport?.sleepMinutes?.takeIf { it > 0 }?.let { "$it min left" } ?: "Off" }.orEmpty(), back,
@@ -303,29 +321,38 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         Local.Appearance -> AppearancePage(classic, back, ::appearance)
         is Local.Add -> {
             val away = place.serial == stage.detour
-            AddPage(local.entry.title, if (away) place.path else "", if (away) desk.browser?.takeIf { it.path == place.path }?.page else desk.browser?.page,
-                if (pageFailed) "slow" else desk.browser?.trouble.orEmpty(), desk.adding, desk.added, back, { address ->
+            AddPage(if (owner != null && owner == stage.filler) local.entry.title else "", if (away) place.path else "", if (away) desk.browser?.takeIf { it.path == place.path }?.page else desk.browser?.page,
+                if (pageFailed) "slow" else desk.browser?.trouble.orEmpty(), lists.adding, lists.added, back, { address ->
                     if (address.isEmpty()) { if (away) { stage.detour = -1; retreat() } }
                     else { go(address, replace = away); stage.detour = place.serial }
-                }, ::reload) { desk.add(it, local.entry) }
+                }, ::reload) { lists.add(it, local.entry) }
         }
-        is Local.Edit -> EditPage(local.entry, desk.main.rows?.firstOrNull { it.kind == "form" }, desk.main.lost, desk.browser?.page?.rows.orEmpty().filter { it.path.startsWith("/watch?") }, desk::visit,
-            { stage.question = it }, { stage.pages.remove(local) }, desk::edit) { wrong -> stage.pages.remove(local); stage.messages.show(wrong ?: "Playlist saved") }
+        is Local.Edit -> EditPage(local.entry, lists.editor?.rows?.firstOrNull { it.kind == "form" }, lists.editor?.lost != false, lists.unsure,
+            desk.browser?.page?.rows.orEmpty().filter { it.member && it.path.startsWith("/watch?") }, desk::visit,
+            { stage.question = it }, { stage.pages.remove(local) }, desk::byHand, { form, name, about, audience, out -> lists.save(local.entry, form, name, about, audience, out) }) { answer ->
+            if (!answer.stay) stage.pages.remove(local)
+            stage.messages.show(answer.text)
+        }
         else -> Unit
     }
 }
 
 /** Sheets and questions, which close with their own movement and keep their content while they do. */
 @Composable private fun MainActivity.Layers(stage: Stage, desk: Desk?) {
-    val shut: () -> Unit = { desk?.closeSheet() ?: run { stage.sheet = null } }
+    val shut: () -> Unit = { stage.sheet = null }
+    // A sheet on its way out keeps the lines of the operation that filled it.
+    var last by remember { mutableStateOf<Operation?>(null) }
+    stage.work?.let { last = it }
     Sheet(stage.sheet, shut) { sheet ->
+        if (sheet.private && !open) return@Sheet
+        val work = last
         when (sheet) {
             Local.Switcher -> SwitcherSheet(accountList(), owner != null, { stage.sheet = null; if (!it.current) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
                 { stage.sheet = null; if (desk == null) stage.pages.add(Local.Accounts) else desk.local(Local.Accounts) }, { stage.close(); visit() }) { desk?.local(Local.Settings) }
             is Local.AccountMenu -> accountList().firstOrNull { it.slot == sheet.slot }?.let { account ->
                 AccountSheet(account, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }) {
                     stage.sheet = null
-                    stage.question = Question("Remove ${account.name}?", "Its sign-in and site data leave this phone. The Google account and its playlists stay on YouTube.", "Remove", danger = true) { forgetCurrent() }
+                    stage.question = Question("Remove ${account.name}?", "Its sign-in and site data leave this phone. The Google account and its playlists stay on YouTube.", "Remove", danger = true, plain = true) { forgetCurrent() }
                 }
             }
             is Local.Share -> ShareSheet(sheet.item, { stage.messages.show(it) }, shut)
@@ -335,23 +362,32 @@ private fun Tab?.rank() = this?.ordinal ?: 9
                 SheetRow("Manage on Google", Symbol.Site, value = "Opens page") { desk?.visit() }
             }
             is Local.Menu -> if (desk != null) {
-                val remote = if (sheet.player) desk.player else desk.main
                 val bare = sheet.entry.menu.isEmpty() && !sheet.player
-                SiteSheet(sheet.entry.title, sheet.entry.subtitle, sheet.entry.image, sheet.entry.person, if (bare) listOf(Choice("", "")) else remote.rows, remote.lost, remote.busy,
-                    if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { desk.press(remote, it) }, { form, name, about, audience -> desk.submit(remote, form, name, about, audience) }, { stage.sheet = null; if (sheet.player) openPlayer() else visit() }, shut)
+                SiteSheet(sheet.entry.title, sheet.entry.subtitle, sheet.entry.image, sheet.entry.person, if (bare) listOf(Choice("", "")) else work?.rows, work?.lost == true, work?.busy == true || desk.lists.busy,
+                    if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { if (work != null) desk.press(work, it) }, { form, name, about, audience -> if (work != null) desk.lists.create(work, form, name, about, audience) },
+                    { stage.sheet = null; if (sheet.player) openPlayer() else visit() }, shut) { if (sheet.player) { stage.detach()?.leave(); stage.sheet = null; openPlayer() } else desk.byHand() }
             }
             is Local.Options, Local.NewPlaylist -> if (desk != null) {
-                val remote = if (sheet is Local.Options && sheet.title == "Video quality") desk.player else desk.main
-                SiteSheet((sheet as? Local.Options)?.title ?: "New playlist", "", "", false, remote.rows, remote.lost, remote.busy, emptyList(), { desk.press(remote, it) },
-                    { form, name, about, audience -> desk.submit(remote, form, name, about, audience) }, { stage.sheet = null; visit() }, shut)
+                SiteSheet((sheet as? Local.Options)?.title ?: "New playlist", "", "", false, work?.rows, work?.lost == true, work?.busy == true || desk.lists.busy, emptyList(), { if (work != null) desk.press(work, it) },
+                    { form, name, about, audience -> if (work != null) desk.lists.create(work, form, name, about, audience) }, { stage.sheet = null; visit() }, shut, desk::byHand)
             }
             else -> Unit
         }
     }
-    val answers = desk?.settings?.rows?.filter { it.kind == "choice" }?.takeIf { it.isNotEmpty() && stage.pages.lastOrNull() is Local.Section }
-    Sheet(answers, { desk?.settings?.close(); desk?.openSettings() }) { choices ->
-        SheetTitle("Choose one")
-        choices.forEach { choice -> ChoiceRow(choice.title, choice.on, choice.detail) { desk?.settings?.press(choice) } }
+    val scope = rememberCoroutineScope()
+    // A setting can answer with a list to choose from, or with a question before it clears or pauses anything.
+    val settings = desk?.settings
+    val answers = settings?.rows?.let { rows ->
+        if (rows.any { it.kind == "dialog" }) rows.filter { it.kind == "dialog" || it.kind == "button" } else rows.filter { it.kind == "choice" }
+    }?.takeIf { it.isNotEmpty() && stage.pages.lastOrNull() is Local.Section }
+    Sheet(answers, { settings?.escape() }) { choices ->
+        if (!open) return@Sheet
+        fun press(choice: Choice) { scope.launch { if (settings?.press(choice) != true) stage.messages.show("YouTube Music didn’t take that.") } }
+        if (choices.any { it.kind == "dialog" }) SiteSheet("", "", "", false, choices, false, settings?.busy != false, emptyList(), ::press, { _, _, _, _ -> }, { visit() }, { settings?.escape() })
+        else {
+            SheetTitle("Choose one")
+            choices.forEach { choice -> ChoiceRow(choice.title, choice.on, choice.detail, enabled = settings?.busy == false) { press(choice) } }
+        }
     }
     Sheet(stage.playerSheet, { stage.playerSheet = null }) { sheet ->
         val live = transport
@@ -369,12 +405,12 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val still = desk?.still.orEmpty()
     LaunchedEffect(still) {
         if (still.isEmpty() || desk == null) return@LaunchedEffect
-        val asked = Question("Still listening?", "The music paused after a few quiet hours.", "Keep playing", "Stop", refuse = desk::stopMusic) { desk.goOn(still) }
+        val asked = Question("Still listening?", "The music paused after a few quiet hours.", "Keep playing", "Stop", refuse = desk::stopMusic, plain = true) { desk.goOn(still) }
         stage.question = asked
         // The site can take its question back, for example when playback goes on elsewhere.
         try { awaitCancellation() } finally { if (stage.question === asked) stage.question = null }
     }
-    Confirm(stage.question) { stage.question = null }
+    key(stage.cut) { Confirm(stage.question) { stage.question = null } }
     if (stage.full && desk != null) Dialog({ stage.full = false }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
         FullVideo(desk.now(), desk.deck, { stage.full = false; openPlayer() }, desk::quality) { stage.full = false }

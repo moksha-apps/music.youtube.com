@@ -32,7 +32,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     }
 
 /** The Search tab: what was searched here before, and ways in without a word. */
-@Composable internal fun SearchHome(memory: CatalogMemory, list: LazyListState, face: String, type: () -> Unit, search: (String) -> Unit) {
+@Composable internal fun SearchHome(memory: CatalogMemory, list: LazyListState, face: String, shown: Boolean, type: () -> Unit, search: (String) -> Unit) {
     val host = LocalHost.current
     var clearing by remember { mutableStateOf<Question?>(null) }
     Column(Modifier.fillMaxSize()) {
@@ -42,21 +42,24 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
             if (!host.guest) Tool(Symbol.Microphone, "Search by voice", tint = muted) { host.voice() }
         }
         LazyColumn(Modifier.weight(1f), list, PaddingValues(top = 8.dp, bottom = 24.dp)) {
-            if (memory.voiceNotice.isNotEmpty()) item("voice") {
+            if (shown && memory.voiceNotice.isNotEmpty()) item("voice") {
                 Note(memory.voiceNotice, Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { TextLink("Type instead", action = type) }
             }
-            if (memory.recent.isNotEmpty()) {
+            if (shown && memory.recent.isNotEmpty()) {
                 item("recent") {
                     Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Eyebrow("Recent", Modifier.weight(1f))
                         TextLink("Clear") {
-                            clearing = Question("Clear recent searches?", "They’re removed from this list. Your search history on YouTube stays as it is.", "Clear") { memory.forget() }
+                            clearing = Question("Clear recent searches here?", "This empties the list on this phone. Your search history on YouTube stays as it is.", "Clear") { memory.forget() }
                         }
                     }
                 }
                 items(memory.recent.take(6), { "recent:$it" }) { phrase ->
                     PhraseRow(phrase, Symbol.Clock, Modifier.animateItem(), Symbol.Close, "Remove $phrase", { memory.forget(phrase) }) { search(phrase) }
                 }
+            }
+            if (shown && !host.guest) item("history") {
+                SheetRow("YouTube’s search history", Symbol.Clock, value = "In Settings", divider = false) { host.local(Local.Settings) }
             }
             item("browse") { Heading("Browse", Modifier.padding(bottom = 4.dp)) }
             items(browse.chunked(2), { it.first().first }) { pair ->
@@ -85,13 +88,13 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     }
 
 /** Typing. The bars step aside, and what is already on this phone answers first. */
-@Composable internal fun TypingPage(memory: CatalogMemory, known: List<Entry>, close: () -> Unit, search: (String) -> Unit) {
+@Composable internal fun TypingPage(memory: CatalogMemory, known: List<Entry>, shown: Boolean, close: () -> Unit, search: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { focus.requestFocus() } }
     val index = remember(known) { PageSuggestions(known.filter { it.path.startsWith("/") }.map { it.title } + known.flatMap { it.credits }.map { it.title }) }
     val query = memory.phrase.trim()
-    val recent = index.recentMatches(query, memory.recent)
-    val found = index.matching(query, recent)
+    val recent = if (shown) index.recentMatches(query, memory.recent) else emptyList()
+    val found = if (shown) index.matching(query, recent) else emptyList()
     val direct = remember(known, query) {
         if (query.length < 2) emptyList() else known.filter { it.path.startsWith("/") && it.title.contains(query, true) }.distinctBy { it.path }.sortedBy { !it.person }.take(6)
     }

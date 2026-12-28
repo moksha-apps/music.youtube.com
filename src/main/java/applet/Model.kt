@@ -14,7 +14,7 @@ import org.json.JSONObject
 @Immutable data class Link(val title: String, val path: String)
 @Immutable data class SiteFilter(val title: String, val token: String, val selected: Boolean)
 /** A control the site shows in a page header, such as Subscribe. Pressing it needs the matching token. */
-@Immutable data class HeaderButton(val title: String, val token: String, val on: Boolean)
+@Immutable data class HeaderButton(val title: String, val token: String, val on: Boolean, val busy: Boolean = false)
 
 /** One row, cover or header the site published. */
 @Immutable data class Entry(
@@ -26,6 +26,8 @@ import org.json.JSONObject
     val route: String = "", val document: String = "", val wide: Boolean = false, val explicit: Boolean = false,
     val more: String = "",
 ) {
+    /** In the opened playlist itself, not among the songs the site suggests below it. */
+    val member get() = section == "In this playlist"
     val watch get() = path.startsWith("/watch?") || path.startsWith("/podcast/")
     val playable get() = path.takeIf { it.startsWith("/watch?") } ?: actions.firstOrNull { it.path.startsWith("/watch?") }?.path
     val person get() = path.startsWith("/channel/") || path.startsWith("/@")
@@ -122,20 +124,21 @@ internal class Browser(private val session: Session, val document: String, val p
     val page: Page? by derivedStateOf {
         val now = read
         val change = flip
-        if (now?.header == null || change == null) now else now.with(now.header.copy(buttons = now.header.buttons.map { if (same(it, change)) it.copy(on = change.on) else it }))
+        if (now?.header == null || change == null) now else now.with(now.header.copy(buttons = now.header.buttons.map { if (same(it, change)) it.copy(on = change.on, busy = true) else it }))
     }
     private fun same(a: HeaderButton, b: HeaderButton) = kind(a.title) == kind(b.title)
     private fun kind(title: String) = title.lowercase().let { if ("library" in it) "library" else if ("subscri" in it) "subscribe" else it }
 
-    /** Presses a switch in the page header. False when the site refused it or never showed the new state. */
-    suspend fun press(button: HeaderButton): Boolean {
-        if (flip != null) return true
-        val route = read?.header?.route ?: return false
+    /** Presses a switch in the page header. False when the site refused it or never showed the new state, null while another press waits. */
+    suspend fun press(button: HeaderButton): Boolean? {
+        if (flip != null) return null
+        val header = read?.header ?: return false
+        val route = header.route
         flip = button.copy(on = !button.on)
         return try {
             session.control("main", "pagePress", JSONObject().put("document", document).put("route", route).put("token", button.token)
                 .put("title", button.title).put("on", button.on), Arguments) { it == "true" } && withTimeoutOrNull(6_000) {
-                snapshotFlow { read?.header?.buttons?.firstOrNull { same(it, button) }?.on }.first { it == !button.on }
+                snapshotFlow { read?.header?.takeIf { it.route == route && it.title == header.title }?.buttons?.firstOrNull { same(it, button) }?.on }.first { it == !button.on }
             } != null
         } catch (_: ClientFailure) { false }
         finally { flip = null }
@@ -152,7 +155,10 @@ internal class Browser(private val session: Session, val document: String, val p
     private val batches = HashMap<Int, List<Entry>>()
 
     suspend fun follow() = coroutineScope {
-        val slow = launch { delay(12_000); if (read == null) trouble = "slow" }
+        fun wait() = launch { delay(12_000); if (read == null) trouble = "slow" }
+        var slow = wait()
+        // A page that is stored, empty or for another address says nothing about this one.
+        fun clear() { if (read != null) { read = null; batches.clear(); slow.cancel(); slow = wait() } }
         val query = if (guest) Query("main", "guestCatalog", emptyMap(), "memory", emptyList(), "memory")
             else Query("main", "catalog", emptyMap(), "account", emptyList(), "private")
         try {
@@ -174,10 +180,11 @@ internal class Browser(private val session: Session, val document: String, val p
                             val before = (0 until batch).flatMap { batches[it].orEmpty() }
                             batches[batch] = rows.map { entry(it.id, it.value) }
                             read = page(rows, !state.complete || state.total > rows.size, before).let { if (guest) it.first() else it }
-                        }
-                    } else if (state is FeedState.Failed) {
+                        } else clear()
+                    } else if (state is FeedState.Failed || state is FeedState.Closed) {
                         slow.cancel()
                         read = null
+                        batches.clear()
                         trouble = "failed"
                     }
                 }

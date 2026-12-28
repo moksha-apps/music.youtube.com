@@ -637,6 +637,8 @@ class MainActivity : ComponentActivity() {
         if (browseGuard?.isActive != true) guardPlayback()
         owner = null
         signedOut = false
+        // Private words, sheets and unfinished requests go with the proof, before the next frame.
+        desk?.lost()
         status = "Open YouTube Music to sign in or choose a channel."
     }
 
@@ -885,6 +887,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var playerRoot: Picture
     internal var transport: Transport? = null
+    internal var desk: Desk? = null
     internal var lastOwner by mutableStateOf<String?>(null)
     internal var catalogMemory by mutableStateOf(CatalogMemory())
     private var speechOwner: String? = null

@@ -25,9 +25,9 @@ private const val PLAYED = "/history"
     }
     // A playlist without suggestions starts with the liked songs.
     var offered by remember { mutableStateOf(source.isEmpty()) }
-    LaunchedEffect(page != null) { if (source.isEmpty() && page != null && songs.isEmpty()) { offered = false; show(LIKED) } }
+    LaunchedEffect(page != null) { if (source.isEmpty() && page != null && page.header != null && songs.isEmpty()) { offered = false; show(LIKED) } }
     Column(Modifier.fillMaxSize().imePadding()) {
-        PageBar("Add to $name", close, close = true) { TextLink("Done", action = close) }
+        PageBar(if (name.isEmpty()) "Add songs" else "Add to $name", close, close = true) { TextLink("Done", action = close) }
         Field(term, { term = it }, "Search songs", Modifier.padding(start = Gutter, end = Gutter, top = 12.dp, bottom = 6.dp), Symbol.Search, limit = 180,
             done = { if (term.isNotBlank()) show("/search?q=" + android.net.Uri.encode(term.trim())) }) {
             if (term.isNotEmpty()) Tool(Symbol.Close, "Clear", tint = muted) { term = ""; if (source.startsWith("/search")) show(LIKED) }
