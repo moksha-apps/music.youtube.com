@@ -576,7 +576,8 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             ledger.forget(handle)
-            Kept.forget(null)
+            // Without a known account nothing tells its drafts from the others, so all of them go.
+            Kept.forget(lastOwner)
             client?.close()
             client = null
             recreate()
