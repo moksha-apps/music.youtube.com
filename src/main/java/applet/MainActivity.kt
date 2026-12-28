@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
     private var proof: Job? = null
     internal var checking by mutableStateOf(false)
     internal var pending by mutableStateOf(setOf<String>())
+    private var attempt by mutableStateOf<SignIn?>(null)
     private var changingProfile by mutableStateOf(false)
     internal var deleting by mutableStateOf(setOf<String>())
     internal var signedOut by mutableStateOf(false)
@@ -100,6 +101,7 @@ class MainActivity : ComponentActivity() {
         displayOrder = choices.order
         if (slots.isEmpty()) addSlot()
         selected = choices.selected
+        attempt = choices.attempt?.takeIf { it.handle == slots[selected] }
         val gesture = object : androidx.activity.OnBackPressedCallback(false) {
             override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) { stage?.drag(0f) }
             override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) { stage?.drag(backEvent.progress) }
@@ -108,7 +110,7 @@ class MainActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this, gesture)
         // With nothing left to close, Android plays its own way out of the app.
-        scope.launch { snapshotFlow { stage?.busy == true || history.isNotEmpty() || touring && slots[selected] in pending }.collect { gesture.isEnabled = it } }
+        scope.launch { snapshotFlow { stage?.busy == true || history.isNotEmpty() || touring && slots[selected] in pending || unfinished != null }.collect { gesture.isEnabled = it } }
         val root = FrameLayout(this)
         playerRoot = Picture(this)
         setContentView(FrameLayout(this).apply {
@@ -497,7 +499,23 @@ class MainActivity : ComponentActivity() {
             .putStringSet("pending", pending).apply()
     }
 
-    internal fun forgetCurrent() {
+    private val unfinished get() = attempt?.takeIf { it.handle == slots[selected] && it.handle in pending && it.from in slots }
+
+    private fun note(next: SignIn?) {
+        attempt = next
+        prefs.edit().putString("attempt", next?.stored()).apply()
+    }
+
+    /** Leaves an unfinished sign-in for [handle], by default the account it was begun from. A slot made for it goes too, once nothing can be signed in there. */
+    private fun abandon(sign: SignIn, handle: String = sign.from) {
+        if (changingProfile || !mounted) return
+        val unused = sign.created && (!sign.opened || signedOut)
+        note(null)
+        if (unused) forgetCurrent(handle) else switchTo(slots.indexOf(handle))
+    }
+
+    /** Removes the account in use and goes on with [next], or the first one left. */
+    internal fun forgetCurrent(next: String? = null) {
         val handle = slots[selected]
         val remaining = slots - handle
         val blocked = deleting + handle
@@ -516,7 +534,7 @@ class MainActivity : ComponentActivity() {
                 library.keys.forEach { edit.remove(it) }
                 val ok = edit.putString("order", (displayOrder - handle).joinToString(","))
                     .putStringSet("deleting", blocked).putStringSet("pending", waiting)
-                    .putString("slots", remaining.joinToString(",")).putInt("selected", 0).commit()
+                    .putString("slots", remaining.joinToString(",")).putInt("selected", remaining.indexOf(next).coerceAtLeast(0)).commit()
                 // A failed commit can still change the in-memory preferences.
                 // Do not let a later Reconnect start an unsaved deletion.
                 if (!ok) {
@@ -563,7 +581,18 @@ class MainActivity : ComponentActivity() {
     /** Null adds an account. */
     internal fun switchAccount(slot: Int?) {
         if (changingProfile) return
-        confirmSwitch { if (slot == null) addSlot(); switchTo(slot ?: slots.lastIndex) }
+        val open = unfinished
+        val target = slot?.let { slots.getOrNull(it) ?: return }
+        // The slot in use is still free, so signing in goes on there.
+        if (target == null && slots[selected] in pending) { touring = false; return }
+        if (open != null && target != null && target != open.handle) return abandon(open, target)
+        confirmSwitch {
+            val from = slots[selected]
+            if (target == null) addSlot()
+            val handle = target ?: slots.last()
+            note(if (handle in pending && from !in pending) SignIn(handle, from, target == null) else null)
+            switchTo(slots.indexOf(handle))
+        }
     }
 
     internal fun appearance(dark: Boolean) {
@@ -622,6 +651,15 @@ class MainActivity : ComponentActivity() {
                 changingProfile = false
                 mounted = previous != null
                 checkOwner()
+                attempt?.takeIf { it.created && it.handle != slots[selected] }?.let { sign ->
+                    // No browser was ever opened for this slot.
+                    slots = slots - sign.handle
+                    displayOrder = displayOrder - sign.handle
+                    pending = pending - sign.handle
+                    prefs.edit().putString("slots", slots.joinToString(",")).putString("order", displayOrder.joinToString(","))
+                        .putStringSet("pending", pending).apply()
+                }
+                note(null)
                 status = "Could not save this selection. Check device storage and retry."
                 return@launch
             }
@@ -692,6 +730,8 @@ class MainActivity : ComponentActivity() {
                     checking = false
                     signedOut = true
                     pageFailed = false
+                    // The person closed the site's page without signing in. They go back to the account they came from.
+                    unfinished?.takeIf { it.opened }?.let { return@launch abandon(it) }
                     // An ended session goes on as a guest. A new account starts at the welcome page.
                     touring = slots[selected] !in pending
                     if (place.path != "/") show(Place("/", serial = ++serial), 0)
@@ -758,6 +798,7 @@ class MainActivity : ComponentActivity() {
                     if (flushed && slots[selected] in pending) {
                         pending = pending - slots[selected]
                         prefs.edit().putStringSet("pending", pending).apply()
+                        note(null)
                     }
                     status = if (flushed) "Signed in" else "Signed in for this session"
                     return@launch
@@ -811,7 +852,7 @@ class MainActivity : ComponentActivity() {
         val before = history.removeLastOrNull()
         if (before != null) show(before, -1)
         else if (touring && slots[selected] in pending) { touring = false; if (place.path != "/") show(Place("/", serial = ++serial), -1) }
-        else moveTaskToBack(true)
+        else unfinished?.let { abandon(it) } ?: moveTaskToBack(true)
     }
 
     private fun show(next: Place, direction: Int) {
@@ -1073,6 +1114,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             siteExposed = true
+            unfinished?.let { if (guestPath == null) note(SignIn(it.handle, it.from, it.created, true)) }
             if (!runCatching { session.showWebsite("main") }.getOrDefault(false)) {
                 ensureActive()
                 checkOwner()
