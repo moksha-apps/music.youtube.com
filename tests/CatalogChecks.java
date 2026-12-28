@@ -1,5 +1,8 @@
 import applet.EpisodeEntry;
 import applet.EpisodePage;
+import applet.PageSuggestions;
+import applet.OrderEntry;
+import applet.LocalCatalogKt;
 import java.util.List;
 
 class CatalogChecks {
@@ -25,6 +28,28 @@ class CatalogChecks {
         var missing = new EpisodePage(List.of(new EpisodeEntry("unknown", "", "")));
         expect(!missing.getDated() && missing.getStates().isEmpty());
         expect(missing.orderedIds("Unplayed", false).isEmpty());
-        System.out.println("Episode order, status and missing data checks passed");
+        var suggestions = new PageSuggestions(List.of(
+            "After Midnight", "Midnight Quartet", "Midnight", "MIDNIGHT", "Café Society",
+            "Midnight Two", "Midnight Three", "Midnight Four", "Midnight Five"
+        ));
+        expect(suggestions.matching("", List.of()).isEmpty());
+        expect(suggestions.matching("midnight", List.of()).equals(List.of(
+            "Midnight", "Midnight Quartet", "Midnight Two", "Midnight Three", "Midnight Four")));
+        expect(suggestions.matching("midnight", List.of("MIDNIGHT")).get(0).equals("Midnight Quartet"));
+        expect(suggestions.matching("cafe", List.of()).equals(List.of("Café Society")));
+        expect(suggestions.recentMatches("CAFE", List.of("Café Society")).equals(List.of("Café Society")));
+        expect(suggestions.matching("quartet   mid", List.of()).equals(List.of("Midnight Quartet")));
+        expect(new PageSuggestions(List.of("Next")).matching("mid", List.of()).isEmpty());
+
+        var rows = List.of(new OrderEntry("header", "", null),
+            new OrderEntry("first", "Shows", "Zoom"), new OrderEntry("copy", "Shows", "Zoom"),
+            new OrderEntry("third", "Shows", "Atlas"), new OrderEntry("a", "Songs", "Bravo"),
+            new OrderEntry("b", "Songs", "Alpha"), new OrderEntry("suggestion", "Songs", null));
+        expect(LocalCatalogKt.orderPage(rows, "A to Z").equals(
+            List.of("header", "third", "first", "copy", "b", "a", "suggestion")));
+        expect(LocalCatalogKt.orderPage(rows, "Z to A").equals(
+            List.of("header", "first", "copy", "third", "a", "b", "suggestion")));
+        expect(LocalCatalogKt.orderPage(rows, "Site order").equals(rows.stream().map(OrderEntry::getId).toList()));
+        System.out.println("Episode, suggestion and shelf ordering checks passed");
     }
 }

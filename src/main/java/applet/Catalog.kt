@@ -140,6 +140,9 @@ class CatalogMemory {
     var searching by memory::searching
     val playlist = path.startsWith("/playlist?")
     val results = path.startsWith("/search?")
+    val browse = path == "/explore" || path == "/podcasts" || path == "/moods_and_genres" ||
+        path == "/new_releases" || path.startsWith("/new_releases/")
+    var choosingOrder by remember(path, document) { mutableStateOf(false) }
     var section by remember(path, document) { mutableStateOf("") }
     var sort by remember(path, document) { mutableStateOf("Site order") }
     val order = if (library) memory.order else sort
@@ -176,10 +179,14 @@ class CatalogMemory {
         }
     }
     val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.activity.ComponentActivity
-    DisposableEffect(activity, searching, filtering) {
-        val back = object : androidx.activity.OnBackPressedCallback(searching || filtering) {
+    DisposableEffect(activity, searching, filtering, choosingOrder) {
+        val back = object : androidx.activity.OnBackPressedCallback(searching || filtering || choosingOrder) {
             override fun handleOnBackPressed() {
-                if (searching) searching = false else { filter = ""; filtering = false }
+                when {
+                    searching -> searching = false
+                    choosingOrder -> choosingOrder = false
+                    else -> { filter = ""; filtering = false }
+                }
             }
         }
         activity?.onBackPressedDispatcher?.addCallback(back)
@@ -231,7 +238,7 @@ class CatalogMemory {
                 }
             }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { message = "Music is unavailable. Try the website." }
+        catch (_: Exception) { rows = emptyList(); message = "Music is unavailable. Try the website." }
     }
     val episodes = remember(rows, playlist) {
         EpisodePage(rows.mapNotNull { row ->
@@ -247,28 +254,30 @@ class CatalogMemory {
         if (!results) emptyList() else rows.map { it.value.optString("section") }.filter(String::isNotBlank).distinct()
     }
     LaunchedEffect(sections) { if (section !in sections) section = "" }
-    val shown = remember(rows, filter, order, section, playlist, episodeState, newest) {
+    val matching = remember(rows, filter, section, playlist, episodeState, newest) {
         val needle = filter.trim()
-        if (!episodeView && needle.isEmpty() && section.isEmpty() && order == "Site order") return@remember rows
+        if (!episodeView && needle.isEmpty() && section.isEmpty()) return@remember rows
         val candidates = if (episodeView) {
             val byId = rows.associateBy { it.id }
             episodes.orderedIds(episodeState, newest).mapNotNull(byId::get)
         } else rows
-        val matching = candidates.filter { row ->
+        candidates.filter { row ->
             val item = row.value
             val inSection = section.isBlank() || item.optString("section") == section
             val member = !playlist || needle.isEmpty() || item.optString("section") == "In this playlist"
             inSection && member && (needle.isEmpty() || item.optString("title").contains(needle, true) ||
                 item.optString("subtitle").contains(needle, true))
         }
-        if (newest || order == "Site order") matching else {
-            // Keep header and suggestions outside the locally sorted playlist.
-            fun sortable(row: Item<JSONObject>) = row.id != "detail" &&
-                (!playlist || row.value.optString("section") == "In this playlist")
-            val sorted = matching.filter(::sortable).sortedBy { it.value.optString("title").lowercase() }
-            val ordered = (if (order == "A to Z") sorted else sorted.reversed()).iterator()
-            matching.map { if (sortable(it)) ordered.next() else it }
+    }
+    val shown = remember(matching, newest, order, playlist) {
+        if (newest || order == "Site order") return@remember matching
+        val byId = matching.associateBy { it.id }
+        val entries = matching.map { row ->
+            val group = row.value.optString("section")
+            val fixed = row.id == "detail" || playlist && group != "In this playlist"
+            OrderEntry(row.id, group, if (fixed) null else row.value.optString("title"))
         }
+        orderPage(entries, order).map(byId::getValue)
     }
     LaunchedEffect(filter, section, batch, newest, episodeState) {
         if (episodeView || filter.isNotBlank() || section.isNotBlank()) filteredList.scrollToItem(0)
@@ -311,6 +320,7 @@ class CatalogMemory {
         MusicHeader(if (searching) "Search" else heading, accounts) {
             filter = ""
             filtering = false
+            choosingOrder = false
             searching = !searching
         }
         if (searching) {
@@ -359,23 +369,22 @@ class CatalogMemory {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Gutter),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Label("Episodes on this page", size = 13, color = muted)
-                if (newest || episodes.dated) Category("Newest first", newest) { newest = !newest }
+                if (newest || episodes.dated) Category("Newest first", newest) { choosingOrder = false; newest = !newest }
                 for (state in (episodes.states + episodeState).distinct().filter { it.isNotEmpty() }) {
                     Category(state, episodeState == state) { episodeState = if (episodeState == state) "" else state }
                 }
                 if (episodeView) Action("Show all", tone = Tone.PLAIN) { episodeState = ""; newest = false }
             }
         }
-        if (library || playlist || path == "/history") {
+        if (library || playlist || browse || path == "/history") {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Category(if (filtering) "Clear search" else "Find on page", filtering) {
                     filtering = !filtering
                     filter = ""
                 }
-                if (!newest) Category(order, order != "Site order") {
-                    val next = when (order) { "Site order" -> "A to Z"; "A to Z" -> "Z to A"; else -> "Site order" }
-                    if (library) memory.display(sort = next) else sort = next
+                if (!newest) Category("Sort · $order", order != "Site order" || choosingOrder) {
+                    choosingOrder = !choosingOrder
                 }
                 if (library) {
                     if (!episodeView) Category(if (memory.grid) "List view" else "Grid view") { memory.display(asGrid = !memory.grid) }
@@ -385,6 +394,7 @@ class CatalogMemory {
                             filtering = false
                             newest = false
                             episodeState = ""
+                            choosingOrder = false
                             memory.display(sort = "Site order", asGrid = false)
                             if (path != "/library") navigate("/library")
                             else pageScope.launch { list.scrollToItem(0) }
@@ -392,6 +402,18 @@ class CatalogMemory {
                     }
                 }
                 if (playlist || path == "/history") Action("Manage on website", tone = Tone.PLAIN, action = visit)
+            }
+        }
+        if (choosingOrder) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Gutter),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (choice in listOf("Site order", "A to Z", "Z to A")) {
+                    Category(choice, choice == order) {
+                        choosingOrder = false
+                        if (library) memory.display(sort = choice) else sort = choice
+                        (if (filtered) filteredList else list).requestScrollToItem(0)
+                    }
+                }
             }
         }
         if (library) {
@@ -439,7 +461,8 @@ class CatalogMemory {
             }
             if (picks.isNotEmpty()) item(key = "featured") {
                 var selected by remember(picks) { mutableStateOf<JSONObject?>(null) }
-                CatalogActions(featured.first(), play)
+                // A shelf action belongs to the section, even when another title sorts first.
+                CatalogActions(matching.first().value, play)
                 Highlights(artwork, featured, selection,
                     { selected = if (selected === it) null else it }) {
                     val route = it.getString("path")
@@ -519,7 +542,7 @@ class CatalogMemory {
                     Label("More picks", Modifier.padding(start=14.dp,top = 18.dp,bottom = 10.dp),21,weight=FontWeight.Bold)
                 else if (section.isNotBlank() && rest.getOrNull(index - 1)?.value?.optString("section") != section)
                     Label(section, Modifier.semantics { heading() }.padding(start=if (picks.isEmpty()) 0.dp else 14.dp, top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
-                CatalogActions(item, play)
+                CatalogActions(matching[index + picks.size].value, play)
                 val target = item.getString("path")
                 if (target.startsWith("mood:")) {
                     val label = item.getString("title")

@@ -34,10 +34,19 @@ internal fun ColumnScope.SearchPanel(
     voice: () -> Unit,
 ) {
     val query = memory.phrase.trim()
-    val suggestions = remember(query, rows, memory.recent) {
-        if (query.isEmpty()) emptyList() else rows.asSequence().map { it.value.optString("title") }
-            .filter { it.contains(query, true) && it !in memory.recent }.distinct().take(5).toList()
+    val index = remember(rows) {
+        PageSuggestions(buildList {
+            for (row in rows) {
+                val item = row.value
+                if (!item.optString("path").startsWith("/")) continue
+                add(item.optString("title"))
+                val credits = item.optJSONArray("credits") ?: continue
+                for (i in 0 until credits.length()) add(credits.getJSONObject(i).optString("title"))
+            }
+        })
     }
+    val recent = remember(query, index, memory.recent) { index.recentMatches(query, memory.recent) }
+    val suggestions = remember(query, index, recent) { index.matching(query, recent) }
     Row(Modifier.fillMaxWidth().padding(horizontal = Gutter), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.weight(1f).clip(RoundedCornerShape(Corner)).background(surface).heightIn(min = 48.dp)
@@ -62,26 +71,26 @@ internal fun ColumnScope.SearchPanel(
             Action(label, Modifier.fillMaxWidth()) { filter(query) }
         }
         if (memory.voiceNotice.isNotBlank()) item { Label(memory.voiceNotice, color = accent) }
-        if (memory.recent.isNotEmpty()) {
+        if (suggestions.isNotEmpty()) {
+            item { Heading("On this page") }
+            items(suggestions) { title ->
+                Action(title, Modifier.fillMaxWidth(), Tone.PLAIN) { memory.phrase = title; submit() }
+            }
+        }
+        if (recent.isNotEmpty()) {
             item {
                 Row(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Eyebrow("Recent in this session", Modifier.weight(1f))
                     Action("Clear", tone = Tone.PLAIN) { memory.recent = emptyList(); memory.phrase = "" }
                 }
             }
-            items(memory.recent.filter { it.contains(query, true) }, key = { it }) { phrase ->
+            items(recent, key = { it }) { phrase ->
                 RecentRow(phrase,
                     search = { memory.phrase = phrase; submit() },
                     forget = {
                         memory.recent = memory.recent - phrase
                         if (query.equals(phrase, true)) memory.phrase = ""
                     })
-            }
-        }
-        if (suggestions.isNotEmpty()) {
-            item { Heading("On this page") }
-            items(suggestions) { title ->
-                Action(title, Modifier.fillMaxWidth(), Tone.PLAIN) { memory.phrase = title; submit() }
             }
         }
         item { Label("Browse", Modifier.padding(top = 16.dp, bottom = 10.dp), 18, weight = FontWeight.Bold) }
@@ -151,8 +160,10 @@ private fun RecentRow(phrase: String, search: () -> Unit, forget: () -> Unit) {
 @Composable
 private fun Destination(route: String, label: String, modifier: Modifier = Modifier, open: () -> Unit) {
     val cover = covers[route] ?: covers.getValue("/charts")
-    Box(modifier.aspectRatio(2.05f).clip(RoundedCornerShape(Corner))
+    Box(modifier.clip(RoundedCornerShape(Corner))
         .clickable(role = Role.Button, onClick = open)) {
+        // Keep the illustration's usual proportions, but grow with large type.
+        Spacer(Modifier.fillMaxWidth().aspectRatio(2.05f))
         Canvas(Modifier.matchParentSize().clipToBounds()) {
             val w = size.width; val h = size.height
             drawRect(Brush.verticalGradient(0f to cover.first(), 1f to cover.last()))
@@ -181,12 +192,11 @@ private fun Destination(route: String, label: String, modifier: Modifier = Modif
             // A gentle floor grounds the art; the label carries its own scrim for contrast.
             drawRect(Brush.verticalGradient(.5f to Color.Transparent, 1f to Color(0x66140b08)))
         }
-        // The label sits on its own dark scrim so white type clears 4.5:1 over even the lightest
-        // band, at any font scale or wrap — the tile is a fixed height, so a floor alone cannot.
+        // Place the scrim behind the text even when the label wraps.
         Label(label, Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(Corner))
             .background(Brush.verticalGradient(listOf(Color(0x9e140b08), Color(0xdb140b08))))
             .padding(horizontal = 9.dp, vertical = 5.dp),
-            15, Color.White, FontWeight.Bold, lines = 2)
+            15, Color.White, FontWeight.Bold)
     }
 }
 
