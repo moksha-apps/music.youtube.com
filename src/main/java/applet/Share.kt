@@ -91,9 +91,28 @@ internal fun Context.send(text: String): Boolean = try {
 
 internal fun Context.send(picture: android.net.Uri): Boolean = try {
     startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, picture)
+        .apply { clipData = android.content.ClipData.newRawUri(null, picture) }
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
     true
 } catch (_: ActivityNotFoundException) { false } catch (_: SecurityException) { false }
+
+/**
+ * A private copy of one picture that only the chosen app may read. It never reaches the gallery.
+ * An app can still be reading the copy it was given, so the older ones leave an hour later.
+ */
+internal fun Context.lend(picture: Bitmap): android.net.Uri? = try {
+    sweepShared()
+    val file = java.io.File(java.io.File(cacheDir, "shared").apply { mkdirs() }, "lyrics-${System.currentTimeMillis()}.png")
+    if (file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) })
+        androidx.core.content.FileProvider.getUriForFile(this, "$packageName.shared", file)
+    else { file.delete(); null }
+} catch (_: Exception) { null }
+
+/** Drops shared copies nobody needs any more. */
+internal fun Context.sweepShared() {
+    val old = System.currentTimeMillis() - 3_600_000
+    java.io.File(cacheDir, "shared").listFiles()?.forEach { if (it.lastModified() < old) it.delete() }
+}
 
 /** Writes one picture to the gallery. Android 10 and later need no permission for that. */
 internal fun Context.keep(picture: Bitmap): android.net.Uri? {

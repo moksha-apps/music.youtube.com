@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
         classic = choices.classic
         applyAppearance()
         DebugControls.install(this)
+        scope.launch(Dispatchers.IO) { sweepShared() }
         val noisy = android.content.IntentFilter("android.media.AUDIO_BECOMING_NOISY")
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
         else registerReceiver(unplugged, noisy)

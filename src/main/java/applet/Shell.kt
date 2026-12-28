@@ -110,14 +110,24 @@ private object Idle : Host
     val live = transport ?: return
     val track = live.track ?: return
     val session = client ?: return
+    val scope = rememberCoroutineScope()
     if (name == "Up next") return UpNextPage(live.queueView(), desk.line, track.playing)
     val view = panel(session, track.id, name)
     fun open(path: String) = if (path.startsWith("/watch?")) desk.play(path) else desk.open(path)
     when (name) {
-        "Lyrics" -> LyricsPage(view, track, { openPlayer() }) { lines, done ->
-            val picture = lyricCard(this, lines, track.title, track.artist)
-            val file = keep(picture)
-            done(if (file != null) send(file) else send(lines.joinToString("\n") + "\n\n${track.title} · ${track.artist}"))
+        "Lyrics" -> LyricsPage(view, track, { openPlayer() }) { lines, save, done ->
+            val expected = owner
+            scope.launch {
+                val file = withContext(Dispatchers.IO) {
+                    val picture = lyricCard(this@Panel, lines, track.title, track.artist)
+                    if (save) keep(picture) else lend(picture)
+                }
+                // The account can be gone by the time the picture is drawn. Then nothing leaves the app.
+                if (expected == null || owner != expected) return@launch done(false)
+                val gone = file != null && (save || send(file))
+                done(gone)
+                if (save || !gone) desk.stage.messages.show(if (file == null) "Couldn’t make the picture." else if (gone) "Saved to Pictures" else "No app here can take a picture.")
+            }
         }
         "Comments" -> CommentsPage(view, { openPlayer() }, ::open) { copy(it); desk.stage.messages.show("Copied") }
         "Related" -> RelatedPage(view) { openPlayer() }

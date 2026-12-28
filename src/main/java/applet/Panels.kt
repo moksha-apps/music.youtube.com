@@ -50,7 +50,7 @@ import kotlinx.coroutines.*
     else Blank(title, detail, art)
 }
 
-@Composable internal fun LyricsPage(view: PanelView, track: Track, visit: () -> Unit, share: (List<String>, (Boolean) -> Unit) -> Unit) {
+@Composable internal fun LyricsPage(view: PanelView, track: Track, visit: () -> Unit, share: (lines: List<String>, save: Boolean, done: (Boolean) -> Unit) -> Unit) {
     if (view.rows.isEmpty()) {
         if (!view.late && !view.failed) Loading(Modifier.padding(28.dp, 24.dp)) {
             repeat(8) { Bone(listOf(.6f, .8f, .5f, .7f)[it % 4], Modifier.padding(vertical = 13.dp), 18) }
@@ -106,9 +106,13 @@ import kotlinx.coroutines.*
                         }
                     }
                     SheetNote("Up to 5 lines. Tap lines above to change the choice.")
-                    SheetAction(if (busy) "Preparing…" else if (android.os.Build.VERSION.SDK_INT >= 29) "Share picture" else "Share text", lines.isNotEmpty() && !busy) {
+                    SheetAction(if (busy) "Preparing…" else "Share picture", lines.isNotEmpty() && !busy) {
                         busy = true
-                        share(lines) { sent -> busy = false; if (sent) picked = null }
+                        share(lines, false) { sent -> busy = false; if (sent) picked = null }
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= 29) SheetRow("Save picture to the gallery", Symbol.Picture, enabled = lines.isNotEmpty() && !busy, divider = false) {
+                        busy = true
+                        share(lines, true) { kept -> busy = false; if (kept) picked = null }
                     }
                 }
             }
