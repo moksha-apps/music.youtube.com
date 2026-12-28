@@ -26,13 +26,14 @@ data class Track(val id: String, val title: String, val artist: String, val play
                  val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
                  val controls: Set<String>, val mode: String, val tabs: List<String>,
                  val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String, val image: String,
-                 val speed: Float, val videoWidth: Int, val videoHeight: Int, val promo: Advertisement?) {
+                 val speed: Float, val videoWidth: Int, val videoHeight: Int, val promo: Advertisement?, val failed: Boolean) {
     val episode get() = "rewind" in controls || "forward" in controls
-    val pauseOnly get() = ad || id.isBlank()
+    val pauseOnly get() = failed || ad || id.isBlank()
 }
 
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
+                private val cancelStart: () -> Unit,
                 private val restoreSound: suspend () -> Boolean,
                 private val currentOwner: () -> String?) {
     var track by mutableStateOf<Track?>(null)
@@ -142,7 +143,7 @@ class Transport(private val context: Context, private val browser: Session,
                                 data.optJSONObject("promo")?.let { promo ->
                                     Advertisement(promo.optString("sponsor"), promo.optString("sequence"),
                                         promo.optString("countdown"), promo.optString("token"))
-                                })
+                                }, data.optBoolean("failed"))
                             if (next != track) update(next, token)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
@@ -165,6 +166,7 @@ class Transport(private val context: Context, private val browser: Session,
     fun command(action: String, seconds: Long = 0, percent: Int? = null,
                 tab: String? = null, entry: JSONObject? = null, rate: Float? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
+            cancelStart()
             starting?.cancel()
             startCheck?.cancel()
             val token = generation
@@ -191,12 +193,13 @@ class Transport(private val context: Context, private val browser: Session,
         if (startsPlayback) startCheck?.cancel()
         val operation = scope.launch {
             try {
-                if (browser.accountScope("player") != expected || currentOwner() != expected ||
-                    token != generation || track?.id != item.id) return@launch
+                fun current() = token == generation && currentOwner() == expected &&
+                    track?.id == item.id && track?.pauseOnly == item.pauseOnly
+                if (browser.accountScope("main") != expected || !current() ||
+                    browser.accountScope("player") != expected || !current()) return@launch
                 val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
                 if (skip) {
-                    if (track?.promo?.token != item.promo.token || browser.accountScope("main") != expected ||
-                        token != generation || currentOwner() != expected) return@launch
+                    if (track?.promo?.token != item.promo.token) return@launch
                     args.put("token", item.promo.token)
                 }
                 if (rate != null) args.put("rate", rate.toDouble())
@@ -210,11 +213,11 @@ class Transport(private val context: Context, private val browser: Session,
                 }
                 if (startsPlayback) {
                     if (!restoreSound()) { error = "Could not restore sound. Check the player."; return@launch }
-                    if (token != generation || track?.id != item.id || currentOwner() != expected) return@launch
+                    if (!current()) return@launch
                 }
                 ensureActive()
                 val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
-                if (token != generation || track?.id != item.id) return@launch
+                if (!current()) return@launch
                 error = if (accepted) "" else "Use the site player for this control."
                 if (accepted) onAccepted?.invoke()
                 if (action == "play" && accepted) startCheck = scope.launch {
@@ -244,7 +247,11 @@ class Transport(private val context: Context, private val browser: Session,
             })
             session.setPlaybackState(PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
-                .setState(if (next.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                .setState(when {
+                    next.failed -> PlaybackState.STATE_ERROR
+                    next.playing -> PlaybackState.STATE_PLAYING
+                    else -> PlaybackState.STATE_PAUSED
+                },
                     PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f).build())
             session.isActive = true
             return

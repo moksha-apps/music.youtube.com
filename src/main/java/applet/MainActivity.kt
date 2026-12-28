@@ -147,7 +147,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = slots[selected])
                 client = session
-                transport = Transport(this@MainActivity, session, scope, ::stopPlayer, { restorePlayerSound(session) }) { owner }
+                transport = Transport(this@MainActivity, session, scope, ::stopPlayer,
+                    { if (starting) request?.cancel() }, { restorePlayerSound(session) }) { owner }
                 session.onSignal { event ->
                     when (event) {
                         is SessionSignal.Website -> {
@@ -435,7 +436,7 @@ class MainActivity : ComponentActivity() {
                     transport?.observe(expected) {
                         proofDeadline?.cancel()
                         proofDeadline = null
-                        if (transport?.track != null && problem.startsWith("Waiting for the player.")) problem = ""
+                        if (transport?.track?.playing == true && problem.startsWith("Waiting for the player.")) problem = ""
                         if (transport?.track?.playing == true && problem == "Playback paused while checking the account.") problem = ""
                     }
                     return@launch
@@ -822,9 +823,15 @@ class MainActivity : ComponentActivity() {
                         guardPlayback()
                         bindPlayer(expected)
                         val ready = withTimeoutOrNull(3200) {
-                            snapshotFlow { transport?.track }.first { it?.id == id && it.duration > 0 || it?.ad == true }
+                            snapshotFlow { transport?.track }.first {
+                                it?.ad == true || it?.id == id && (it.duration > 0 || it.failed)
+                            }
                         }
                         if (!foreground || visiting || !playing || owner != expected) return@launch
+                        if (ready?.failed == true) {
+                            opened = true
+                            return@launch
+                        }
                         if (ready != null && !ready.ad && !ready.playing) {
                             val args = org.json.JSONObject().put("id", id).put("document", playerDocument)
                             withTimeoutOrNull(2500) {
@@ -832,15 +839,14 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         val running = withTimeoutOrNull(1800) {
-                            snapshotFlow { transport?.track }.first { it?.playing == true }
+                            snapshotFlow { transport?.track }.first { it?.playing == true || it?.failed == true }
                         }
                         if (!foreground || visiting || !playing || owner != expected) return@launch
                         // A slow clock is not consent to leave the app. Keep the guarded
                         // player mounted and offer the website explicitly if interaction is needed.
                         opened = if (running?.ad == true || transport?.track?.ad == true)
                             session.showWebsite("player") else true
-                        if (running == null && transport?.track == null)
-                            problem = "Waiting for the player. You can stop or open the website."
+                        if (running == null) problem = "Waiting for the player. You can stop or open the website."
                         return@launch
                     }
                 }
@@ -859,8 +865,9 @@ class MainActivity : ComponentActivity() {
         fun open(restore: Boolean) {
             scope.launch {
                 try {
-                    if (!foreground || visiting || !playing || owner != expected ||
-                        session.accountScope("player") != expected || owner != expected || !playing) return@launch
+                    fun current() = foreground && !visiting && playing && owner == expected && session === client
+                    if (!current() || session.accountScope("main") != expected || !current() ||
+                        session.accountScope("player") != expected || !current()) return@launch
                     if (mutedPlayer && (!restore || !restorePlayerSound(session))) {
                         problem = "Could not restore player sound. Try again."
                         return@launch

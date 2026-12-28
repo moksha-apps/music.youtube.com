@@ -5,7 +5,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 1. Listeners and channels
 
 - [ ] Sign in for the first time.
-- [ ] ⚠️ Verify the guest search and discovery handoff on a signed-out page. Native playback still requires matching signed-in owners.
+- [x] ✅ A signed-out guest search on Samsung opened website results with the query intact.
+- [ ] Check guest discovery, website return and account switching. Native playback requires matching signed-in owners.
 - [ ] Sign in again after the session ends.
 - [ ] Check cancellation and confirmation when switching profiles during playback. Verify channel selection on the website.
 - [ ] Confirm Move up survives relaunch and leaves playback and the selected browser profile unchanged.
@@ -83,7 +84,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 8. Preferences and help
 
 - [x] ✅ The signed-out startup screen exposes Moksha Settings and the Dev APK contains the matching browser policy.
-- [ ] ⚠️ Verify the settings panel, WebView fallback, website return and engine switching. The verification emulator’s WebView crashed during graphics setup.
+- [x] ✅ On Samsung, selecting GeckoView in Moksha Settings reopened the activity with GeckoView selected. Switching back restored WebView.
+- [ ] Check unavailable-engine fallback and authenticated website return in both browsers.
 - [x] ✅ The signed-out applet defaults to Moksha theme. Classic dark remained selected after a full relaunch.
 - [ ] Verify theme changes during active playback and return to Moksha theme.
 
@@ -115,7 +117,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## Recovery and decisions
 
-- [ ] Keep controls reachable while buffering.
+- [ ] Verify fixed playback controls during buffering and Pause during startup. Trigger a media error and check that only Pause, Stop and the website player remain available.
 - [ ] Check explicit empty history and library notices on the device. Verify empty queues require an explicit site notice and distinguish empty downloads from network failure.
 - [ ] Offer permitted downloads during outages, regional restrictions or session expiry and show retry, reconnect or update as appropriate.
 - [ ] Determine whether the service offers hum search. The microphone currently starts Android speech recognition only.

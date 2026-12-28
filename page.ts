@@ -33,7 +33,35 @@ function principal() {
   return digest;
 }
 
+// A delayed play promise must not report success after Pause, navigation
+// or a change of owner. Do not let an older promise cancel a newer gesture.
+let playAttempt = 0;
+async function playMedia(doc: Document, media: HTMLMediaElement, id: string) {
+  const owner = principal();
+  if (!owner || doc.hidden || media.error) return false;
+  const attempt = ++playAttempt;
+  blocked = false;
+  try {
+    await media.play();
+    if (attempt !== playAttempt) {
+      if (blocked) media.pause();
+      return false;
+    }
+    if (blocked || doc.hidden || principal() !== owner || activeItem(doc) !== id ||
+        media.error || doc.querySelector('video,audio') !== media) {
+      blocked = true;
+      media.pause();
+      return false;
+    }
+    return !media.paused;
+  } catch {
+    if (attempt === playAttempt) blocked = true;
+    return false;
+  }
+}
+
 function pause(doc: Document) {
+  playAttempt++;
   const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
   media.forEach(item => item.pause());
   return media.every(item => item.paused);
@@ -593,7 +621,8 @@ startAgent(definePageModule({
         let timer = 0;
         const read = () => {
           if (signal.aborted) return;
-          if (!owner || principal() !== owner || activeItem(document) !== id || document.querySelector('.ad-showing')) {
+          if (!owner || principal() !== owner || activeItem(document) !== id || document.querySelector('.ad-showing') ||
+              document.querySelector<HTMLMediaElement>('video,audio')?.error) {
             dest.publish([], {complete: true});
             return;
           }
@@ -716,21 +745,13 @@ startAgent(definePageModule({
       if (!principal() || args.document !== documentKey || !args.id || args.id !== activeItem(doc) ||
           doc.hidden || doc.querySelector('.ad-showing')) return false;
       const item = doc.querySelector<HTMLMediaElement>('video,audio');
-      if (!item) return false;
-      blocked = false;
-      try {
-        await item.play();
-        return !blocked && !item.paused;
-      } catch {
-        blocked = true;
-        return false;
-      }
+      return item ? playMedia(doc, item, args.id) : false;
     },
     transport: async (args, doc) => {
       if (args.action === 'pause') { blocked = true; return pause(doc); }
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = activeItem(doc);
-      if (!id || !media || !principal() || id !== args.id) return false;
+      if (!id || !media || media.error || !principal() || id !== args.id) return false;
       const ad = doc.querySelector('.ad-showing');
       if (ad) {
         if (args.action !== 'skipAd' || doc.hidden || !args.token || !ad.contains(media)) return false;
@@ -743,10 +764,7 @@ startAgent(definePageModule({
       switch (args.action) {
         case 'play': {
           if (!media.paused) return true;
-          if (doc.hidden) return false;
-          blocked = false;
-          try { await media.play(); } catch { blocked = true; return false; }
-          return !blocked && !media.paused;
+          return playMedia(doc, media, id);
         }
         case 'refreshQueue':
           if (!Number.isSafeInteger(args.page) || args.page < -1) return false;
@@ -861,6 +879,19 @@ startAgent(definePageModule({
         }
         return;
       }
+      if (media.error) {
+        blocked = true;
+        skipTarget = undefined;
+        const failure = {id, playing: false, failed: true};
+        const next = JSON.stringify(failure);
+        if (next !== lastState) {
+          page.feed('playback').publish([{key:'current', value:failure}], {complete:true});
+          page.feed('queue').publish([], {complete:true});
+          lastQueue = '';
+          lastState = next;
+        }
+        return;
+      }
       const ad = doc.querySelector('.ad-showing');
       if (ad) {
         const promo = ad.contains(media) ? advertisement(ad).info : undefined;
@@ -907,7 +938,7 @@ startAgent(definePageModule({
       const second = Math.floor((event.target as HTMLMediaElement).currentTime);
       if (lastTick !== second) { lastTick = second; state(); }
     }, true);
-    for (const event of ['volumechange','ratechange','waiting','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
+    for (const event of ['volumechange','ratechange','waiting','stalled','error','emptied','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
     let timer = 0;
     let last = '';
     const schedule = () => {

@@ -582,9 +582,11 @@ class PlayerUi {
     if (starting) {
         Row(Modifier.fillMaxWidth().background(card).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Label("Starting playback…", Modifier.weight(1f))
+            if (playing) Tool(Symbol.Pause) { transport?.command("pause") }
             Action("Cancel", tone = Tone.PLAIN, action = cancelStart)
         }
     } else if (playing && active != null && !active.pauseOnly) {
+        if (notice.isNotBlank()) Action("Open website player", Modifier.fillMaxWidth(), Tone.PLAIN, action = expand)
         CompactPlayer(artwork, active, { expanded = true }, { queueOpen = true }) {
             transport.command(if (active.playing) "pause" else "play")
         }
@@ -614,7 +616,7 @@ class PlayerUi {
             UpNext(artwork, session, active.id, transport, { queueOpen = false }, { queueOpen = false; expanded = false; expand() })
         }
     } else if (playing) {
-        if (active?.ad == true) LaunchedEffect(ui) { ui.close() }
+        if (active?.ad == true || active?.failed == true) LaunchedEffect(ui) { ui.close() }
         else if (ui.open) CheckingPlayer(ui) { transport?.command("pause") }
         Row(Modifier.fillMaxWidth().background(card).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (active?.ad == true) Column(Modifier.weight(1f)) {
@@ -626,8 +628,8 @@ class PlayerUi {
                 if (!promo?.token.isNullOrEmpty()) Action("Skip ad") { transport.command("skipAd") }
                 Action("Ad controls on website", tone = Tone.PLAIN, action = expand)
             } else Column(Modifier.weight(1f)) {
-                Label("Checking playback…", color = muted)
-                if (notice.isNotBlank()) Action("Open website player", tone = Tone.PLAIN, action = expand)
+                Label(if (active?.failed == true) "Playback failed" else "Checking playback…", color = muted)
+                if (notice.isNotBlank() || active?.failed == true) Action("Open website player", tone = Tone.PLAIN, action = expand)
             }
             Tool(Symbol.Pause) { transport?.command("pause") }
             Action("Stop", tone = Tone.PLAIN, action = cancelStart)

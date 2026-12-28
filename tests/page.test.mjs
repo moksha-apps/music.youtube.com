@@ -532,3 +532,49 @@ test('a full shelf update invalidates every duration, and paging skips retired r
   assert.equal(next[0].value.title, 'Track 50');
   assert.equal(new Set([...first,...next].map(entry => entry.key)).size, 100);
 });
+
+test('a late play result cannot undo Pause, document replacement or lost proof', async () => {
+  for (const reason of ['pause', 'proof', 'replacement']) {
+    const page = await fixture(playerPath);
+    let finish;
+    const media = page.doc.media = {
+      paused:true, pause() { this.paused = true; },
+      play() { return new Promise(resolve => { finish = () => { this.paused = false; resolve(); }; }); },
+    };
+    const playing = page.act('startItem', {document:page.documentKey, id:track});
+    if (reason === 'pause') assert.equal(await page.act('transport', {action:'pause'}), true);
+    if (reason === 'proof') page.config.LOGGED_IN = false;
+    if (reason === 'replacement') page.doc.media = {paused:true};
+    finish();
+    assert.equal(await playing, false);
+    assert.equal(media.paused, true);
+  }
+});
+
+test('buffering preserves control state, while media errors retire the queue and allow Pause', async () => {
+  const page = await fixture(playerPath);
+  const media = page.doc.media = {
+    paused:false, duration:50, currentTime:12, readyState:1, pause() { this.paused = true; },
+  };
+  const current = () => page.publications.get('playback')[0].value;
+  page.events.get('stalled')();
+  assert.equal(current().buffering, true);
+  assert.equal(current().playing, true);
+  media.error = { code:2, message:'Do not publish a provider error' };
+  page.events.get('error')();
+  assert.equal(current().failed, true);
+  assert.equal(current().controls, undefined);
+  assert.equal(current().title, undefined);
+  assert.equal(page.publications.get('queue').length, 0);
+  assert.equal(await page.act('startItem', {document:page.documentKey, id:track}), false);
+  for (const action of ['play', 'seek', 'next', 'tab', 'refreshQueue']) {
+    assert.equal(await page.act('transport', {action, id:track, seconds:30, page:0}), false);
+  }
+  assert.equal(media.currentTime, 12);
+  assert.equal(await page.act('transport', {action:'pause'}), true);
+  media.error = null;
+  media.readyState = 4;
+  page.events.get('canplay')();
+  assert.equal(current().failed, undefined);
+  assert.equal(current().playing, false);
+});

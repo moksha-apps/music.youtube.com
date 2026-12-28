@@ -90,25 +90,24 @@ import androidx.compose.ui.unit.dp
             }
             Timeline(song, seek)
             Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                if (song.shuffleLabel.isNotBlank()) ToggleTool(Symbol.Shuffle,song.shuffleLabel) { command("shuffle") }
-                else Spacer(Modifier.width(12.dp))
-                if (song.episode && song.duration > 0) TimeJump("−15s") { seek((song.position - 15).coerceAtLeast(0)) }
-                else if ("rewind" in song.controls) TimeJump("−10s") { command("rewind") }
-                else if ("previous" in song.controls) Tool(Symbol.Previous) { command("previous") }
-                else TimeJump("−10s") { seek((song.position-10).coerceAtLeast(0)) }
-                Tool(if (song.playing) Symbol.Pause else Symbol.Play, large = true) {
-                    command(if (song.playing) "pause" else "play")
-                }
-                if (song.episode && song.duration > 0) TimeJump("+15s") { seek((song.position + 15).coerceAtMost(song.duration)) }
-                else if ("forward" in song.controls) TimeJump("+30s") { command("forward") }
-                else if ("next" in song.controls) Tool(Symbol.Next) { command("next") }
-                else TimeJump("+30s") { seek((song.position+30).coerceAtMost(song.duration)) }
-                if (song.repeatLabel.isNotBlank()) ToggleTool(Symbol.Repeat,song.repeatLabel) { command("repeat") }
-                else Spacer(Modifier.width(12.dp))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            if (song.shuffleLabel.isNotBlank()) ToggleTool(Symbol.Shuffle,song.shuffleLabel) { command("shuffle") }
+            else Spacer(Modifier.width(12.dp))
+            if (song.episode && song.duration > 0) TimeJump("−15s") { seek((song.position - 15).coerceAtLeast(0)) }
+            else if ("rewind" in song.controls) TimeJump("−10s") { command("rewind") }
+            else if ("previous" in song.controls) Tool(Symbol.Previous) { command("previous") }
+            else if (song.duration > 0) TimeJump("−10s") { seek((song.position-10).coerceAtLeast(0)) }
+            Tool(if (song.playing) Symbol.Pause else Symbol.Play, large = true) {
+                command(if (song.playing) "pause" else "play")
             }
-            Spacer(Modifier.height(20.dp))
+            if (song.episode && song.duration > 0) TimeJump("+15s") { seek((song.position + 15).coerceAtMost(song.duration)) }
+            else if ("forward" in song.controls) TimeJump("+30s") { command("forward") }
+            else if ("next" in song.controls) Tool(Symbol.Next) { command("next") }
+            else if (song.duration > 0) TimeJump("+30s") { seek((song.position+30).coerceAtMost(song.duration)) }
+            if (song.repeatLabel.isNotBlank()) ToggleTool(Symbol.Repeat,song.repeatLabel) { command("repeat") }
+            else Spacer(Modifier.width(12.dp))
         }
         Row(Modifier.fillMaxWidth().background(card).horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
