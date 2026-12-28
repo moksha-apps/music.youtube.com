@@ -223,16 +223,18 @@ fun Confirm(question: Question?, close: () -> Unit) {
 /** Short messages above the bars. A newer message replaces the one on screen. */
 @Stable
 internal class Messages {
-    data class Message(val text: String, val action: String, val run: () -> Unit, val serial: Int, val plain: Boolean = false)
+    data class Message(val text: String, val action: String, val run: () -> Unit, val serial: Int, val plain: Boolean = false, val player: Boolean = false)
     var current by mutableStateOf<Message?>(null)
         private set
     private var serial = 0
-    /** [plain] ones name nothing of an account, so they may stay when it is no longer proven. */
-    fun show(text: String, action: String = "", plain: Boolean = false, run: () -> Unit = {}) { current = Message(text, action, run, ++serial, plain) }
+    /** [plain] ones name nothing of an account, so they may stay when it is no longer proven. Those of the [player] go with its proof. */
+    fun show(text: String, action: String = "", plain: Boolean = false, player: Boolean = false, run: () -> Unit = {}) { current = Message(text, action, run, ++serial, plain, player) }
     /** Counts discarded messages, so that none of them slides away with its text still readable. */
     var dropped by mutableIntStateOf(0)
         private set
     fun discard() { if (current != null && current?.plain != true) { current = null; dropped++ } }
+    /** Takes away what named a song of the player, also while it slides out. */
+    fun discardPlayer() { if (current == null || current?.player == true) { current = null; dropped++ } }
     fun clear(message: Message? = current) { if (current == message) current = null }
 }
 

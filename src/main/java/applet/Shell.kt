@@ -134,14 +134,14 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
     fun open(path: String) = if (path.startsWith("/watch?")) desk.play(path) else desk.open(path)
     when (name) {
         "Lyrics" -> LyricsPage(view, track, { openPlayer() }) { lines, save, done ->
-            val expected = owner
+            val turn = desk.turn(player = true)
             scope.launch {
                 val file = withContext(Dispatchers.IO) {
                     val picture = lyricCard(this@Panel, lines, track.title, track.artist)
                     if (save) keep(picture) else lend(picture)
                 }
                 // The account can be gone by the time the picture is drawn. Then nothing leaves the app.
-                if (expected == null || owner != expected) return@launch done(false)
+                if (!desk.still(turn)) return@launch done(false)
                 val gone = file != null && (save || send(file))
                 done(gone)
                 if (save || !gone) desk.stage.messages.show(if (file == null) "Couldn’t make the picture." else if (gone) "Saved to Pictures" else "No app here can take a picture.")
@@ -365,8 +365,8 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     var last by remember { mutableStateOf<Operation?>(null) }
     stage.work?.let { last = it }
     val playerShown = transport?.track != null
-    Sheet(stage.sheet, shut) { sheet ->
-        if (sheet.private && !open || !playerShown && ((sheet as? Local.Menu)?.player == true || (sheet as? Local.Options)?.player == true)) return@Sheet
+    key(stage.gone) { Sheet(stage.sheet, shut) { sheet ->
+        if (sheet.private && !open || !playerShown && sheet.player) return@Sheet
         val work = last
         when (sheet) {
             Local.Switcher -> SwitcherSheet(accountList(), owner != null, { stage.sheet = null; if (!it.current) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
@@ -395,7 +395,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             }
             else -> Unit
         }
-    }
+    } }
     // A setting can answer with a list to choose from, or with a question before it clears or pauses anything.
     val settings = desk?.settings
     val answers = settings?.rows?.let { rows ->
@@ -410,7 +410,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             choices.forEach { choice -> ChoiceRow(choice.title, choice.on, choice.detail, enabled = settings?.busy == false) { press(choice) } }
         }
     }
-    Sheet(stage.playerSheet, { stage.playerSheet = null }) { sheet ->
+    key(stage.gone) { Sheet(stage.playerSheet, { stage.playerSheet = null }) { sheet ->
         if (!playerShown) return@Sheet
         val live = transport
         val track = live?.track
@@ -423,7 +423,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             PlayerSheet.SPEED -> if (track != null) SpeedSheet(track.speed) { live.command("speed", rate = it) }
             PlayerSheet.STATS -> if (track != null) StatsSheet(track, live.ahead) { copy(it); stage.messages.show("Copied") }
         }
-    }
+    } }
     val still = desk?.still.orEmpty()
     LaunchedEffect(still) {
         if (still.isEmpty() || desk == null) return@LaunchedEffect

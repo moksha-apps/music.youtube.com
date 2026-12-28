@@ -11,14 +11,17 @@ internal sealed interface Local {
     /** Private ones close as soon as the account is no longer proven. */
     val private: Boolean get() = true
 
+    /** Shows something of the player. It closes as soon as the player's own account is no longer proven. */
+    val player: Boolean get() = false
+
     /** Waits, without its content, for the same account to be proven again. */
     val stays: Boolean get() = false
 
     data object HistoryOptions : Local
     data object Switcher : Local { override val private get() = false }
-    data class Menu(val entry: Entry, val whole: Boolean = false, val player: Boolean = false) : Local
-    data class Share(val item: Shared) : Local
-    data class Options(val title: String, val player: Boolean = false) : Local
+    data class Menu(val entry: Entry, val whole: Boolean = false, override val player: Boolean = false) : Local
+    data class Share(val item: Shared, override val player: Boolean = false) : Local
+    data class Options(val title: String, override val player: Boolean = false) : Local
     data object NewPlaylist : Local
     data class AccountMenu(val slot: Int) : Local { override val private get() = false }
 

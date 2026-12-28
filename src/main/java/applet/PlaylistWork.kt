@@ -98,7 +98,7 @@ import kotlinx.coroutines.flow.first
         if (adding != null || row.menu.isEmpty() || id.isEmpty()) return
         if (song(row.path).isEmpty()) return desk.refused("YouTube Music didn’t say which song this is.")
         adding = row.id
-        val turn = desk.turn
+        val turn = desk.turn()
         // Leaving Add songs takes the permission away at once, before any effect or animation runs.
         val operation = desk.main.start(row.path, true, allowed = { desk.stage.pages.any { it === page } }, opener = desk.opener(row))
         filler = operation
@@ -145,12 +145,13 @@ import kotlinx.coroutines.flow.first
         val first = rows.firstOrNull() ?: return
         val owner = desk.owner ?: return
         if (rows.any { it.path.isEmpty() }) return desk.byPlayer("YouTube Music didn’t say which songs these are.")
-        val turn = desk.turn
+        val player = rows.any { it.entry == null }
+        val turn = desk.turn(player)
         val operation = start(first)
         selection = Selection(rows, desk.transport?.queue?.revision.orEmpty(), owner, desk.document, desk.playerDocument, operation)
-        desk.stage.show(Local.Menu(Entry("queue", if (rows.size == 1) first.title else "${rows.size} songs", if (rows.size == 1) first.detail else "", first.image), player = first.entry == null), operation)
+        desk.stage.show(Local.Menu(Entry("queue", if (rows.size == 1) first.title else "${rows.size} songs", if (rows.size == 1) first.detail else "", first.image), player = player), operation)
         scope.launch {
-            if (!lists(operation) && desk.stage.work === operation && desk.still(turn)) { desk.stage.sheet = null; desk.refused("YouTube Music didn’t offer its playlists.") }
+            if (!lists(operation) && desk.stage.work === operation && desk.still(turn)) { desk.stage.sheet = null; desk.refused("YouTube Music didn’t offer its playlists.", player) }
         }
     }
 
@@ -166,16 +167,20 @@ import kotlinx.coroutines.flow.first
             return true
         }
         val list = Destination(choice.target, choice.title)
-        val turn = desk.turn
+        val player = asked.rows.any { it.entry == null }
+        val page = desk.turn()
+        val turn = desk.turn(player)
         saving?.cancel()
         saving = scope.launch {
             var done = 0
             val all = asked.rows.size
             var before = operation
+            /** The player's account has to be proven again. The songs stay unnamed, but the person hears how far this came. */
+            fun gone() { if (desk.still(page)) desk.stage.messages.show("Stopped while the player was checked again. Saved $done of $all.", plain = true) }
             for ((index, row) in asked.rows.withIndex()) {
-                if (!desk.still(turn)) return@launch
-                if (!before.latest) return@launch desk.refused("Stopped, because something else was opened. Saved $done of $all songs to ${list.title}.")
-                if (!holds(asked)) return@launch desk.refused("The queue changed. Saved $done of $all songs to ${list.title}.")
+                if (!desk.still(turn)) return@launch gone()
+                if (!before.latest) return@launch desk.refused("Stopped, because something else was opened. Saved $done of $all songs to ${list.title}.", player)
+                if (!holds(asked)) return@launch desk.refused("The queue changed. Saved $done of $all songs to ${list.title}.", player)
                 val work = if (index == 0) operation else start(row, true)
                 before = work
                 val end: Outcome
@@ -185,15 +190,16 @@ import kotlinx.coroutines.flow.first
                     question = asks(work)
                 } finally { work.close() }
                 ensureActive()
-                if (!desk.still(turn)) return@launch
                 if (end == Outcome.CONFIRMED) done++
+                if (!desk.still(turn)) return@launch gone()
+                if (end == Outcome.CONFIRMED) continue
                 else return@launch when {
-                    end == Outcome.UNKNOWN -> desk.unclear("YouTube Music hasn’t confirmed “${row.title}”. Saved $done of $all songs.", effect(row.path, list.id), place(list.id))
-                    question -> desk.refused("YouTube Music has a question about “${row.title}”. Saved $done of $all songs.")
-                    else -> desk.refused("“${row.title}” wasn’t saved. Saved $done of $all songs.")
+                    end == Outcome.UNKNOWN -> desk.unclear("YouTube Music hasn’t confirmed “${row.title}”. Saved $done of $all songs.", effect(row.path, list.id), place(list.id), player)
+                    question -> desk.refused("YouTube Music has a question about “${row.title}”. Saved $done of $all songs.", player)
+                    else -> desk.refused("“${row.title}” wasn’t saved. Saved $done of $all songs.", player)
                 }
             }
-            desk.stage.messages.show(if (all == 1) "Saved to ${list.title}" else "Saved $all songs to ${list.title}")
+            desk.stage.messages.show(if (all == 1) "Saved to ${list.title}" else "Saved $all songs to ${list.title}", player = player)
         }
         return true
     }
@@ -204,7 +210,7 @@ import kotlinx.coroutines.flow.first
     fun create(operation: Operation, form: Choice, name: String, about: String, audience: String) {
         if (busy || !operation.live) return
         val owner = desk.owner
-        val turn = desk.turn
+        val turn = desk.turn()
         // One new playlist at a time. Without its ID two of them could not be told apart.
         val key = "create"
         fun open() = desk.unclear("YouTube Music hasn’t confirmed your new playlist yet.", key, "/library/playlists")
@@ -254,7 +260,7 @@ import kotlinx.coroutines.flow.first
     fun edit(entry: Entry, known: Pair<Operation, Choice>? = null) {
         if (known == null || editor !== known.first) editor?.close()
         desk.local(Local.Edit(entry))
-        val turn = desk.turn
+        val turn = desk.turn()
         val operation = known?.first ?: desk.main.start(entry.route, opener = desk.opener(entry, true))
         editor = operation
         scope.launch {
@@ -295,7 +301,7 @@ import kotlinx.coroutines.flow.first
         if (unsure(entry)) { check(entry); return waiting }
         val owner = desk.owner
         val key = editing(entry)
-        val turn = desk.turn
+        val turn = desk.turn()
         val document = desk.document
         busy = true
         try {
