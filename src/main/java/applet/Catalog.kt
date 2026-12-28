@@ -612,7 +612,7 @@ class PlayerUi {
                 Label(label, weight = FontWeight.Bold, lines = 1)
                 if (promo != null && promo.sponsor.isNotBlank()) Label(promo.sponsor, color = muted, size = 13, lines = 1)
                 if (promo != null && promo.countdown.isNotBlank()) Label(promo.countdown, size = 13)
-                if (!promo?.token.isNullOrEmpty()) Action("Skip ad") { transport?.command("skipAd") }
+                if (!promo?.token.isNullOrEmpty()) Action("Skip ad") { transport.command("skipAd") }
                 Action("Ad controls on website", tone = Tone.PLAIN, action = expand)
             } else Column(Modifier.weight(1f)) {
                 Label("Checking playback…", color = muted)

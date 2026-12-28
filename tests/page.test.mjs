@@ -315,7 +315,7 @@ test('ads reveal no song details and require a fresh site skip button after the 
     contains: media => media === page.doc.media,
     querySelectorAll(selector) {
       if (selector.startsWith('button')) return this.buttons;
-      if (selector.includes('countdown')) return this.countdown ? [node(this.countdown)] : [];
+      if (selector.includes('countdown')) return this.previews ?? (this.countdown ? [node(this.countdown)] : []);
       if (selector.includes('advertiser')) return [node('Example sponsor')];
       return [node(this.sequence)];
     },
@@ -333,6 +333,9 @@ test('ads reveal no song details and require a fresh site skip button after the 
   assert.equal(first.promo.countdown, ad.countdown);
   assert.equal(first.promo.token, '');
   ad.countdown = '';
+  ad.previews = [node('Skip in 4'), node('Skip in 5')];
+  assert.equal(state().promo.token, '');
+  ad.previews = undefined;
   ad.buttons.push(button);
   assert.equal(state().promo.token, '');
   ad.buttons.pop();
@@ -382,4 +385,76 @@ test('podcast progress is supplied by the episode, never by a similar song', asy
   const [first, second] = (await fixture('/podcasts', [episode, song])).refresh();
   assert.match(first.value.subtitle, /12 min left/);
   assert.doesNotMatch(second.value.subtitle, /left/);
+});
+
+function queueFixture(page, items) {
+  page.doc.media = {paused:false};
+  const all = page.doc.querySelectorAll.bind(page.doc);
+  page.doc.querySelectorAll = selector => selector === 'ytmusic-player-queue-item' ? items : all(selector);
+  return async () => {
+    const accepted = await page.act('transport', {action:'refreshQueue', id:track, page:-1});
+    assert.equal(accepted, true);
+    return page.publications.get('queue');
+  };
+}
+
+function queueRow() {
+  const item = {
+    clicks: 0, hasAttribute: () => false, menus: [],
+    querySelector: name => name === '.song-title' ? {textContent:'Repeated title'} : null,
+    querySelectorAll: name => name.includes('menu') ? item.menus : [],
+  };
+  item.menus.push({
+    getClientRects: () => [1],
+    closest: selector => selector === 'ytmusic-player-queue-item' ? item : null,
+    click() { item.clicks++; },
+  });
+  return item;
+}
+
+test('queue menus bind to one visible occurrence and reject button replacement', async () => {
+  const page = await fixture(playerPath);
+  const a = queueRow(), b = queueRow();
+  const refresh = queueFixture(page, [a,b]);
+  const [first, second] = await refresh();
+  assert.notEqual(first.key, second.key);
+  const act = row => page.act('transport', { ...row.value, action:'queueMenu' });
+  assert.equal(await act(second), true);
+  assert.equal(await act(second), false);
+  assert.deepEqual([a.clicks, b.clicks], [0,1]);
+  a.menus[0] = {...a.menus[0]};
+  assert.equal(await act(first), false);
+  a.menus.push({...a.menus[0]});
+  assert.equal((await refresh())[0].value.options, false);
+  a.menus[0].hidden = true;
+  const updated = (await refresh())[0];
+  assert.equal(updated.value.options, true);
+  page.doc.hidden = true;
+  assert.equal(await act(updated), false);
+  assert.deepEqual([a.clicks, b.clicks], [0,1]);
+});
+
+test('queue status needs selected Up next and an explicit empty notice', async () => {
+  const page = await fixture(playerPath);
+  const items = [queueRow()];
+  const refresh = queueFixture(page, items);
+  assert.equal((await refresh())[0].value.summary, undefined);
+  const {panel} = panelDocument(page, 'Up next', []);
+  const status = {
+    textContent:'Station', getClientRects: () => [1], closest: () => null,
+    getAttribute: name => name === 'aria-checked' ? 'false' : null,
+  };
+  let message = 'Offline';
+  panel.querySelectorAll = selector => selector.includes('message') ? [{...status,textContent:message}] :
+    selector.includes('chip-cloud') ? [{...status,textContent:'Discover'}] : [status];
+  const summary = (await refresh())[0].value.summary;
+  assert.equal(summary.source, 'Station');
+  assert.equal(summary.tuning, 'Discover');
+  assert.equal(summary.autoplay, 'false');
+  items.pop();
+  assert.equal((await refresh()).length, 0);
+  message = 'Your queue is empty';
+  assert.equal((await refresh())[0].value.empty, true);
+  panel.hidden = true;
+  assert.equal((await refresh()).length, 0);
 });

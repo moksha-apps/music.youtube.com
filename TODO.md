@@ -49,7 +49,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Watch the video.
 - [ ] Verify podcast speed, time left and 15-second jumps on an episode with seekable duration. Check that advertisements disable these controls.
 - [ ] Reorder or remove songs in the queue.
-- [ ] Tune what plays next.
+- [ ] Verify the queue source, selected filter and autoplay when visible in Up next. Change tuning and autoplay in the website player.
 - [ ] Save the queue as a playlist.
 - [ ] Clear the queue.
 - [ ] Verify active lyric highlighting, scroll to stop following, resume and share a line without sending. Static lyrics have no time data.
@@ -117,7 +117,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## Recovery and decisions
 
 - [ ] Keep controls reachable while buffering.
-- [ ] Check explicit empty history and library notices on the device. Distinguish empty queues and downloads from network failure.
+- [ ] Check explicit empty history and library notices on the device. Verify empty queues require an explicit site notice and distinguish empty downloads from network failure.
 - [ ] Offer permitted downloads during outages, regional restrictions or session expiry and show retry, reconnect or update as appropriate.
 - [ ] Choose a visible entry for voice and hum search.
 - [ ] Confirm playlist collaboration, automatic lists, offline rights, ads, remote devices and error handling against the service.

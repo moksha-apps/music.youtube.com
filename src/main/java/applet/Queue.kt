@@ -26,6 +26,8 @@ import org.json.JSONObject
 fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, close: () -> Unit, openPlayer: () -> Unit) {
     var requested by remember(session, id) { mutableIntStateOf(-1) }
     var fresh by remember(session, id, requested) { mutableStateOf(false) }
+    var empty by remember(session, id, requested) { mutableStateOf(false) }
+    var summary by remember(session, id, requested) { mutableStateOf<JSONObject?>(null) }
     var rows by remember(session, id, requested) { mutableStateOf<List<JSONObject>>(emptyList()) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val list = remember(session, id, requested) { LazyListState() }
@@ -51,13 +53,16 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
         try {
             session.observeObjects(query, Bounds(0, 25)).use { subscription ->
                 subscription.states.collect { state ->
-                    rows = if (state is FeedState.Rows && !state.cached)
+                    val page = if (state is FeedState.Rows && !state.cached)
                         state.items.map { it.value }.filter { it.optString("id") == id && it.optInt("requested", -2) == requested }
                     else emptyList()
+                    summary = page.firstOrNull()?.optJSONObject("summary")
+                    empty = page.singleOrNull()?.optBoolean("empty") == true
+                    rows = if (empty) emptyList() else page
                 }
             }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { rows = emptyList() }
+        catch (_: Exception) { rows = emptyList(); summary = null; empty = false }
     }
     // Only inspect queue rows while this item’s sheet is visible.
     LaunchedEffect(session, id, requested) {
@@ -90,6 +95,17 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
             }
         }
         if (!fresh && rows.isNotEmpty()) Label("Checking queue…", size = 13, color = muted)
+        if (fresh) summary?.let { info ->
+            val source = info.optString("source")
+            val tuning = info.optString("tuning")
+            val autoplay = when (info.optString("autoplay")) {
+                "true" -> "Autoplay on"
+                "false" -> "Autoplay off"
+                else -> ""
+            }
+            val detail = listOf(source, tuning, autoplay).filter { it.isNotBlank() }.joinToString(" · ")
+            if (detail.isNotBlank()) Label(detail, size = 13, color = muted, lines = 2)
+        }
         val first = rows.firstOrNull()
         if (first != null) {
             val page = first.getInt("page")
@@ -133,7 +149,8 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
         }
         LazyColumn(Modifier.weight(1f), state = list) {
             if (rows.isEmpty()) item {
-                Label("Open the player to see the queue for this item.", Modifier.padding(vertical = 18.dp), color = muted)
+                val message = if (fresh && empty) "Your queue is empty" else "Open the player to see the queue for this item."
+                Label(message, Modifier.padding(vertical = 18.dp), color = muted)
             }
             if (rows.isNotEmpty() && shown.isEmpty()) item {
                 Label("No matches on this page", Modifier.padding(vertical = 18.dp), color = muted)

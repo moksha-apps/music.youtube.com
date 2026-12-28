@@ -195,9 +195,9 @@ class Transport(private val context: Context, private val browser: Session,
                     token != generation || track?.id != item.id) return@launch
                 val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
                 if (skip) {
-                    if (track?.promo?.token != item.promo?.token || browser.accountScope("main") != expected ||
+                    if (track?.promo?.token != item.promo.token || browser.accountScope("main") != expected ||
                         token != generation || currentOwner() != expected) return@launch
-                    args.put("token", item.promo?.token)
+                    args.put("token", item.promo.token)
                 }
                 if (rate != null) args.put("rate", rate.toDouble())
                 if (percent != null) args.put("percent", percent)

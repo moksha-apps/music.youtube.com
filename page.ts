@@ -465,7 +465,9 @@ function panelEntries(panel: Element, name: string, id: string): PanelEntry[] {
   return result;
 }
 
-const entries = new WeakMap<Element, {signature: string, token: string}>();
+const entries = new WeakMap<Element, {
+  signature: string; token: string; play?: HTMLElement; menu?: HTMLElement;
+}>();
 
 function visibleControl(node: HTMLElement | null) {
   return !!node && !!node.getClientRects().length && !node.closest('[hidden],[disabled],[aria-disabled=true]') &&
@@ -483,11 +485,12 @@ function advertisement(root: Element) {
   };
   const sponsor = read('.ytp-advertiser-name, .ytp-ad-visit-advertiser-button .ytp-advertiser-name-text');
   const sequence = read('.ytp-ad-simple-ad-badge, .ytp-ad-pod-position');
-  const countdown = read('.ytp-ad-preview-text, .ytp-ad-skip-button-countdown');
+  const previews = Array.from(root.querySelectorAll<HTMLElement>('.ytp-ad-preview-text, .ytp-ad-skip-button-countdown')).filter(visible);
+  const countdown = previews.length === 1 ? clean(previews[0]) : '';
   const candidates = Array.from(root.querySelectorAll<HTMLButtonElement>(
     'button.ytp-skip-ad-button, button.ytp-ad-skip-button, button.ytp-ad-skip-button-modern'
   )).filter(button => visible(button) && !button.disabled && /^skip(?: ads?)?$/i.test(clean(button) || button.getAttribute('aria-label') || ''));
-  const button = !countdown && candidates.length === 1 ? candidates[0] : null;
+  const button = !previews.length && candidates.length === 1 ? candidates[0] : null;
   const fingerprint = JSON.stringify([sponsor, sequence]);
   let token = '';
   if (button) {
@@ -497,19 +500,44 @@ function advertisement(root: Element) {
   return { button, info: {sponsor, sequence, countdown, token} };
 }
 
+function queueSummary(doc: Document) {
+  const panel = selectedPanel(doc, 'Up next');
+  if (!panel) return;
+  const unique = (selector: string) => {
+    const list = Array.from(panel.querySelectorAll<HTMLElement>(selector)).filter(node =>
+      visibleControl(node) && !node.closest('ytmusic-player-queue-item,[aria-hidden=true],[inert]'));
+    return list.length === 1 ? list[0] : undefined;
+  };
+  const source = clean(unique('ytmusic-queue-header-renderer .title, ytmusic-player-queue .automix-title, .queue-source'));
+  const autoplay = unique('[role="switch"][aria-label="Autoplay"], [role="checkbox"][aria-label="Autoplay"]')?.getAttribute('aria-checked');
+  const tuning = clean(unique('ytmusic-chip-cloud-chip-renderer[selected], yt-chip-cloud-chip-renderer[selected]'));
+  const message = clean(unique('ytmusic-message-renderer, .empty-queue'));
+  return {source, tuning, autoplay: autoplay === 'true' || autoplay === 'false' ? autoplay : '',
+    empty: /^(?:no items in (?:the |your )?queue|(?:your )?queue is empty)[.!]?$/i.test(message)};
+}
+
+function queueControl(item: Element, selector: string) {
+  const visible = Array.from(item.querySelectorAll<HTMLElement>(selector)).filter(button =>
+    visibleControl(button) && !button.closest('[aria-hidden=true],[inert]') &&
+    button.closest('ytmusic-player-queue-item') === item);
+  return visible.length === 1 ? visible[0] : undefined;
+}
+
 function queueEntry(item: Element, index: number) {
   const title = clean(item.querySelector('.song-title'));
   const artist = clean(item.querySelector('.byline'));
   const duration = clean(item.querySelector('.duration'));
   const selected = item.hasAttribute('selected');
-  const signature = JSON.stringify([index, title, artist, duration, selected]);
+  const play = queueControl(item, 'ytmusic-play-button-renderer[role=button]');
+  const menu = queueControl(item, 'ytmusic-menu-renderer button');
+  const target = item.querySelector<HTMLAnchorElement>('a[href*="watch"]')?.href;
+  const signature = JSON.stringify([index, title, artist, duration, selected, target]);
   const prior = entries.get(item);
-  const token = prior?.signature === signature ? prior.token : crypto.randomUUID();
-  entries.set(item, {signature, token});
-  const play = item.querySelector<HTMLElement>('ytmusic-play-button-renderer[role=button]');
-  const menu = item.querySelector<HTMLButtonElement>('ytmusic-menu-renderer button');
-  const playable = !!title && !selected && visibleControl(play);
-  const options = !!title && visibleControl(menu);
+  const token = prior?.signature === signature && prior.play === play && prior.menu === menu
+    ? prior.token : crypto.randomUUID();
+  entries.set(item, {signature, token, play, menu});
+  const playable = !!title && !selected && !!play;
+  const options = !!title && !!menu;
   const cover = item.querySelector<HTMLImageElement>('yt-img-shadow img,img.image');
   const src = cover?.currentSrc || cover?.src || '';
   const image = src.startsWith('https://') && src.length <= 1024 ? src : '';
@@ -678,8 +706,9 @@ startAgent(definePageModule({
           const entry = queueEntry(item, args.index);
           const play = args.action === 'queuePlay';
           if (entry.token !== args.token || !(play ? entry.playable : entry.options)) return false;
-          const button = item.querySelector<HTMLElement>(play ? 'ytmusic-play-button-renderer[role=button]' : 'ytmusic-menu-renderer button');
-          if (!button || !visibleControl(button)) return false;
+          const button = play ? entries.get(item)?.play : entries.get(item)?.menu;
+          if (!button || doc.hidden) return false;
+          entries.delete(item);
           if (play) blocked = false;
           button.click();
           break;
@@ -742,6 +771,11 @@ startAgent(definePageModule({
       for (let i = start; i < Math.min(items.length, start + queueSize); i++) {
         const entry = queueEntry(items[i], i);
         rows.push({ key: entry.token, value: { id, ...entry, requested, page: index, last, current } });
+      }
+      const summary = queueSummary(doc);
+      if (rows.length && summary) Object.assign(rows[0].value, {summary});
+      else if (!items.length && summary?.empty) {
+        rows.push({key: 'empty', value: {id, requested, empty: true, summary}});
       }
       const next = JSON.stringify(rows);
       if (next === lastQueue) return;
