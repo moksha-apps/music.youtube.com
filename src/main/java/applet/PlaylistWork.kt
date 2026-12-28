@@ -283,7 +283,9 @@ import kotlinx.coroutines.flow.first
         scope.launch {
             // The site may take the press and still never show its form.
             val pressed = if (known != null) operation.press(known.second) == true else openForm(operation)
-            val opened = pressed && operation.await(6_000) { it.kind == "form" } != null
+            val form = if (pressed) operation.await(6_000) { it.kind == "form" } else null
+            // The form has to start with this playlist's own name. Another one belongs to an earlier request.
+            val opened = form != null && plain(form.title) == plain(entry.title)
             if (!opened && editor === operation && desk.still(turn) && desk.stage.pages.lastOrNull() == Local.Edit(entry)) {
                 closeEditor()
                 desk.stage.pages.removeAll { it is Local.Edit }
@@ -291,6 +293,7 @@ import kotlinx.coroutines.flow.first
             }
         }
     }
+    private fun plain(title: String) = title.trim().replace(Regex("\\s+"), " ")
     private suspend fun openForm(operation: Operation): Boolean {
         val line = operation.await { it.kind == "choice" && it.title.equals("Edit playlist", true) } ?: return false
         return operation.press(line) == true

@@ -180,7 +180,7 @@ type Operation = {
   /** The playlist that was picked, also while the site asks about it. */
   target: string;
   /** The last button pressed. Questions and forms can only follow a press. */
-  pressed: string; closed: boolean; before: string; until: number;
+  pressed: string; answered: boolean; closed: boolean; before: string; until: number;
 };
 type Waiting = { id: string; until: number; video: string; target: string };
 const operationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -207,6 +207,19 @@ const listOf = (id: string) => id.replace(/^VL(?=.{3})/, '');
 const listsIn = (value: unknown) => new Set(Array.from(idsIn(value, ['playlistId', 'browseId']), listOf));
 const about = (found: { videos: Set<string>; lists: Set<string> }, asked: Operation) => asked.video ? found.videos.has(asked.video) :
   Array.from(asked.lists).some(id => found.lists.has(id));
+// A question or a form can arrive long after its press, when another item was asked for.
+// It has to name this item. One that names nothing counts only if no earlier press is still without its answer.
+let strayUntil = 0;
+function foreign(part: Element, asked?: Operation) {
+  if (!asked) return false;
+  const data = dataOf(part);
+  const videos = idsIn(data, ['videoId', 'addedVideoId', 'removedVideoId']);
+  const lists = new Set(Array.from(idsIn(data, ['playlistId']), listOf));
+  const wanted = asked.target ? new Set([asked.target]) : asked.lists;
+  if (asked.video && videos.size && !videos.has(asked.video)) return true;
+  if (wanted.size && lists.size) return !Array.from(wanted).some(id => lists.has(id));
+  return !videos.size && Date.now() < strayUntil;
+}
 // Only an explicit answer counts. Anything else is unknown, not off.
 const pressedState = (value?: string | null) => value === 'true' ? true : value === 'false' ? false : undefined;
 
@@ -238,7 +251,7 @@ function readMessages(doc: Document) {
     notices.set(note, {text, data, id, tied, list: lists.size === 1 ? Array.from(lists)[0] : undefined});
     if (!id) continue;
     unanswered = [];
-    if (operation?.id === id) operation.until = 0;
+    if (operation?.id === id) { operation.until = 0; operation.answered = true; }
   }
 }
 
@@ -246,6 +259,7 @@ const outline = (rows: Choice[]) => rows.map(row => row.kind + ':' + row.title).
 function settle(rows: Choice[]) {
   if (!operation || !rows.length || outline(rows) === operation.before) return;
   operation.until = 0;
+  operation.answered = true;
   unanswered = unanswered.filter(item => item.id !== operation?.id);
 }
 
@@ -295,7 +309,8 @@ function beginOperation(args: Record<string, any>, doc: Document, owner: string)
     const all = Array.from(doc.querySelectorAll('ytmusic-player-queue-item'), item => queueDetails(item).video);
     if (all.length && all.every(Boolean)) songs = new Set(all);
   }
-  operation = {id: args.operation, owner, video, lists, from, songs, target: '', pressed: '', closed: false, before: '', until: Date.now() + 4000};
+  if (operation?.pressed && !operation.answered) strayUntil = Date.now() + 30000;
+  operation = {id: args.operation, owner, video, lists, from, songs, target: '', pressed: '', answered: false, closed: false, before: '', until: Date.now() + 4000};
   return true;
 }
 
@@ -378,11 +393,13 @@ function popupChoices(doc: Document, asked?: Operation) {
     for (const part of all('ytmusic-dismissable-dialog-content-section-renderer', box))
       add({kind: 'credit', section: clean(part.querySelector('.title, #title')), title: (part.querySelector<HTMLElement>('.subtitle, #subtitle')?.innerText ?? '').replace(/\s*\n\s*/g, '\n').trim().slice(0, 600)});
   if (answered) for (const box of all('yt-confirm-dialog-renderer, ytmusic-confirm-dialog-renderer')) {
+    if (foreign(box, asked)) continue;
     add({kind: 'dialog', title: clean(box.querySelector('#title, .title')) || clean(box.querySelector('yt-formatted-string')),
       detail: clean(box.querySelector('#scroller, #content, .content'))});
     for (const button of all('button', box)) add({kind: 'button', title: labelOf(button)}, button);
   }
   if (answered) for (const form of all('ytmusic-playlist-form')) {
+    if (foreign(form, asked)) continue;
     const save = formParts(form);
     if (save) add({kind: 'form', title: save.name.value || 'New playlist', detail: save.about?.value ?? '', section: save.privacy,
       on: !!save.name.value}, save.button);
@@ -467,6 +484,8 @@ function pressPopup(args: Record<string, any>, doc: Document) {
     unanswered = [...unanswered.filter(item => item.id !== args.operation), {id: args.operation, until: Date.now() + 10000, video: own?.video ?? '', target}];
     if (own) {
       own.pressed = row.title;
+      // Only these lead to a question or a form of their own.
+      own.answered = !(row.kind === 'choice' || row.kind === 'playlist' || row.title === 'New playlist');
       own.before = outline(rows.filter(item => item.kind !== 'notice'));
       own.until = Date.now() + 4000;
     }

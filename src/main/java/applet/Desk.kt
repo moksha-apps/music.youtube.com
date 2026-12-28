@@ -348,6 +348,14 @@ import org.json.JSONObject
                     }
                     choice.kind == "choice" && stage.sheet is Local.Options -> leave(false)
                     taken == null -> { leave(false); unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.") }
+                    // The menu goes away and something else should follow. If nothing does, the sheet does not stay empty.
+                    choice.kind == "choice" -> scope.launch {
+                        delay(800)
+                        if (operation.until(6_000) { if (operation.rows.isNullOrEmpty() && operation.heard == null) null else Unit } == null && mine()) {
+                            leave(false)
+                            unclear("YouTube Music didn’t show anything for “${choice.title}”.")
+                        }
+                    }
                 }
             } finally { if (pressing === operation) pressing = null }
         }
