@@ -799,3 +799,91 @@ test('sharing checks the live watch identity and rejects ads, errors and stale d
   page.config.LOGGED_IN = false;
   assert.equal(await verify(), false);
 });
+
+function podcastItem(labels, dates, links = []) {
+  const item = row('Show', '/podcast/' + track);
+  const all = item.querySelectorAll.bind(item);
+  const tag = text => ({getClientRects: () => [1], closest: () => null, getAttribute: () => text});
+  item.querySelectorAll = selector => {
+    if (selector.includes('playback-progress')) return labels.map(tag);
+    if (selector === 'time[datetime]') return dates.map(tag);
+    if (selector === 'a[href*="watch"]') return links;
+    return all(selector);
+  };
+  return item;
+}
+
+function episodeAnchor(path, label = 'Resume') {
+  return Object.assign(new URL(path, 'https://music.youtube.com'), {
+    getClientRects: () => [1], closest: () => null, getAttribute: () => label,
+  });
+}
+
+test('episode labels and publication days refresh without guessing missing progress', async () => {
+  const labels = ['Unplayed'], dates = ['2025-02-28T12:00:00Z'];
+  const item = podcastItem(labels, dates);
+  const page = await fixture('/playlist?list=PLabcdefghijk', [item]);
+  const episode = () => page.refresh(item)[0].value.episode;
+  assert.equal(episode().state, 'Unplayed');
+  assert.equal(episode().date, '2025-02-28');
+  for (const label of ['1 hr 5 min left', '12:34 left', '1:04:15 left']) {
+    labels[0] = label;
+    assert.equal(episode().state, 'In progress');
+    assert.equal(episode().progress, label);
+  }
+  labels[0] = 'Played';
+  dates[0] = '2025-02-29';
+  assert.equal(episode().state, 'Played');
+  assert.equal(episode().date, '');
+  labels.push('Unplayed');
+  assert.equal(episode().state, '');
+  labels.length = 0;
+  dates.length = 0;
+  assert.equal(episode().state, '');
+  const query = item.querySelector.bind(item);
+  item.querySelector = selector => selector.startsWith('.subtitle') ? {textContent:'Mar 1, 2025 · Unplayed'} : query(selector);
+  assert.equal(episode().date, '2025-03-01');
+  assert.equal(episode().state, 'Unplayed');
+  dates.push('2025-03-02');
+  assert.equal(episode().date, '');
+});
+
+test('resume requires a visible, unique action on the exact episode', async () => {
+  const links = [
+    episodeAnchor(playerPath + '&t=15', '0:15'),
+    episodeAnchor(playerPath + '&v=' + track), episodeAnchor(playerPath + '&t=0'),
+    episodeAnchor(playerPath + '&t=3&t=4'), episodeAnchor('/watch?v=ZZZZZZZZZZZ'),
+    episodeAnchor('https://example.org' + playerPath), episodeAnchor('https://u@music.youtube.com' + playerPath),
+    Object.assign(episodeAnchor(playerPath), {hidden:true}),
+  ];
+  const labels = ['5 min left'];
+  const item = podcastItem(labels, [], links);
+  const page = await fixture('/podcasts', [item]);
+  const resume = () => page.refresh(item)[0].value.episode.resume;
+  assert.equal(resume(), undefined);
+  const target = playerPath + '&list=fixture&t=45s';
+  links.push(episodeAnchor(target, 'Continue listening'));
+  assert.equal(resume(), target);
+  labels[0] = 'Played';
+  assert.equal(resume(), undefined);
+  labels[0] = 'Unplayed';
+  assert.equal(resume(), undefined);
+  labels.length = 0;
+  assert.equal(resume(), target);
+  links.push(episodeAnchor(playerPath + '&t=65'));
+  assert.equal(resume(), undefined);
+});
+
+test('episode detail prefers resume and never starts a chapter as the main action', async () => {
+  const page = await fixture('/podcast/' + track);
+  const links = [episodeAnchor(playerPath + '&t=25', '0:25'), episodeAnchor(playerPath + '&v=ZZZZZZZZZZZ')];
+  const all = page.doc.querySelectorAll.bind(page.doc);
+  page.doc.querySelectorAll = selector => selector === 'a[href*="watch"]' ? links : all(selector);
+  assert.equal(page.refresh().length, 0);
+  links.push(episodeAnchor(playerPath, 'Play'));
+  assert.equal(page.refresh()[0].value.title, 'Play episode');
+  links.push(episodeAnchor(playerPath + '&t=43', 'Resume episode'));
+  const action = page.refresh()[0].value;
+  assert.equal(action.path, playerPath + '&t=43');
+  assert.equal(action.title, 'Resume episode');
+});

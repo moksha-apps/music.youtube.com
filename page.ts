@@ -73,7 +73,7 @@ type Credit = { title: string; path: string };
 type Row = {
   key: string;
   value: {
-    scopes?: Credit[]; playlistDialog?: {label: string; token: string};
+    episode?: Episode; scopes?: Credit[]; playlistDialog?: {label: string; token: string};
     filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string;
     credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean;
     title: string; subtitle: string; path: string; image: string; section: string; route: string; documentKey: string;
@@ -228,15 +228,80 @@ function creditsFor(item: Element, target: string): Credit[] {
   return result;
 }
 
+type Episode = { state: string; progress: string; date: string; resume?: string };
+
+function episodeLink(root: Document | Element, id: string) {
+  let play: string | undefined;
+  const resume = new Set<string>();
+  for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')) {
+    if (link.origin !== origin || link.username || link.password || link.pathname !== '/watch' ||
+        !visibleControl(link) || link.closest('[inert],[aria-hidden=true],ytmusic-player-page,ytmusic-player-bar')) continue;
+    const query = new URLSearchParams(link.search);
+    if (query.get('v') !== id || query.getAll('v').length !== 1) continue;
+    const path = link.pathname + link.search;
+    const label = (link.getAttribute('aria-label') || clean(link)).trim();
+    // A timestamp alone can be a chapter, even on the right episode.
+    if (/^(?:resume(?: episode| playback)?|continue listening)$/i.test(label)) {
+      const starts = [...query.getAll('t'), ...query.getAll('start')];
+      if (!link.hash && (starts.length === 0 || starts.length === 1 && /^[1-9]\d{0,5}s?$/.test(starts[0]))) resume.add(path);
+    } else if (!query.has('t') && !query.has('start') && !link.hash) play ??= path;
+  }
+  return {play, resume: resume.size === 1 ? [...resume][0] : undefined};
+}
+
+// Only compare calendar dates. Relative labels and localized numeric dates
+// do not establish an ordering between two episodes.
+function episodeDate(item: Element, parts: string[]) {
+  const dates = new Set<string>();
+  for (const time of item.querySelectorAll<HTMLElement>('time[datetime]')) {
+    if (!visibleControl(time) || time.closest('[aria-hidden=true],[inert]')) continue;
+    const stamp = time.getAttribute('datetime') ?? '';
+    if (/^\d{4}-\d\d-\d\d(?:T|$)/.test(stamp) && Number.isFinite(Date.parse(stamp))) dates.add(stamp.slice(0, 10));
+  }
+  for (const part of parts) {
+    if (/^\d{4}-\d\d-\d\d$/.test(part)) dates.add(part);
+    const match = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2}), (\d{4})$/.exec(part);
+    if (match) {
+      const month = 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(match[1]) / 3 + 1;
+      dates.add(match[3] + '-' + String(month).padStart(2, '0') + '-' + match[2].padStart(2, '0'));
+    }
+  }
+  if (dates.size !== 1) return '';
+  const [date] = dates;
+  const parsed = new Date(date);
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().startsWith(date) ? date : '';
+}
+
+function readEpisode(item: Element, id: string, byline: string): Episode {
+  const parts = byline.split(/\s*[·•]\s*/);
+  const labels = new Set<string>();
+  function collect(text: string) {
+    if (text.length > 50) return;
+    if (/^played$/i.test(text)) labels.add('Played');
+    else if (/^unplayed$/i.test(text)) labels.add('Unplayed');
+    else if (/^(?:(?:\d{1,3}:)?\d{1,2}:[0-5]\d|(?:\d{1,3}\s*(?:hrs?|hours?|min(?:ute)?s?|sec(?:ond)?s?|[hms])\s*){1,3})\s+left$/i.test(text)) labels.add(text);
+  }
+  for (const node of item.querySelectorAll<HTMLElement>(
+    'ytmusic-playback-progress-renderer, .playback-progress, [aria-label="Played"], [aria-label="Unplayed"]'
+  )) {
+    if (visibleControl(node) && !node.closest('[aria-hidden=true],[inert]')) collect((node.getAttribute('aria-label') || clean(node)).trim());
+  }
+  for (const part of parts) collect(part);
+  const progress = labels.size === 1 ? [...labels][0] : '';
+  const state = / left$/i.test(progress) ? 'In progress' : progress;
+  const resume = labels.size > 1 || state === 'Played' || state === 'Unplayed' ? undefined : episodeLink(item, id).resume;
+  return {state: state || (resume ? 'In progress' : ''), progress, date: episodeDate(item, parts), resume};
+}
+
 // Only row-local display fields survive a refresh. Re-read visibility, shelf,
 // occurrence, menu eligibility and account on every pass.
-type Entry = { href: string; key: string; path: string; subtitle: string; image: string; credits?: Credit[] };
+type Entry = { episode?: Episode; href: string; key: string; path: string; subtitle: string; image: string; credits?: Credit[] };
 let entriesByRow = new WeakMap<Element, Entry>();
 const shortcuts: Record<string, string> = {
   'New releases': '/new_releases', Charts: '/charts', 'Moods & genres': '/moods_and_genres', Podcasts: '/podcasts'
 };
 
-function readEntry(item: Element, title: string, link: HTMLAnchorElement | null, skipping: boolean) {
+function readEntry(item: Element, title: string, link: HTMLAnchorElement | null, skipping: boolean): Entry | undefined {
   const href = link?.href ?? (Object.hasOwn(shortcuts, title) ? shortcuts[title] : undefined);
   if (!title || !href) return;
   const prior = entriesByRow.get(item);
@@ -251,16 +316,15 @@ function readEntry(item: Element, title: string, link: HTMLAnchorElement | null,
   const byline = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
   const duration = clean(item.querySelector('.duration, .fixed-column'));
   const explicit = item.querySelector('ytmusic-inline-badge-renderer[aria-label="Explicit"]');
-  const progress = path.startsWith('/podcast/') ? Array.from(item.querySelectorAll<HTMLElement>(
-    'ytmusic-playback-progress-renderer, .playback-progress, [aria-label="Played"], [aria-label="Unplayed"]'
-  )).filter(visibleControl).map(node => node.getAttribute('aria-label') || clean(node))
-    .find(text => /^(?:played|unplayed|[\d :a-z]{1,30} left)$/i.test(text)) : '';
+  const episodeId = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(url.pathname)?.[1];
+  const episode = episodeId ? readEpisode(item, episodeId, byline) : undefined;
+  const progress = episode?.progress;
   const subtitle = [byline, duration && !byline.includes(duration) ? duration : '',
     progress && !byline.includes(progress) ? progress : '',
     explicit?.getClientRects().length ? 'Explicit' : ''].filter(Boolean).join(' · ');
   const image = item.querySelector('img')?.src ?? '';
   const credits = path.startsWith('/watch?') ? creditsFor(item, path) : undefined;
-  const entry = { href, key, path, subtitle, image: image.startsWith('https://') ? image : '', credits };
+  const entry = { href, key, path, subtitle, episode, image: image.startsWith('https://') ? image : '', credits };
   entriesByRow.set(item, entry);
   return entry;
 }
@@ -293,15 +357,12 @@ function catalog(doc: Document) {
   }
   const episode = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(location.pathname)?.[1];
   if (!batch && episode) {
-    for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')) {
-      if (!link.getClientRects().length || link.closest('[hidden],ytmusic-player-page,ytmusic-player-bar')) continue;
-      const url = new URL(link.href);
-      if (url.origin !== origin || url.pathname !== '/watch' || url.searchParams.get('v') !== episode) continue;
-      const path = url.pathname + url.search;
-      rows.push({ key: 'episode', value: { title: 'Play episode', subtitle: clean(doc.querySelector('h1')),
+    const {play, resume} = episodeLink(doc, episode);
+    const path = resume ?? play;
+    if (path) {
+      rows.push({ key: 'episode', value: { title: resume ? 'Resume episode' : 'Play episode', subtitle: clean(doc.querySelector('h1')),
         section: 'Episode', path, route, documentKey, image: '' } });
       seen.set(path, 1);
-      break;
     }
   }
   const items = doc.querySelectorAll(itemSelector);
@@ -352,7 +413,7 @@ function catalog(doc: Document) {
     }
     const number = numbered
       ? clean(item.querySelector('.index, .rank, .track-number')) : '';
-    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, actions, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), image } });
+    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, episode: entry.episode, actions, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), image } });
   }
   if (!rows.length && !batch) {
     const marker = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer'))
@@ -1158,7 +1219,7 @@ startAgent(definePageModule({
       schedule();
     });
     observer.observe(doc, { childList: true, characterData: true, subtree: true, attributes: true,
-      attributeFilter: ['src','href','hidden','aria-hidden','aria-pressed','aria-label','disabled','selected'] });
+      attributeFilter: ['src','href','datetime','hidden','aria-hidden','aria-pressed','aria-label','disabled','selected'] });
     schedule();
     window.setTimeout(schedule, 1500);
     page.onDocument(() => {

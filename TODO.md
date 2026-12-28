@@ -34,12 +34,12 @@ Home groups the first consecutive rows into a shelf when enough covers exist. It
 
 ## 3. Discovery and episodes
 
-Guests open Charts, New releases, Moods and Podcasts on the website. The signed-in catalog can open these destinations in the applet. Country selection goes to the website. Episode progress and chapter links depend on the current page.
+Guests open Charts, New releases, Moods and Podcasts on the website. The signed-in catalog can open these destinations in the applet. Country selection goes to the website. On pages with episode rows, filter by Unplayed, In progress or Played when those states appear. Newest first uses supplied calendar dates and leaves undated episodes at the end. Filters cover the loaded page and exclude playlist suggestions. A missing progress label stays unknown unless the site explicitly offers Resume. The applet passes the supplied resume link to the player without calculating a position from rounded time left.
 
-- [x] ✅ Adapter checks tie progress to the episode and chapter timestamps to the current track and time.
+- [x] ✅ Adapter checks tie progress to the episode and chapter timestamps to the current track and time. They reject contradictory labels, conflicting dates and ambiguous or unrelated resume links. JVM checks cover episode filters, equal dates, repeated entries and missing data.
 - [ ] Check new albums, singles and videos, chart ranks and country changes, moods and genres. Compare popular shows, episodes and topic shelves with the site.
 - [ ] Check show cadence, notifications, newest and unplayed episodes. Identify missing fields and actions in the show view.
-- [ ] Verify the episode description, played status, time left, resume and Save for later. Jump to a chapter in Details. Reject another episode's timestamps and jumps outside the duration.
+- [ ] Check show pages for episode links, progress labels, absolute dates and resume links. Verify filters across pages, the episode description, played status, time left and Save for later. Confirm the player actually resumes at the supplied position. Jump to a chapter in Details. Reject another episode's timestamps and jumps outside the duration.
 
 ## 4. Finding music
 

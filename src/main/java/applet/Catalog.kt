@@ -233,21 +233,35 @@ class CatalogMemory {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { message = "Music is unavailable. Try the website." }
     }
+    val episodes = remember(rows, playlist) {
+        EpisodePage(rows.mapNotNull { row ->
+            val episode = row.value.optJSONObject("episode") ?: return@mapNotNull null
+            if (playlist && row.value.optString("section") != "In this playlist") return@mapNotNull null
+            EpisodeEntry(row.id, episode.optString("state"), episode.optString("date"))
+        })
+    }
+    var episodeState by remember(document, path) { mutableStateOf("") }
+    var newest by remember(document, path) { mutableStateOf(false) }
+    val episodeView = newest || episodeState.isNotEmpty()
     val sections = remember(rows, results) {
         if (!results) emptyList() else rows.map { it.value.optString("section") }.filter(String::isNotBlank).distinct()
     }
     LaunchedEffect(sections) { if (section !in sections) section = "" }
-    val shown = remember(rows, filter, order, section, playlist) {
+    val shown = remember(rows, filter, order, section, playlist, episodeState, newest) {
         val needle = filter.trim()
-        if (needle.isEmpty() && section.isEmpty() && order == "Site order") return@remember rows
-        val matching = rows.filter { row ->
+        if (!episodeView && needle.isEmpty() && section.isEmpty() && order == "Site order") return@remember rows
+        val candidates = if (episodeView) {
+            val byId = rows.associateBy { it.id }
+            episodes.orderedIds(episodeState, newest).mapNotNull(byId::get)
+        } else rows
+        val matching = candidates.filter { row ->
             val item = row.value
             val inSection = section.isBlank() || item.optString("section") == section
             val member = !playlist || needle.isEmpty() || item.optString("section") == "In this playlist"
             inSection && member && (needle.isEmpty() || item.optString("title").contains(needle, true) ||
                 item.optString("subtitle").contains(needle, true))
         }
-        if (order == "Site order") matching else {
+        if (newest || order == "Site order") matching else {
             // Keep header and suggestions outside the locally sorted playlist.
             fun sortable(row: Item<JSONObject>) = row.id != "detail" &&
                 (!playlist || row.value.optString("section") == "In this playlist")
@@ -256,12 +270,12 @@ class CatalogMemory {
             matching.map { if (sortable(it)) ordered.next() else it }
         }
     }
-    LaunchedEffect(filter, section, batch) {
-        if (filter.isNotBlank() || section.isNotBlank()) filteredList.scrollToItem(0)
+    LaunchedEffect(filter, section, batch, newest, episodeState) {
+        if (episodeView || filter.isNotBlank() || section.isNotBlank()) filteredList.scrollToItem(0)
     }
     // Preserve occurrences. Only the first contiguous service group becomes a shelf.
-    val picks = remember(shown, path, batch) {
-        if (path !in setOf("/", "/explore", "/new_releases", "/podcasts") || batch != 0) emptyList()
+    val picks = remember(shown, path, batch, episodeView) {
+        if (episodeView || path !in setOf("/", "/explore", "/new_releases", "/podcasts") || batch != 0) emptyList()
         else {
             val section = shown.firstOrNull()?.value?.optString("section")
             shown.take(8).takeWhile { it.value.optString("section") == section }
@@ -273,8 +287,8 @@ class CatalogMemory {
         derivedStateOf { transport?.track?.takeUnless { it.pauseOnly }?.let { Selection(it.id, it.playing) } }
     }
     val rest = remember(shown, picks) { shown.drop(picks.size) }
-    val grid = library && memory.grid && rest.all { it.value.optString("path").startsWith("/") }
-    val filtered = filter.isNotBlank() || section.isNotBlank()
+    val grid = library && !episodeView && memory.grid && rest.all { it.value.optString("path").startsWith("/") }
+    val filtered = episodeView || filter.isNotBlank() || section.isNotBlank()
     LaunchedEffect(memory, path, batch, ready) {
         if (!ready) return@LaunchedEffect
         val saved = if (batch == 0) memory.position(path) else null
@@ -341,6 +355,17 @@ class CatalogMemory {
                 sections.forEach { name -> Category(name, section == name) { section = name } }
             }
         }
+        if (episodeView || episodes.dated || episodes.states.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Gutter),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Label("Episodes on this page", size = 13, color = muted)
+                if (newest || episodes.dated) Category("Newest first", newest) { newest = !newest }
+                for (state in (episodes.states + episodeState).distinct().filter { it.isNotEmpty() }) {
+                    Category(state, episodeState == state) { episodeState = if (episodeState == state) "" else state }
+                }
+                if (episodeView) Action("Show all", tone = Tone.PLAIN) { episodeState = ""; newest = false }
+            }
+        }
         if (library || playlist || path == "/history") {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -348,16 +373,18 @@ class CatalogMemory {
                     filtering = !filtering
                     filter = ""
                 }
-                Category(order, order != "Site order") {
+                if (!newest) Category(order, order != "Site order") {
                     val next = when (order) { "Site order" -> "A to Z"; "A to Z" -> "Z to A"; else -> "Site order" }
                     if (library) memory.display(sort = next) else sort = next
                 }
                 if (library) {
-                    Category(if (memory.grid) "List view" else "Grid view") { memory.display(asGrid = !memory.grid) }
-                    if (memory.grid || order != "Site order" || path != "/library" || filtering) {
+                    if (!episodeView) Category(if (memory.grid) "List view" else "Grid view") { memory.display(asGrid = !memory.grid) }
+                    if (memory.grid || order != "Site order" || path != "/library" || filtering || episodeView) {
                         Action("Reset library view", tone = Tone.PLAIN) {
                             filter = ""
                             filtering = false
+                            newest = false
+                            episodeState = ""
                             memory.display(sort = "Site order", asGrid = false)
                             if (path != "/library") navigate("/library")
                             else pageScope.launch { list.scrollToItem(0) }
@@ -408,7 +435,7 @@ class CatalogMemory {
             }
             if (rows.isNotEmpty() && shown.isEmpty()) item {
                 Label("No matches on this page", Modifier.padding(vertical = 16.dp), color = muted)
-                Action("Show all") { filter = ""; filtering = false; section = "" }
+                Action("Show all") { filter = ""; filtering = false; section = ""; newest = false; episodeState = "" }
             }
             if (picks.isNotEmpty()) item(key = "featured") {
                 var selected by remember(picks) { mutableStateOf<JSONObject?>(null) }
@@ -504,6 +531,7 @@ class CatalogMemory {
                 val kind = when {
                     target.startsWith("/watch?") -> "Play"
                     target.startsWith("/channel/") || target.startsWith("/@") -> "Artist or profile"
+                    item.has("episode") -> "Episode"
                     target.startsWith("/podcast") -> "Podcast"
                     target.startsWith("/playlist") -> "Playlist or show"
                     else -> "Open"
@@ -515,6 +543,11 @@ class CatalogMemory {
                     expanded, { expanded = !expanded }, matchesSong(item,selection)) {
                     if (target.startsWith("/watch?")) play(target) else navigate(target)
                 } }
+                item.optJSONObject("episode")?.optString("resume")?.takeIf { it.isNotBlank() }?.let { resume ->
+                    Action("Resume episode", Modifier.semantics {
+                        contentDescription = "Resume " + item.optString("title")
+                    }, tone = Tone.PLAIN) { play(resume) }
+                }
                 if (expanded) SiteMenu(item, session, canShare, visit, playing)
                 if (expanded && link != null && activity != null) {
                     key(entry.id, link) { ShareLink(session, canShare, link, activity) }
@@ -750,9 +783,18 @@ class PlayerUi {
         artwork.Cover(item.optString("image"),Modifier.size(54.dp).then(if (kind == "Artist or profile") Modifier.clip(CircleShape) else Modifier))
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Label(item.optString("title"), color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 2)
-            val detail = item.optString("subtitle")
+            val episode = item.optJSONObject("episode")
+            val progress = episode?.optString("progress").orEmpty()
+            val subtitle = item.optString("subtitle")
+            val detail = if (progress.isBlank()) subtitle else subtitle.split(" · ")
+                .filterNot { it.equals(progress, true) }.joinToString(" · ")
             Label(if (kind == "Play") detail.ifBlank { "Song" } else listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · "),
                 size = 13, color = muted, lines = 1)
+            if (episode != null) {
+                val status = progress.ifBlank { episode.optString("state") }
+                val info = listOf(status, episode.optString("date")).filter(String::isNotBlank)
+                if (info.isNotEmpty()) Label(info.joinToString(" · "), size = 13, color = accent)
+            }
         }
         if (links) {
             // This action is always enabled and has no selection animation.
