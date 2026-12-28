@@ -67,7 +67,9 @@ function menuFor(item: Element) {
   const buttons = item.querySelectorAll<HTMLButtonElement>(menuSelector);
   if (buttons.length !== 1 || !visibleControl(buttons[0])) return undefined;
   const button = buttons[0];
-  const token = menuButtons.get(button) ?? crypto.randomUUID();
+  const known = menuButtons.get(button);
+  if (known) return known;
+  const token = crypto.randomUUID();
   menuButtons.set(button, token);
   return token;
 }
@@ -196,7 +198,7 @@ const shortcuts: Record<string, string> = {
   'New releases': '/new_releases', Charts: '/charts', 'Moods & genres': '/moods_and_genres', Podcasts: '/podcasts'
 };
 
-function readEntry(item: Element, title: string, link: HTMLAnchorElement | null) {
+function readEntry(item: Element, title: string, link: HTMLAnchorElement | null, skipping: boolean) {
   const href = link?.href ?? (Object.hasOwn(shortcuts, title) ? shortcuts[title] : undefined);
   if (!title || !href) return;
   const prior = entriesByRow.get(item);
@@ -205,6 +207,9 @@ function readEntry(item: Element, title: string, link: HTMLAnchorElement | null)
   if (url.origin !== origin || url.username || url.password ||
       !/^\/(watch|browse|channel|playlist|podcast|new_releases|charts|moods_and_genres|podcasts|@)/.test(url.pathname)) return;
   const path = url.pathname + url.search;
+  const key = keyFor(path);
+  // Count skipped occurrences without reading images, collaborators, progress or duration.
+  if (skipping) return {href, key, path, subtitle: '', image: '', credits: undefined};
   const byline = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
   const duration = clean(item.querySelector('.duration, .fixed-column'));
   const explicit = item.querySelector('ytmusic-inline-badge-renderer[aria-label="Explicit"]');
@@ -216,7 +221,6 @@ function readEntry(item: Element, title: string, link: HTMLAnchorElement | null)
     progress && !byline.includes(progress) ? progress : '',
     explicit?.getClientRects().length ? 'Explicit' : ''].filter(Boolean).join(' · ');
   const image = item.querySelector('img')?.src ?? '';
-  const key = keyFor(path);
   const credits = path.startsWith('/watch?') ? creditsFor(item, path) : undefined;
   const entry = { href, key, path, subtitle, image: image.startsWith('https://') ? image : '', credits };
   entriesByRow.set(item, entry);
@@ -225,7 +229,9 @@ function readEntry(item: Element, title: string, link: HTMLAnchorElement | null)
 
 function catalog(doc: Document) {
   const rows: Row[] = [];
-  const route = location.pathname + location.search;
+  const pathname = location.pathname;
+  const route = pathname + location.search;
+  const numbered = pathname === '/charts' || pathname.startsWith('/browse/') || pathname === '/playlist';
   const scope = principal() + ':' + route;
   if (scope !== batchScope) {
     entriesByRow = new WeakMap();
@@ -278,7 +284,7 @@ function catalog(doc: Document) {
     if (!item.getClientRects().length || item.closest('[hidden],ytmusic-player-page,ytmusic-player-queue')) continue;
     const link = itemLink(item);
     const title = clean(item.querySelector('.title')) || clean(link) || clean(item);
-    if (location.pathname === '/moods_and_genres' && title && item.matches('ytmusic-navigation-button-renderer')) {
+    if (pathname === '/moods_and_genres' && title && item.matches('ytmusic-navigation-button-renderer')) {
       const button = item.querySelector('button');
       if (!button || button.disabled || !button.getClientRects().length) continue;
       if (skip > 0) { skip--; continue; }
@@ -289,12 +295,14 @@ function catalog(doc: Document) {
       rows.push({key: token, value: { title, subtitle: '', path: 'mood:' + token, route, section, documentKey, image: '' }});
       continue;
     }
-    const entry = readEntry(item, title, link);
+    const entry = readEntry(item, title, link, skip > 0);
     if (!entry) continue;
+    const occurrence = seen.get(entry.key) ?? 0;
+    seen.set(entry.key, occurrence + 1);
     if (skip > 0) { skip--; continue; }
     const {path, key, subtitle, image, credits} = entry;
     const shelf = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-shelf-renderer,ytmusic-grid-renderer');
-    const section = location.pathname === '/playlist'
+    const section = pathname === '/playlist'
       ? item.closest('ytmusic-playlist-shelf-renderer') ? 'In this playlist' : 'More from YouTube Music'
       : headingOf(shelf);
     let actions: Credit[] | undefined;
@@ -303,10 +311,8 @@ function catalog(doc: Document) {
       const controls = shelf.querySelector('ytmusic-carousel-shelf-basic-header-renderer, #header, .header');
       if (controls) actions = playbackLinks(controls);
     }
-    const number = location.pathname === '/charts' || location.pathname.startsWith('/browse/') || location.pathname === '/playlist'
+    const number = numbered
       ? clean(item.querySelector('.index, .rank, .track-number')) : '';
-    const occurrence = seen.get(key) ?? 0;
-    seen.set(key, occurrence + 1);
     rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, actions, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), image } });
   }
   if (!rows.length && !batch) {
@@ -922,7 +928,10 @@ startAgent(definePageModule({
     scheduleCatalog = schedule;
     const observer = new MutationObserver(changes => {
       if (location.pathname !== '/watch') {
-        for (const change of changes) {
+        // For a batch-sized mutation burst, discard the map once. Walking
+        // every changed descendant costs more than reading the window again.
+        if (changes.length >= batchSize) entriesByRow = new WeakMap();
+        else for (const change of changes) {
           const element = change.target.nodeType === 1 ? change.target as Element : change.target.parentElement;
           const row = element?.closest(itemSelector);
           if (row) entriesByRow.delete(row);

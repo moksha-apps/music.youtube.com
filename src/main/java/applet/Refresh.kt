@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun rememberPullRefresh(path: String, refresh: () -> Unit): Modifier {
+internal fun Modifier.pullRefresh(path: String, refresh: () -> Unit): Modifier {
     val threshold = with(LocalDensity.current) { 84.dp.toPx() }
     val reload by rememberUpdatedState(refresh)
     var distance by remember(path) { mutableFloatStateOf(0f) }
@@ -48,5 +48,5 @@ internal fun rememberPullRefresh(path: String, refresh: () -> Unit): Modifier {
         } }
     }
     if (state.isNotEmpty()) Label(state, Modifier.fillMaxWidth().padding(Gutter), color = accent)
-    return Modifier.nestedScroll(connection)
+    return nestedScroll(connection)
 }

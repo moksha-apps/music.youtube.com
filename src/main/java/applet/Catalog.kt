@@ -377,7 +377,7 @@ class CatalogMemory {
                 singleLine = true, textStyle = TextStyle(color = ink, fontSize = 17.sp),
                 decorationBox = { field -> if (filter.isEmpty()) Label("Filter this page by title or artist", color = muted); field() })
         }
-        val refresh = rememberPullRefresh(path) { navigate(path) }
+        val refresh = Modifier.pullRefresh(path) { navigate(path) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().then(refresh), state = if (filtered) filteredList else list,
             contentPadding = if (picks.isEmpty()) PaddingValues(14.dp) else PaddingValues(vertical = 14.dp)) {
             if (batch > 0) item(key = "previous") {

@@ -18,7 +18,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Verify the site’s Home filters and mood directory. Check a changed button, selection, repeated tap and return from a mood.
 - [ ] Listen to a mix.
 - [ ] Line up a song.
-- [ ] Like or dislike a song.
+- [ ] Verify feedback in the item menu on the website. Before adding native like and dislike, confirm the selected state on the service and recover an interrupted write without sending it twice.
 - [ ] Pin to Listen again.
 - [ ] Verify that long press and overflow open the selected occurrence’s website menu. Check stale rows, hidden controls and the playback warning.
 - [ ] Save a song to a playlist.
@@ -48,14 +48,14 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Verify horizontal artwork swipes with available previous and next controls. Swipe down to collapse without restarting playback.
 - [ ] Watch the video.
 - [ ] Verify podcast speed, time left and 15-second jumps on an episode with seekable duration. Check that advertisements disable these controls.
-- [ ] Reorder or remove songs in the queue.
+- [ ] Check reorder and removal in the visible website queue, including identical songs. Native controls currently play an entry or open its menu.
 - [ ] Verify the queue source, selected filter and autoplay when visible in Up next. Change tuning and autoplay in the website player.
-- [ ] Save the queue as a playlist.
+- [ ] Verify saving a queue in the site player and confirm the playlist contains the selected occurrences.
 - [ ] Clear the queue.
 - [ ] Verify active lyric highlighting, scroll to stop following, resume and share a line without sending. Static lyrics have no time data.
 - [ ] ⚠️ Check reading comments in the native player. Verify sorting, writing and replies on the visible site using synthetic content.
 - [ ] Verify the sleep timer expires during playback, persists across catalog navigation and cancels on Stop or website handoff.
-- [ ] Change the quality of this song.
+- [ ] Check quality and captions through the site player. Do not infer bitrate from video dimensions.
 - [ ] Play on another device.
 - [ ] Compare playback details with observed speed, buffering, duration and video dimensions.
 - [ ] Deal with interrupted playback.
@@ -78,7 +78,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Work on a playlist together.
 - [ ] Act on a whole playlist.
 - [ ] Delete a playlist.
-- [ ] Download music.
+- [ ] ⚠️ Verify entitlement and offline playback for Premium content and owned uploads. The applet has no verified offline store.
 
 ## 8. Preferences and help
 
@@ -102,12 +102,11 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Verify ad attribution and countdown when shown. Confirm Skip appears only with a unique live site button and stale controls cannot skip a later ad.
 - [ ] Check fixed transport in Up next, Lyrics, Comments, Details and Related. Verify the visible website fallback if the active tab has no identifiable panel.
 - [ ] Protect the names and ordering of automatic playlists.
-- [ ] Offer downloads only for eligible Premium content or owned uploads when supported.
 - [ ] Explain when a change also affects YouTube.
 
 ## Listening preferences
 
-- [ ] Set restricted mode, explicit labels, inclusion of YouTube likes and the remembered save destination.
+- [ ] Verify restricted mode, explicit labels, YouTube likes and the save destination on the website. Check the effect on the library and other YouTube clients before offering native changes.
 - [ ] Choose mobile and Wi-Fi quality separately with 48, 128 and eligible 256 kbps modes.
 - [ ] Configure autoplay, dynamic queue, connected devices, silence skipping, volume leveling, unplug pause and Android equalizer.
 - [ ] Control download quality, Wi-Fi restriction, smart mixes, automatic episodes, used and free space and clearing downloads.
@@ -119,14 +118,14 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Keep controls reachable while buffering.
 - [ ] Check explicit empty history and library notices on the device. Verify empty queues require an explicit site notice and distinguish empty downloads from network failure.
 - [ ] Offer permitted downloads during outages, regional restrictions or session expiry and show retry, reconnect or update as appropriate.
-- [ ] Choose a visible entry for voice and hum search.
+- [ ] Determine whether the service offers hum search. The microphone currently starts Android speech recognition only.
 - [ ] Confirm playlist collaboration, automatic lists, offline rights, ads, remote devices and error handling against the service.
 - [ ] Verify background audio, screen-off behavior, interruptions and media notification controls in a build before claiming support.
 
 ## Remaining verification
 
-- [x] ✅ Synthetic adapter checks cover explicit sign-out, row replacement, repeated songs, stale menus, pagination, empty notices, speed and seek guards. Run `node --test tests/page.test.mjs`.
-- [ ] Measure catalog refresh on a live device with a changing row, a fully replaced shelf and cached artwork.
+- [x] ✅ Synthetic adapter checks cover sign-out, account menus, search scopes, empty notices, playlist dialogs, repeated entries across pages, player tabs, queue targets, ads, episode chapters, speed and seek guards. Run `node --test tests/page.test.mjs`.
+- [ ] Measure catalog refresh on a live device with a changing row, a fully replaced shelf and cached artwork. Host checks exclude browser layout and Android rendering.
 
 - [ ] Switch between two authenticated accounts and channels, cancel a switch and restart. Check warm return, slow proof and a mismatch during playback against the [account deadlines](docs/site.md#playback-and-proof).
 - [ ] Compare repeated searches, empty results and final pages with delayed documents. Verify Back restores the selected shelf and an old page cannot replace a newer result.

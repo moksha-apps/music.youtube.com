@@ -47,6 +47,7 @@ test('catalog pages do not treat repeats as the same occurrence or page twice', 
   assert.equal(page.act('pageCatalog', request), false);
   const last = page.refresh();
   assert.equal(last.length, 1);
+  assert.ok(!first.some(entry => entry.key === last[0].key));
   assert.equal(last[0].value.title, 'Track 50');
   assert.equal(last[0].value.more, false);
 });
@@ -509,4 +510,25 @@ test('search scope links preserve a single matching query and reject conflicting
   const scopes = page.refresh()[0].value.scopes;
   assert.equal(scopes.length, 1);
   assert.equal(scopes[0].path, library);
+});
+
+test('a full shelf update invalidates every duration, and paging skips retired row details', async () => {
+  const rows = Array.from({length:100}, (_, i) => row('Track ' + i));
+  const page = await fixture('/', rows);
+  const first = page.refresh();
+  rows.forEach((item, index) => { item.duration = 'Updated ' + index; });
+  const updated = page.refresh(...rows);
+  assert.ok(updated.every((entry,index) => entry.value.subtitle === 'Updated ' + index));
+  assert.equal(page.act('pageCatalog', {route:'/', document:page.documentKey, batch:0, direction:'next'}), true);
+  for (const item of rows.slice(0,50)) {
+    const query = item.querySelector.bind(item);
+    item.querySelector = selector => {
+      assert.ok(!selector.includes('duration'));
+      return query(selector);
+    };
+  }
+  const next = page.refresh(...rows);
+  assert.equal(next.length, 50);
+  assert.equal(next[0].value.title, 'Track 50');
+  assert.equal(new Set([...first,...next].map(entry => entry.key)).size, 100);
 });
