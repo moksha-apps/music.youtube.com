@@ -102,7 +102,8 @@ internal fun Context.send(picture: android.net.Uri): Boolean = try {
  */
 internal fun Context.lend(picture: Bitmap): android.net.Uri? = try {
     sweepShared()
-    val file = java.io.File(java.io.File(cacheDir, "shared").apply { mkdirs() }, "lyrics-${System.currentTimeMillis()}.png")
+    // Android picks the name, so two pictures made at the same moment are still two files.
+    val file = java.io.File.createTempFile("lyrics-", ".png", java.io.File(cacheDir, "shared").apply { mkdirs() })
     if (file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) })
         androidx.core.content.FileProvider.getUriForFile(this, "$packageName.shared", file)
     else { file.delete(); null }
