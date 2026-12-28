@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.em
                         if (shuffle != null) Action("Shuffle", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Shuffle.takeIf { roomy }) { host.play(shuffle, proven) }
                         if (mix != null) Action("Mix", Modifier.weight(1f), icon = Symbol.Mix.takeIf { roomy }) { host.play(mix, proven) }
                         if (follow != null) Action(if (follow.on) "Subscribed" else "Subscribe", Modifier.weight(1f), if (follow.on) Tone.SOFT else Tone.OUTLINE,
-                            height = 46.dp, enabled = !follow.busy) { host.header(proven, follow) }
+                            height = 46.dp) { host.header(proven, follow) }
                     }
                     if (proven.subtitle.isNotBlank()) Label(proven.subtitle, 13.5f, Modifier.padding(top = 10.dp), muted)
                 }

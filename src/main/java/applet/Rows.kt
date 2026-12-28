@@ -41,11 +41,11 @@ internal interface Host {
     fun open(path: String, hint: Entry? = null) {}
     fun play(path: String, hint: Entry? = null) {}
     fun menu(entry: Entry) {}
-    /** Adds an episode to the site's list for later, through the row's own menu. */
+    /** Opens the site, where an episode can go on the list for later. */
     fun later(entry: Entry) {}
     fun mood(entry: Entry) {}
     fun filter(filter: SiteFilter) {}
-    /** Presses Subscribe, Save to library or another switch in the page header. */
+    /** Opens the site at this page, for Subscribe or Save to library. */
     fun header(entry: Entry, button: HeaderButton) {}
     fun more(shelf: Shelf) {}
     /** Opens one of the site's own drop-downs, such as the chart country, as a sheet. */

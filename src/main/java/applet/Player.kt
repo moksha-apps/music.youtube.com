@@ -37,7 +37,8 @@ internal interface Deck {
     fun send(action: String) {}
     fun next() {}
     fun seek(second: Long) {}
-    fun rate(like: Boolean, refused: () -> Unit) {}
+    /** Opens the site's player at this song, where it can be rated. */
+    fun rate() {}
     fun mode(video: Boolean) {}
     fun menu() {}
     fun speed() {}
@@ -287,21 +288,11 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
 }
 
 @Composable private fun Thumbs(id: String, rating: String, deck: Deck) {
-    // The thumb answers the finger at once. It takes no second press until the site shows the change, and goes back if it never does.
-    var guess by remember(id, rating) { mutableStateOf(rating) }
-    LaunchedEffect(guess) { if (guess != rating) { delay(9_000); guess = rating } }
     for (like in listOf(false, true)) {
         val name = if (like) "liked" else "disliked"
-        val on = guess == name
-        val scale = remember { Animatable(1f) }
-        LaunchedEffect(on) { if (on && guess != rating) { scale.snapTo(.8f); scale.animateTo(1f, Motion.land()) } }
-        Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) {
-            Tool(if (like) Symbol.Like else Symbol.Dislike, if (on) if (like) "Remove like" else "Remove dislike" else if (like) "Like" else "Dislike",
-                tint = if (on) Peach else Cream, filled = on, enabled = guess == rating) {
-                guess = if (on) "none" else name
-                deck.rate(like) { guess = rating }
-            }
-        }
+        val on = rating == name
+        Tool(if (like) Symbol.Like else Symbol.Dislike, if (on) if (like) "Remove like" else "Remove dislike" else if (like) "Like" else "Dislike",
+            tint = if (on) Peach else Cream, filled = on, press = deck::rate)
     }
 }
 

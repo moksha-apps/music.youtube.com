@@ -39,14 +39,14 @@ internal interface QueueDeck {
     /** Puts [row] where [target] is. Both always belong to the same group. */
     fun move(row: QueueRow, target: QueueRow) {}
     fun remove(rows: List<QueueRow>) {}
-    /** Saves these songs to a playlist the person then picks. */
-    fun keep(rows: List<QueueRow>) {}
+    /** Opens the site's player, where songs can be saved to a playlist. */
+    fun save() {}
     fun shuffle() {}
     fun clear() {}
     fun restore() {}
     fun tune(chip: HeaderButton) {}
-    fun autoplay(on: Boolean) {}
-    fun save() {}
+    /** Autoplay is a setting of the site's own player. */
+    fun autoplay() {}
     fun find() {}
     fun turn(page: Int) {}
     fun retry() {}
@@ -130,10 +130,7 @@ internal fun Transport.queueView(): QueueView {
                     Row(Modifier.fillMaxWidth().heightIn(min = 57.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Tool(Symbol.Close, "Stop selecting") { picked = null }
                         Label("$count selected", Modifier.weight(1f).padding(start = 4.dp), 16, weight = FontWeight.Bold)
-                        Tool(Symbol.Queue, "Save to playlist", enabled = count > 0 && view.ready && rest.all { it.key !in picked.orEmpty() || it.options }) {
-                            deck.keep(rest.filter { it.key in picked.orEmpty() })
-                            picked = null
-                        }
+                        Tool(Symbol.Queue, "Save to playlist", enabled = count > 0, press = deck::save)
                         Tool(Symbol.Trash, "Remove from the queue", tint = alarm, enabled = count > 0 && (open || rest.all { it.key !in picked.orEmpty() || it.entry != null })) {
                             deck.remove(rest.filter { it.key in picked.orEmpty() })
                             picked = null
@@ -204,7 +201,8 @@ internal fun Transport.queueView(): QueueView {
                 if (view.autoplay != null) item("autoplay") {
                     Column(Modifier.padding(top = 8.dp).animateItem()) {
                         Divider()
-                        SwitchRow("Autoplay", view.autoplay, "Adds similar songs when the queue ends") { deck.autoplay(it) }
+                        SheetRow("Autoplay", detail = "Adds similar songs when the queue ends", value = if (view.autoplay) "On" else "Off",
+                            trailing = { Mark(Symbol.Site, muted, 18) }, press = deck::autoplay)
                     }
                 }
                 if (rest.isEmpty()) item("find") { Box(Modifier.padding(Gutter)) { Action("Find songs", icon = Symbol.Search, action = deck::find) } }
@@ -213,8 +211,8 @@ internal fun Transport.queueView(): QueueView {
     }
     Sheet(if (options) true else null, { options = false }) {
         SheetTitle("Queue")
-        if (view.save) SheetRow("Save queue as a playlist", Symbol.Queue, enabled = view.ready && !mixed) { options = false; deck.save() }
-        if (view.save && mixed) SheetNote("YouTube Music can only save its own order, without your changes. To save these songs, select them.")
+        if (view.save) SheetRow("Save queue as a playlist", Symbol.Queue, value = "Opens player") { options = false; deck.save() }
+        if (view.save && mixed) SheetNote("YouTube Music saves its own order, without the changes made here.")
         SheetRow("Shuffle what’s next", Symbol.Shuffle, enabled = open && rest.size > 1) { options = false; deck.shuffle() }
         SheetRow("Select songs", Symbol.Check, enabled = rest.isNotEmpty()) { options = false; picked = emptySet() }
         SheetRow("Clear queue", Symbol.Close, danger = true, enabled = open && rest.isNotEmpty()) { options = false; asking = true }

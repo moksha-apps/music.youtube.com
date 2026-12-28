@@ -89,7 +89,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                 if (own) Tool(Symbol.Edit, "Edit playlist") { actions.edit(page.header) }
                 val library = page?.header?.buttons?.firstOrNull { "library" in it.title.lowercase() }
                 if (library != null) Tool(if (library.on) Symbol.Saved else Symbol.Save, if (library.on) "Remove from library" else "Save to library", filled = library.on,
-                    tint = if (library.on) accent else ink, enabled = !library.busy) { host.header(page.header, library) }
+                    tint = if (library.on) accent else ink) { host.header(page.header, library) }
                 if (page?.header != null) Tool(Symbol.More, "Options for ${page.header.title}") { host.pageMenu(page.header) }
             }
         }

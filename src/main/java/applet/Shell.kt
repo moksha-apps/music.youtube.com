@@ -52,18 +52,10 @@ private fun tabOf(path: String) = when {
         review = null
         desk.reviewed(seen)
     }
-    // Something typed before the account had to prove itself again is offered once it has.
-    LaunchedEffect(owner, desk) {
-        if (owner == null || desk == null || stage.pages.any { it is Local.Edit }) return@LaunchedEffect
-        val left = Kept.open(owner).firstOrNull() ?: return@LaunchedEffect
-        stage.messages.show(if (left == "new") "Your new playlist isn’t saved yet." else "Your playlist changes aren’t saved yet.", "Go on") {
-            if (left == "new") desk.newPlaylist() else desk.open(left)
-        }
-    }
     LaunchedEffect(problem) { if (problem.isNotEmpty()) { stage.messages.show(problem, plain = true); problem = "" } }
     val fresh = slots[selected] in pending && !touring && owner == null
 
-    CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs, LocalDrafts provides remember(owner) { Drafts(owner) }) {
+    CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs) {
         Crossfade(fresh || desk == null, Modifier.fillMaxSize(), Motion.page(), "welcome") { welcome ->
             if (welcome) Box(Modifier.fillMaxSize()) {
                 Welcome(status, mounted && !openingSite && !loading, slots.size > 1, ::visit,
@@ -105,7 +97,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
             AnimatedVisibility(bottom, enter = expandVertically(Motion.page()) + fadeIn(Motion.quick()), exit = shrinkVertically(Motion.leave()) + fadeOut(Motion.quick())) {
                 Mini(desk, now, Modifier.onGloballyPositioned { bar = it.boundsInRoot() }) { cover = it }
             }
-            AnimatedVisibility(place.path != "#typing" && stage.pages.none { it is Local.Edit || it is Local.Add },
+            AnimatedVisibility(place.path != "#typing",
                 enter = expandVertically(Motion.page()), exit = shrinkVertically(Motion.leave())) {
                 Column(Modifier.background(paper).navigationBarsPadding()) {
                     Tabs(tabOf(place.path) ?: tab) { next ->
@@ -273,7 +265,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         base in named -> ShelvesPage(place.path, named.getValue(base), page, trouble, list, ended)
         base.startsWith("#mood") -> ShelvesPage(place.path, hint?.title ?: "Mood", page, trouble, list, ended)
         base == "/playlist" || page?.header != null || place.hint?.image?.isNotEmpty() == true || kindOf(place.path).isNotEmpty() ->
-            DetailPage(place.path, hint, page, trouble, list, ended, PageActions({ desk.local(Local.Add(it)) }, { desk.lists.edit(it) }))
+            DetailPage(place.path, hint, page, trouble, list, ended, PageActions(desk::fill, desk::edit))
         else -> ShelvesPage(place.path, hint?.title.orEmpty(), page, trouble, list, ended)
     }
 }
@@ -296,48 +288,26 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         // One that is sliding out does not come back with the next proof.
         val clear = local == open || born == stage.proofs
         if (local == null) Spacer(Modifier.fillMaxSize())
-        else Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { if (clear && (!local.private || local.stays || proven)) LocalPage(desk, local) { stage.back() } }
+        else Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { if (clear && (!local.private || proven)) LocalPage(desk, local) { stage.back() } }
     }
     val settling = stage.pages.any { it is Local.Settings }
     LaunchedEffect(settling, owner) {
         if (settling && owner != null) desk.openSettings()
     }
     DisposableEffect(settling) { onDispose { if (settling) desk.closeSettings() } }
-    val filling = stage.pages.any { it is Local.Add }
-    // Songs are looked for on pages of their own. Afterwards the playlist comes back, with what was added.
-    DisposableEffect(filling) { onDispose { if (filling) {
-        desk.lists.leaveAdding()
-        val changed = desk.lists.added.isNotEmpty()
-        desk.lists.added = emptySet()
-        if (place.serial == stage.detour) retreat() else if (changed && owner != null) reload()
-        stage.detour = -1
-    } } }
-    // Add songs waits out a new proof of the same account. For any other account, or none, it closes.
-    LaunchedEffect(owner, signedOut) {
-        if (filling && (signedOut || owner != null && owner != stage.filler)) {
-            stage.detour = -1
-            desk.lists.leaveAdding()
-            desk.lists.added = emptySet()
-            stage.pages.removeAll { it is Local.Add }
-        }
-    }
-    val editing = stage.pages.any { it is Local.Edit }
-    DisposableEffect(editing) { onDispose { if (editing) desk.lists.closeEditor() } }
 }
 
 @Composable private fun MainActivity.LocalPage(desk: Desk, local: Local, back: () -> Unit) {
     val stage = desk.stage
     val remote = desk.settings
-    val lists = desk.lists
-    fun press(choice: Choice) = desk.change(remote, choice)
     fun nothing() = stage.messages.show("This phone has no screen for that.")
     when (local) {
         is Local.ShelfOf -> ShelfPage(local.shelf, back)
         Local.Settings -> SettingsPage(owner != null, accountList().firstOrNull { it.current }, slots.size, remote?.rows, remote?.lost == true, back, { tab ->
-            if (!tab.on) press(tab)
+            if (!tab.on) desk.turnTo(tab)
             desk.local(Local.Section(tab.title))
         }, { stage.sheet = Local.Switcher }, desk::visit, desk::local)
-        is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, remote?.busy == true, back, ::press, desk::visit) { desk.open(it) }
+        is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, back, desk::bySettings)
         Local.Accounts -> AccountsPage(accountList(), if (deleting.isNotEmpty()) "An account’s data is still being erased. It finishes the next time the app opens." else "", back,
             { stage.sheet = Local.AccountMenu(it.slot) }, { switchAccount(null) }) { account, to -> reorder(account.handle, to) }
         Local.Clock -> ClockPage(this, transport?.track?.let { if (transport?.sleepAtEnd?.isNotEmpty() == true) "End of song" else transport?.sleepMinutes?.takeIf { it > 0 }?.let { "$it min left" } ?: "Off" }.orEmpty(), back,
@@ -345,23 +315,6 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         Local.Help -> HelpPage(this, back, desk::visit, { stage.close(); if (mounted) reloadHome() else recreate() }, ::nothing)
         Local.About -> AboutPage(this, back) { stage.messages.show(it) }
         Local.Appearance -> AppearancePage(classic, back, ::appearance)
-        is Local.Add -> {
-            val away = place.serial == stage.detour
-            fun mine() = owner != null && owner == stage.filler
-            val mine = mine()
-            AddPage(mine, if (mine) local.entry.title else "", if (away) place.path else "", if (!mine) null else if (away) desk.browser?.takeIf { it.path == place.path }?.page else desk.browser?.page,
-                if (!mine) "" else if (pageFailed) "slow" else desk.browser?.trouble.orEmpty(), lists.adding, if (mine) lists.added else emptySet(), { lists.leaveAdding(); back() }, { address ->
-                    if (!mine()) Unit
-                    else if (address.isEmpty()) { if (away) { stage.detour = -1; retreat() } }
-                    else { go(address, replace = away); stage.detour = place.serial }
-                }, ::reload) { if (mine()) lists.add(it, local.entry) }
-        }
-        is Local.Edit -> EditPage(local.entry, lists.editor?.rows?.firstOrNull { it.kind == "form" }, lists.editor?.lost != false, lists.unsure(local.entry),
-            desk.browser?.page?.rows.orEmpty().filter { it.member && it.path.startsWith("/watch?") }, desk::visit,
-            { stage.question = it }, { stage.pages.remove(local) }, { if (lists.unsure(local.entry)) lists.check(local.entry) else desk.byHand() }, { form, name, about, audience, out -> lists.save(local.entry, form, name, about, audience, out) }) { answer ->
-            if (!answer.stay) stage.pages.remove(local)
-            stage.messages.show(answer.text)
-        }
         else -> Unit
     }
 }
@@ -393,31 +346,15 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             }
             is Local.Menu -> if (desk != null) {
                 val bare = sheet.entry.menu.isEmpty() && !sheet.player
-                key(work) { SiteSheet(sheet.entry.title, sheet.entry.subtitle, sheet.entry.image, sheet.entry.person, if (bare) listOf(Choice("", "")) else work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work || desk.lists.busy,
-                    if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { if (work != null) desk.press(work, it) }, { form, name, about, audience -> if (work != null) desk.lists.create(work, form, name, about, audience) },
-                    { stage.sheet = null; if (sheet.player) openPlayer() else visit() }, shut, desk::byHand) }
+                key(work) { SiteSheet(sheet.entry.title, sheet.entry.subtitle, sheet.entry.image, sheet.entry.person, if (bare) listOf(Choice("", "")) else work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work,
+                    if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { if (work != null) desk.press(work, it) }) { stage.sheet = null; if (sheet.player) openPlayer() else visit() } }
             }
-            is Local.Options, Local.NewPlaylist -> if (desk != null) {
-                key(work) { SiteSheet((sheet as? Local.Options)?.title ?: "New playlist", "", "", false, work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work || desk.lists.busy, emptyList(), { if (work != null) desk.press(work, it) },
-                    { form, name, about, audience -> if (work != null) desk.lists.create(work, form, name, about, audience) }, { stage.sheet = null; visit() }, shut, desk::byHand) }
+            is Local.Options -> if (desk != null) {
+                key(work) { SiteSheet(sheet.title, "", "", false, work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work, emptyList(), { if (work != null) desk.press(work, it) }) { stage.sheet = null; visit() } }
             }
             else -> Unit
         }
     } }
-    // A setting can answer with a list to choose from, or with a question before it clears or pauses anything.
-    val settings = desk?.settings
-    val answers = settings?.rows?.let { rows ->
-        if (rows.any { it.kind == "dialog" }) rows.filter { it.kind == "dialog" || it.kind == "button" } else rows.filter { it.kind == "choice" }
-    }?.takeIf { it.isNotEmpty() && stage.pages.lastOrNull() is Local.Section }
-    Sheet(answers, { settings?.escape() }) { choices ->
-        if (!open) return@Sheet
-        fun press(choice: Choice) { desk?.change(settings, choice) }
-        if (choices.any { it.kind == "dialog" }) SiteSheet("", "", "", false, choices, false, settings?.busy != false, emptyList(), ::press, { _, _, _, _ -> }, { visit() }, { settings?.escape() })
-        else {
-            SheetTitle("Choose one")
-            choices.forEach { choice -> ChoiceRow(choice.title, choice.on, choice.detail, enabled = settings?.busy == false) { press(choice) } }
-        }
-    }
     key(stage.gone) { Sheet(stage.playerSheet, { stage.playerSheet = null }) { sheet ->
         if (!playerShown) return@Sheet
         val live = transport

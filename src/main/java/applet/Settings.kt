@@ -61,13 +61,10 @@ private fun mark(title: String) = title.lowercase().let {
     }
 }
 
-/** One group of the site's settings. Every line presses the site's own control and follows what it then shows. */
-@Composable internal fun SectionPage(title: String, rows: List<Choice>?, lost: Boolean, busy: Boolean, back: () -> Unit, press: (Choice) -> Unit, visit: () -> Unit, open: (Choice) -> Boolean = { false }) {
+/** One group of the site's settings, as the site shows it now. They change on the site's own page. */
+@Composable internal fun SectionPage(title: String, rows: List<Choice>?, lost: Boolean, back: () -> Unit, visit: () -> Unit) {
     val here = rows.orEmpty().any { it.kind == "tab" && it.on && it.title == title }
     val lines = if (here) rows.orEmpty().filter { it.kind == "setting" || it.kind == "option" } else emptyList()
-    // A switch moves under the finger and goes back when the site keeps its old state.
-    var asked by remember { mutableStateOf<Choice?>(null) }
-    LaunchedEffect(asked) { if (asked != null) { kotlinx.coroutines.delay(4_000); asked = null } }
     var slow by remember { mutableStateOf(false) }
     LaunchedEffect(lines.isEmpty()) { slow = false; if (lines.isEmpty()) { kotlinx.coroutines.delay(4_000); slow = true } }
     Column(Modifier.fillMaxSize()) {
@@ -79,14 +76,12 @@ private fun mark(title: String) = title.lowercase().let {
             lines.forEachIndexed { index, row ->
                 if (row.section.isNotEmpty() && row.section != title && lines.getOrNull(index - 1)?.section != row.section) item("part:${row.section}:$index") { Part(row.section) }
                 item("${row.kind}:${row.title}:$index") {
-                    if (row.kind == "option") SheetRow(row.title, value = row.detail, enabled = !busy, trailing = { Mark(Symbol.Right, muted, 18) }) { press(row) }
-                    // The site did not say whether this one is on. Its own page can.
-                    else if (!row.known) SheetRow(row.title, value = "Opens page", trailing = { Mark(Symbol.Site, muted, 18) }, press = visit)
-                    // Its last press has no answer. Pressing it offers a look on the site.
-                    else if (open(row)) SheetRow(row.title, value = "Not confirmed", trailing = { Mark(Symbol.Info, muted, 18) }) { press(row) }
-                    else SwitchRow(row.title, asked?.takeIf { it.title == row.title }?.on ?: row.on, row.detail, enabled = !busy) { if (it != row.on) { asked = row.copy(on = it); press(row) } }
+                    SheetRow(row.title, detail = row.detail.takeIf { row.kind == "setting" }.orEmpty(),
+                        value = if (row.kind == "option") row.detail else if (!row.known) "" else if (row.on) "On" else "Off",
+                        trailing = { Mark(Symbol.Site, muted, 18) }, press = visit)
                 }
             }
+            if (lines.isNotEmpty()) item("where") { SheetNote("These can’t be changed here yet. They open on YouTube Music’s own page.") }
             item("more") { SheetRow("All settings", Symbol.Site, value = "Opens page", divider = false, press = visit) }
         }
     }

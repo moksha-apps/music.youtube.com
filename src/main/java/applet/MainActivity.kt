@@ -20,10 +20,6 @@ import kotlinx.coroutines.flow.first
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
 
-private object Empty : Codec<Unit> {
-    override fun encode(value: Unit) = "{}"
-    override fun decode(json: String) = Unit
-}
 
 /** Holds the player's page. While its picture shows inside the native player, touches pass through it. */
 private class Picture(context: android.content.Context) : FrameLayout(context) {
@@ -286,7 +282,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun Session.silence(context: String): Boolean = withTimeoutOrNull(2200) {
         while (isActive) {
             try {
-                if (control(context, "pause", Unit, Empty) { it == "true" }) return@withTimeoutOrNull true
+                if (tell(context, "pause")) return@withTimeoutOrNull true
             } catch (_: ClientFailure) { }
             delay(160)
         }
@@ -759,7 +755,7 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun Session.isGuest(key: String): Boolean = try {
         val args = org.json.JSONObject().put("document", key)
-        control("main", "guest", args, Arguments) { it == "true" }
+        tell("main", "guest", args)
     } catch (_: ClientFailure) { false }
 
     internal fun checkOwner(arrival: String? = null) {
@@ -958,7 +954,7 @@ class MainActivity : ComponentActivity() {
             val accepted = try {
                 if (session.accountScope("main") != expected || owner != expected || document != source) return@launch
                 val args = org.json.JSONObject().put("token", token).put("title", title).put("document", source)
-                session.control("main", "mood", args, Arguments) { it == "true" }
+                session.tell("main", "mood", args)
             } catch (_: ClientFailure) { false }
             if (expected != lastOwner || !foreground || visiting) return@launch
             if (accepted && page) {
@@ -1114,7 +1110,7 @@ class MainActivity : ComponentActivity() {
                         if (ready != null && !ready.ad && !ready.playing) {
                             val args = org.json.JSONObject().put("id", id).put("document", playerDocument)
                             withTimeoutOrNull(2500) {
-                                session.control("player", "startItem", args, Arguments) { it == "true" }
+                                session.tell("player", "startItem", args)
                             }
                         }
                         val running = withTimeoutOrNull(1800) {

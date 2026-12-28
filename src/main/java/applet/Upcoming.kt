@@ -45,7 +45,7 @@ internal class QueueFeed(private val session: Session, private val player: Trans
     /** Asks for a page. True only when the lines on hand are the very ones the site shows now. */
     private suspend fun ask(id: String, page: Int) = withTimeoutOrNull(2_000) {
         try {
-            session.control("player", "transport", JSONObject().put("action", "refreshQueue").put("id", id).put("page", page).put("held", stamp), Arguments) { it == "true" }
+            session.tell("player", "transport", JSONObject().put("action", "refreshQueue").put("id", id).put("page", page).put("held", stamp))
         } catch (_: ClientFailure) { false }
     } == true
 

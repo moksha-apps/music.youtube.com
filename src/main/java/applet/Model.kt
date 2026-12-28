@@ -14,7 +14,7 @@ import org.json.JSONObject
 @Immutable data class Link(val title: String, val path: String)
 @Immutable data class SiteFilter(val title: String, val token: String, val selected: Boolean)
 /** A control the site shows in a page header, such as Subscribe. Pressing it needs the matching token. */
-@Immutable data class HeaderButton(val title: String, val token: String, val on: Boolean, val busy: Boolean = false)
+@Immutable data class HeaderButton(val title: String, val token: String, val on: Boolean)
 
 /** One row, cover or header the site published. */
 @Immutable data class Entry(
@@ -61,10 +61,9 @@ internal fun entry(id: String, row: JSONObject): Entry {
 /** The rows of one page, already checked against the document and address that asked for them. */
 @Immutable class Page(val entries: List<Entry> = emptyList(), val filters: List<SiteFilter> = emptyList(),
                       val scopes: List<Link> = emptyList(), val batch: Int = 0, val more: Boolean = false,
-                      val continues: Boolean = false, val partial: Boolean = false, val newPlaylist: Link? = null, val choosers: List<HeaderButton> = emptyList()) {
-    internal fun with(changed: Entry) = Page(entries.map { if (it.id == changed.id) changed else it }, filters, scopes, batch, more, continues, partial, newPlaylist, choosers)
+                      val continues: Boolean = false, val partial: Boolean = false, val choosers: List<HeaderButton> = emptyList()) {
     /** Only the site can load further rows for a guest. */
-    internal fun first() = Page(entries, filters, scopes, batch, false, false, partial, null, emptyList())
+    internal fun first() = Page(entries, filters, scopes, batch, false, false, partial, emptyList())
     val header = entries.firstOrNull { it.id == "detail" }
     val empty = entries.firstOrNull { it.id == "empty" || it.id == "empty-songs" }
     val rows = entries.filter { it !== header && it.id != "empty" && it.id != "empty-songs" }
@@ -86,13 +85,11 @@ internal fun entry(id: String, row: JSONObject): Entry {
 /** The site hands over fifty rows at a time. Earlier batches stay on screen above the newest one. */
 internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List<Entry> = emptyList()): Page {
     val first = items.firstOrNull()?.value ?: return Page()
-    val dialog = first.optJSONObject("playlistDialog")
     val fresh = items.map { entry(it.id, it.value) }
     val known = fresh.mapTo(HashSet()) { it.id }
     return Page(earlier.filter { it.id !in known } + fresh,
         first.optJSONArray("filters").each { SiteFilter(it.optString("title"), it.optString("token"), it.optBoolean("selected")) },
         links(first.optJSONArray("scopes")), first.optInt("batch"), first.optBoolean("more"), first.optBoolean("continuation"), partial,
-        dialog?.let { Link(it.optString("label"), it.optString("token")) },
         first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false) })
 }
 
@@ -118,31 +115,8 @@ internal class Browser(private val session: Session, val document: String, val p
         if (!opening) return rows.filter { samePage(path, it.value.optString("route")) }
         return if (rows.any { it.value.optString("path").startsWith("mood:") }) emptyList() else rows
     }
-    private var read by mutableStateOf<Page?>(null)
-    // A header switch shows its new state at once and keeps it only if the site's own button follows.
-    private var flip by mutableStateOf<HeaderButton?>(null)
-    val page: Page? by derivedStateOf {
-        val now = read
-        val change = flip
-        if (now?.header == null || change == null) now else now.with(now.header.copy(buttons = now.header.buttons.map { if (same(it, change)) it.copy(on = change.on, busy = true) else it }))
-    }
-    private fun same(a: HeaderButton, b: HeaderButton) = kind(a.title) == kind(b.title)
-    private fun kind(title: String) = title.lowercase().let { if ("library" in it) "library" else if ("subscri" in it) "subscribe" else it }
-
-    /** Presses a switch in the page header. False when the site refused it or never showed the new state, null while another press waits. */
-    suspend fun press(button: HeaderButton): Boolean? {
-        if (flip != null) return null
-        val header = read?.header ?: return false
-        val route = header.route
-        flip = button.copy(on = !button.on)
-        return try {
-            session.control("main", "pagePress", JSONObject().put("document", document).put("route", route).put("token", button.token)
-                .put("title", button.title).put("on", button.on), Arguments) { it == "true" } && withTimeoutOrNull(6_000) {
-                snapshotFlow { read?.header?.takeIf { it.route == route && it.title == header.title }?.buttons?.firstOrNull { same(it, button) }?.on }.first { it == !button.on }
-            } != null
-        } catch (_: ClientFailure) { false }
-        finally { flip = null }
-    }
+    var page by mutableStateOf<Page?>(null)
+        private set
 
     /** "slow" while the site takes long, "failed" when its feed ended, "region" or "changed" when the loaded page says so. */
     var trouble by mutableStateOf("")
@@ -155,10 +129,10 @@ internal class Browser(private val session: Session, val document: String, val p
     private val batches = HashMap<Int, List<Entry>>()
 
     suspend fun follow() = coroutineScope {
-        fun wait() = launch { delay(12_000); if (read == null) trouble = "slow" }
+        fun wait() = launch { delay(12_000); if (page == null) trouble = "slow" }
         var slow = wait()
         // A page that is stored, empty or for another address says nothing about this one.
-        fun clear() { if (read != null) { read = null; batches.clear(); slow.cancel(); slow = wait() } }
+        fun clear() { if (page != null) { page = null; batches.clear(); slow.cancel(); slow = wait() } }
         val query = if (guest) Query("main", "guestCatalog", emptyMap(), "memory", emptyList(), "memory")
             else Query("main", "catalog", emptyMap(), "account", emptyList(), "private")
         try {
@@ -169,7 +143,7 @@ internal class Browser(private val session: Session, val document: String, val p
                         val reason = rows.singleOrNull()?.takeIf { it.id == "trouble" }?.value?.optString("title").orEmpty()
                         if (reason.isNotEmpty()) {
                             slow.cancel()
-                            read = null
+                            page = null
                             trouble = reason
                         } else if (rows.isNotEmpty()) {
                             slow.cancel()
@@ -179,18 +153,18 @@ internal class Browser(private val session: Session, val document: String, val p
                             if (batch == 0) batches.clear()
                             val before = (0 until batch).flatMap { batches[it].orEmpty() }
                             batches[batch] = rows.map { entry(it.id, it.value) }
-                            read = page(rows, !state.complete || state.total > rows.size, before).let { if (guest) it.first() else it }
+                            page = page(rows, !state.complete || state.total > rows.size, before).let { if (guest) it.first() else it }
                         } else clear()
                     } else if (state is FeedState.Failed || state is FeedState.Closed) {
                         slow.cancel()
-                        read = null
+                        page = null
                         batches.clear()
                         trouble = "failed"
                     }
                 }
             }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { slow.cancel(); read = null; trouble = "failed" }
+        catch (_: Exception) { slow.cancel(); page = null; trouble = "failed" }
     }
 
     /** Asks the site for its next or longer batch and waits until new rows are visible. */
@@ -203,7 +177,7 @@ internal class Browser(private val session: Session, val document: String, val p
             val last = now.entries.lastOrNull()?.id
             val args = JSONObject().put("document", document).put("route", now.entries.last().route)
                 .put("batch", now.batch).put("direction", direction)
-            val moved = session.control("main", "pageCatalog", args, Arguments) { it == "true" } && withTimeoutOrNull(4500) {
+            val moved = session.tell("main", "pageCatalog", args) && withTimeoutOrNull(4500) {
                 snapshotFlow { page?.entries?.lastOrNull()?.id }.first { it != null && it != last }
             } != null
             ended = !moved

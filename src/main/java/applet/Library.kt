@@ -73,7 +73,7 @@ private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to
                     } else items(rows, { it.id }, { if (it.path.startsWith("/watch?")) "song" else "place" }) {
                         if (it.path.startsWith("/watch?")) SongRow(it, Modifier.animateItem()) else PlaceRow(it, Modifier.animateItem())
                     }
-                    if (page.newPlaylist != null && (path == "/library" || path == "/library/playlists")) item("new") { NewPlaylist { host.newPlaylist() } }
+                    if (path == "/library" || path == "/library/playlists") item("new") { NewPlaylist { host.newPlaylist() } }
                     foot(page, ended)
                 }
             }

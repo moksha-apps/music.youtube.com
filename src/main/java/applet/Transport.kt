@@ -7,7 +7,6 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.*
-import computer.nirvana.moksha.client.Codec
 import computer.nirvana.moksha.client.ClientFailure
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
@@ -15,10 +14,6 @@ import computer.nirvana.moksha.sdk.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-internal object Arguments : Codec<JSONObject> {
-    override fun encode(value: JSONObject) = value.toString()
-    override fun decode(json: String) = JSONObject(json)
-}
 
 data class Advertisement(val sponsor: String, val sequence: String, val countdown: String, val token: String)
 
@@ -508,13 +503,13 @@ class Transport(private val context: Context, private val browser: Session,
             val args = JSONObject().put("action", "checkItem").put("id", id)
             current() && browser.accountScope("main") == expected && current() &&
                 browser.accountScope("player") == expected && current() &&
-                browser.control("player", "transport", args, Arguments) { it == "true" } && current()
+                browser.tell("player", "transport", args) && current()
         } catch (_: ClientFailure) { false }
     }
 
     fun command(action: String, seconds: Long = 0, percent: Int? = null,
                 tab: String? = null, entry: JSONObject? = null, rate: Float? = null, menu: String? = null,
-                from: String? = null, press: String? = null, onRefused: (() -> Unit)? = null, onAccepted: (() -> Unit)? = null) {
+                press: String? = null, onRefused: (() -> Unit)? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             cancelStart()
             guide?.cancel()
@@ -549,7 +544,6 @@ class Transport(private val context: Context, private val browser: Session,
                 if (percent != null) args.put("percent", percent)
                 if (tab != null) args.put("tab", tab)
                 if (menu != null) args.put("menu", menu)
-                if (from != null) args.put("from", from)
                 if (press != null) args.put("token", press)
                 if (action == "repeat") args.put("label", item.repeatLabel)
                 if (action == "shuffle") args.put("label", item.shuffleLabel)
@@ -563,7 +557,7 @@ class Transport(private val context: Context, private val browser: Session,
                     if (!current()) return@launch
                 }
                 ensureActive()
-                val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
+                val accepted = browser.tell("player", "transport", args)
                 if (!current()) return@launch
                 if (selection != null && !accepted) {
                     failed("That song isn’t available any more.")
@@ -593,7 +587,7 @@ class Transport(private val context: Context, private val browser: Session,
         pauseRequest = scope.launch {
             val paused = withTimeoutOrNull(1200) {
                 try {
-                    browser.control("player", "transport", JSONObject().put("action", "pause"), Arguments) { it == "true" }
+                    browser.tell("player", "transport", JSONObject().put("action", "pause"))
                 } catch (_: ClientFailure) { false }
             }
             if (token == generation && paused != true) interrupt()
