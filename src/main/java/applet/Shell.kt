@@ -304,8 +304,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val stage = desk.stage
     val remote = desk.settings
     val lists = desk.lists
-    val scope = rememberCoroutineScope()
-    fun press(choice: Choice) { scope.launch { if (remote?.press(choice) != true) stage.messages.show("YouTube Music didn’t take that.") } }
+    fun press(choice: Choice) = desk.change(remote, choice)
     fun nothing() = stage.messages.show("This phone has no screen for that.")
     when (local) {
         is Local.ShelfOf -> ShelfPage(local.shelf, back)
@@ -380,7 +379,6 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             else -> Unit
         }
     }
-    val scope = rememberCoroutineScope()
     // A setting can answer with a list to choose from, or with a question before it clears or pauses anything.
     val settings = desk?.settings
     val answers = settings?.rows?.let { rows ->
@@ -388,7 +386,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     }?.takeIf { it.isNotEmpty() && stage.pages.lastOrNull() is Local.Section }
     Sheet(answers, { settings?.escape() }) { choices ->
         if (!open) return@Sheet
-        fun press(choice: Choice) { scope.launch { if (settings?.press(choice) != true) stage.messages.show("YouTube Music didn’t take that.") } }
+        fun press(choice: Choice) { desk?.change(settings, choice) }
         if (choices.any { it.kind == "dialog" }) SiteSheet("", "", "", false, choices, false, settings?.busy != false, emptyList(), ::press, { _, _, _, _ -> }, { visit() }, { settings?.escape() })
         else {
             SheetTitle("Choose one")

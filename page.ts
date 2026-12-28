@@ -394,9 +394,10 @@ function popupChoices(doc: Document, asked?: Operation) {
       const title = clean(item.querySelector('#title, .title')) || clean(item);
       const detail = clean(item.querySelector('#summary, .summary, .subtitle'));
       const flip = item.querySelector<HTMLElement>('[role=button][aria-pressed], [role=switch], tp-yt-paper-toggle-button, ytmusic-toggle-button-renderer button');
-      if (flip && exposed(flip)) add({kind: 'setting', title, detail,
-        on: (flip.getAttribute('aria-pressed') ?? flip.getAttribute('aria-checked')) === 'true'}, flip);
-      else {
+      if (flip && exposed(flip)) {
+        const on = pressedState(flip.getAttribute('aria-pressed') ?? flip.getAttribute('aria-checked'));
+        add({kind: 'setting', title, detail, on}, on === undefined ? undefined : flip);
+      } else {
         const button = item.querySelector<HTMLElement>('tp-yt-paper-dropdown-menu, ytmusic-dropdown-renderer, button, [role=button]');
         if (button && exposed(button)) add({kind: 'option', title, detail: detail || clean(button)}, button);
       }

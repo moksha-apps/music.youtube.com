@@ -80,7 +80,9 @@ private fun mark(title: String) = title.lowercase().let {
                 if (row.section.isNotEmpty() && row.section != title && lines.getOrNull(index - 1)?.section != row.section) item("part:${row.section}:$index") { Part(row.section) }
                 item("${row.kind}:${row.title}:$index") {
                     if (row.kind == "option") SheetRow(row.title, value = row.detail, enabled = !busy, trailing = { Mark(Symbol.Right, muted, 18) }) { press(row) }
-                    else SwitchRow(row.title, asked?.takeIf { it.title == row.title }?.on ?: row.on, row.detail, enabled = !busy) { asked = row.copy(on = it); press(row) }
+                    // The site did not say whether this one is on. Its own page can.
+                    else if (!row.known) SheetRow(row.title, value = "Opens page", trailing = { Mark(Symbol.Site, muted, 18) }, press = visit)
+                    else SwitchRow(row.title, asked?.takeIf { it.title == row.title }?.on ?: row.on, row.detail, enabled = !busy) { if (it != row.on) { asked = row.copy(on = it); press(row) } }
                 }
             }
             item("more") { SheetRow("All settings", Symbol.Site, value = "Opens page", divider = false, press = visit) }

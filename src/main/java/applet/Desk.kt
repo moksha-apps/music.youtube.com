@@ -579,6 +579,21 @@ import org.json.JSONObject
             open
         }
     }
+    /** Presses one line of the settings. A switch counts only once the site shows it the other way. */
+    fun change(operation: Operation?, choice: Choice) {
+        if (operation == null || operation.busy || choice.kind == "setting" && !choice.known) return
+        val turn = turn
+        scope.launch {
+            val taken = operation.press(choice)
+            val done = when {
+                taken == false -> false
+                choice.kind != "setting" -> taken
+                else -> if (operation.until(6_000) { operation.rows?.firstOrNull { it.kind == "setting" && it.title == choice.title && it.known }?.takeIf { it.on != choice.on } } != null) true else null
+            }
+            if (done == true || !still(turn) || !operation.live && !operation.failed) return@launch
+            if (done == false) said.show("YouTube Music didn’t take that.") else unclear("YouTube Music hasn’t confirmed “${choice.title}” yet.")
+        }
+    }
     fun closeSettings() { settings?.close(); settings = null }
 
     /** Ends everything that belonged to the account or page that is gone, and takes its content off the screen. */
