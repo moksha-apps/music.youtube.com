@@ -1,150 +1,126 @@
 # YouTube Music tasks
 
-Use the matching sections of the [product specification](SPEC.md) for scope. An unmarked task can still need assessment.
+The sections follow the [product specification](SPEC.md). Each section describes the current implementation. Checked items record evidence from the source, host checks, sample renders or device runs. Use synthetic accounts and content for changes. Dismiss sharing previews without sending.
+
+## Evidence
+
+- [x] ✅ At `c13700d`, TypeScript, 34 [adapter checks](tests/page.test.mjs) and three [JVM checks](tests/host.sh) passed. The default Dev build included the matching reader and browser policy. Run `node --test tests/page.test.mjs` and, after the Dev build, `sh tests/host.sh`.
+- [x] ✅ Android Layoutlib rendered the welcome, guest and Search screens with sample data in Moksha theme. The welcome banner clips to its bounds. All nine labels across the two browse grids exceeded 4.5:1 contrast in those renders.
+- [x] ✅ Earlier Samsung checks opened guest website results with the query intact, switched WebView to GeckoView and back in signed-out Moksha Settings, and retained Classic dark after relaunch.
+- [x] ✅ On Samsung the default Dev build at `0faced5` reached the foreground on a cold launch. Android reported 2361 ms TotalTime. Android stopped the UI reader, so this measures launch only. Signed-in screens and audible output remain unverified on this build.
+
+See [earlier device results](docs/verification.md) for the specific revisions tested. A moving timer or selected queue entry cannot establish audible output.
 
 ## 1. Listeners and channels
 
-- [x] ✅ The signed-out welcome clips the orbit banner to its own bounds. Settings sits above the scrollable account and appearance controls. Sign in and guest listening share the fixed footer.
-- [ ] Check the banner edge, both footer buttons and scrolling to Classic dark at large font sizes on a phone.
-- [ ] Sign in for the first time.
-- [x] ✅ A signed-out guest search on Samsung opened website results with the query intact.
-- [ ] Check guest discovery, website return and account switching. Native playback requires matching signed-in owners.
-- [ ] Sign in again after the session ends.
-- [ ] Verify cancelling a switch keeps playback active and confirming stops it before profile flush. Check pending sign-in and channel selection on the website.
-- [ ] Confirm Move up survives relaunch and leaves playback and the selected browser profile unchanged.
-- [x] ✅ Host preference checks cover invalid and duplicate profiles, pending removal, selection after filtering and invalid library choices.
-- [ ] Check removal of a synthetic local profile, storage failure and Reconnect. Confirm a failed save does not trigger deletion on relaunch.
+The welcome screen offers Settings above the scrollable profile and appearance choices. When signed out, the footer offers sign-in and guest access. The applet stores separate browser profiles. Removing a profile erases its local sign-in and site data. Google sign-in, channel selection and onboarding run on the website.
+
+- [x] ✅ Adapter checks require explicit sign-out and an unambiguous account menu. Host checks cover invalid and duplicate profiles, pending removal, selection after filtering and invalid library choices.
+- [ ] Check both footer buttons, banner edges and scrolling to Classic dark at large text sizes. Open a guest destination and return to profiles.
+- [ ] Verify first sign-in, skipping artist picks, choosing among multiple libraries and signing in again after expiry. The applet has no separate channel picker. Check pending sign-in and a channel change on the site.
+- [ ] Add two profiles and switch accounts and channels. Confirm cancellation preserves playback, confirmation stops playback before saving browser data, and each library and its recommendations stay separate after restart.
+- [ ] Check that Move up survives relaunch without changing the active profile or interrupting playback. Verify Reconnect, synthetic profile removal and failed storage writes. A failed save must not trigger deletion on restart.
 
 ## 2. Home and listening history
 
-- [ ] Play something from Home.
-- [ ] Verify pull to refresh, cancelling a short pull and Back during a reload.
-- [ ] Verify the site’s Home filters and mood directory. Check a changed button, selection, repeated tap and return from a mood.
-- [ ] Listen to a mix.
-- [ ] Line up a song.
-- [x] ✅ The player reads ratings only from a matching watch link and a unique pair of visible Like and Dislike controls. Synthetic checks reject conflicting states and stale items.
-- [ ] Check rating visibility and the website player on a signed-in account. Leave changes on the website until independent confirmation and interrupted-write recovery are available.
-- [ ] Pin to Listen again.
-- [ ] Verify that long press and overflow open the selected occurrence’s website menu. Check stale rows, hidden controls and the playback warning.
-- [ ] Save a song to a playlist.
-- [x] ✅ Sharing the current item checks both owners and the live player. The link contains only the watch ID. Host checks cover ads, failures, stale items and extra parameters.
-- [ ] Check the share preview for the current item, channels, episodes, mixes and playlists on a phone. Dismiss without sending.
-- [ ] Find something you played before.
-- [ ] Remove one song from history.
-- [ ] Pause or clear history.
+Home groups the first consecutive rows into a shelf when enough covers exist. It reads site filters and supplied play links. Holding a supported row or tapping its menu reveals links and options. Opening the catalog website stops playback. History supports filtering and sorting on the loaded page.
+
+- [x] ✅ Adapter checks cover replaced shelves, repeated rows, stale menus and mood buttons. Rating reads require a matching watch link and one consistent pair of Like and Dislike controls. Before sharing, the applet verifies that the catalog and player belong to the same account and checks the live track. The shared link keeps only the watch ID.
+- [ ] Compare shelf order and repeats with the site. Check Listen again, Quick picks, Play all, personal, discovery, new-release and replay mixes, albums and videos. Find a mix in Search. Start a track, a mix and shuffle where offered.
+- [ ] Pull to refresh, cancel a short pull and go Back during reload. Change mood or select podcasts. Check repeated taps, replaced buttons and return to the original shelf.
+- [ ] Verify artist, album and credit links, rating display and the selected row's website menu. Check hidden and stale controls and the playback warning. Preview song, episode, channel, mix and playlist links.
+- [ ] On the website check Like, Dislike, Start mix, Play next versus append, saving to a playlist or library, eligible downloads and pinning to Listen again. Check feedback, Undo and effects on YouTube. Native edits need independent confirmation and recovery after an interrupted change.
+- [ ] Find a prior play. Verify individual removal, pause and clear on the website. Keep watch history separate from search history.
 
 ## 3. Discovery and episodes
 
-- [ ] See what's new.
-- [ ] Check chart ranks and the country selector on the visible website.
-- [ ] Explore a mood or genre.
-- [ ] Check episode progress labels and chapter jumps in Details. Reject timestamps for other episodes or outside the playable duration.
-- [ ] Save an episode for later.
-- [ ] Act on an episode or show.
+Guests open Charts, New releases, Moods and Podcasts on the website. The signed-in catalog can open these destinations in the applet. Country selection goes to the website. Episode progress and chapter links depend on the current page.
+
+- [x] ✅ Adapter checks tie progress to the episode and chapter timestamps to the current track and time.
+- [ ] Check new albums, singles and videos, chart ranks and country changes, moods and genres. Compare popular shows, episodes and topic shelves with the site.
+- [ ] Check show cadence, notifications, newest and unplayed episodes. Identify missing fields and actions in the show view.
+- [ ] Verify the episode description, played status, time left, resume and Save for later. Jump to a chapter in Details. Reject another episode's timestamps and jumps outside the duration.
 
 ## 4. Finding music
 
-- [x] ✅ Guest discovery and recent searches expose button roles. Forget remains a separate action.
-- [ ] Check TalkBack focus order, search and Forget on a phone.
-- [ ] Search for music.
-- [ ] ⚠️ Check the Library and Uploads search tabs when YouTube Music supplies matching links. The local library filter covers one page at a time. Verify it follows collection and page changes.
-- [ ] Verify Android speech recognition, cancellation and unavailable recognition. Confirm the result appears for review after renewed profile proof.
-- [ ] Verify deleting a single recent search and clearing this session. Website history stays separate.
+Signed-in Search keeps up to 12 phrases in this session. Forget and Clear affect this list only. Browse tiles and recent phrases have button roles. Forget is a separate button. Suggestions match up to five titles on the loaded page. The microphone requests Android speech recognition. Library and Uploads scopes require matching website links.
+
+- [x] ✅ Adapter checks reject conflicting scope links and distinguish an explicit empty result from a failure.
+- [ ] Check recent queries and shortcuts before keyboard focus. Verify TalkBack button names and focus order for guest tiles, rerunning a query and Forget. Check Clear and website history separately.
+- [ ] Confirm the applet rechecks the account before showing a voice query for review. Test cancellation and unavailable speech recognition. Assess service suggestions beyond loaded titles and whether hum search is available.
+- [ ] Compare catalog, Library and Uploads results. Verify filters for songs, videos, artists, albums, community and featured playlists, profiles, podcasts and episodes.
+- [ ] Repeat queries with delayed results, empty results and final pages. Check Back restores the shelf and stale pages cannot replace newer results.
 
 ## 5. Now playing
 
-- [ ] Verify horizontal artwork swipes with available previous and next controls. Swipe down to collapse without restarting playback.
-- [ ] Watch the video.
-- [ ] Verify podcast speed, time left and 15-second jumps on an episode with seekable duration. Check that advertisements disable these controls.
-- [x] ✅ Up next offers a session plan for playable entries on one loaded page. Move, remove, clear and undo affect that plan only. Play first and Play next each request one website occurrence on a tap.
-- [x] ✅ Synthetic checks distinguish duplicate songs, reject changed order and stale controls, and require the requested occurrence for selection feedback.
-- [ ] Verify plan playback, closing and reopening Up next, changed queues and unconfirmed selection on a phone. Check audible output separately from selection.
-- [ ] Check reorder and removal on the website. Native edits to the service queue still need an exact target and independent confirmation.
-- [ ] Verify the queue source, selected filter and autoplay when visible in Up next. Change tuning and autoplay in the website player.
-- [ ] Verify the Save queue handoff opens a dialog for the selected queue and leaves submission on the website. Check stale entries and missing controls.
-- [ ] Verify clearing the service queue on the website. Clearing a session plan leaves that queue intact.
-- [ ] Verify active lyric highlighting, scroll to stop following, resume and share a line without sending. Static lyrics have no time data.
-- [ ] ⚠️ Check reading comments in the native player. Verify sorting, writing and replies on the visible site using synthetic content.
-- [ ] Verify the sleep timer expires during playback, persists across catalog navigation and cancels on Stop or website handoff.
-- [ ] Check the video settings and current item menus. Verify quality and captions through the site player without inferring bitrate from dimensions.
-- [ ] Play on another device.
-- [ ] Compare playback details with observed speed, buffering, duration and video dimensions.
-- [ ] Deal with interrupted playback.
+The mini-player and expanded player use a separate website player. Controls require matching catalog and player accounts. The applet keeps Pause reachable during recovery. Moving video, quality, captions, rating changes and item menus use the website player.
+
+- [x] ✅ Host checks cover buffering, late play replies after Pause, media errors, ad restrictions, current menu targets, episode speed, seek limits and Android media button choices.
+- [ ] Verify audible music, radio, mixes, video and episodes while browsing and after automatic advances. Expand and collapse without restarting. Swipe down to collapse and across artwork with previous or next available.
+- [ ] Check seek, previous, play, pause, next, shuffle, repeat including one song, volume and mute. Switch between audio and video. Check full screen, quality and captions on the website.
+- [ ] Check episode speed and 15-second jumps in place of song skips. Verify timer expiry, continued timing during catalog navigation and cancellation on Stop or a website visit.
+- [ ] Verify ad position, sponsor and countdown. Allow Skip only for one live eligible button. Reject stale taps after the ad changes. Hide track controls and private song details during ads.
+- [ ] Compare playback details with speed, duration, buffering and video dimensions. Do not infer bitrate. Check service support for reporting and output device selection. Neither has a dedicated applet control.
+
+### Up next
+
+The applet pages through 25 loaded entries at a time. Plan order lets the listener move or remove playable entries on one page, clear the plan and undo the last edit. Each play requires a tap. The service retains its queue and autoplay. The applet reads the source, tuning and autoplay when present. Save queue opens a site dialog for review.
+
+- [x] ✅ JVM checks cover moves, removal, clearing and one-step Undo. Synthetic checks distinguish repeated songs, reject reordered queues and stale buttons, confirm selection by occurrence and leave the save dialog unsubmitted.
+- [ ] Check duplicates across pages, unavailable entries, search, Clear and Current item. Compare the selected occurrence with the visible website queue after shuffle, repeat and automatic advance.
+- [ ] Reopen a plan, undo an edit and use Play first or Play next. Check a changed queue invalidates the plan. Confirm a timeout never repeats a play request.
+- [ ] Check the source, selected tuning and autoplay. Verify popularity, discovery, depth, energy and decade options on the website. Check Save queue opens the right dialog and refuses stale or missing controls. Verify reorder, removal and clearing on the website. Native service edits still need precise targets and confirmation.
+
+### Lyrics, Comments, Details and Related
+
+The applet reads identifiable player panels and offers the website when content is missing. Comments are read-only in the applet. Lyrics follow a line only when the site marks it active.
+
+- [x] ✅ Adapter checks cover stale panels, ambiguous comment tabs and the active lyric line.
+- [ ] Check fixed playback controls in each panel and Up next. Verify missing tabs, static lyrics, manual scrolling, Follow and line sharing. Play a Related item and return to its queue.
+- [ ] Check comments load for the right item. Verify sorting, liking, writing and replies on the website with synthetic content.
 
 ## 6. Artists and releases
 
-- [ ] Verify the artist description, site-supplied Play, Mix or Shuffle links and numbered release rows. Check missing actions and an alternate version.
-- [ ] Subscribe to an artist, or hide one.
-- [ ] Save or act on an album.
-- [ ] Look at a profile.
+Detail pages use supplied descriptions, linked credits, numbered rows and play, shuffle or mix links. Subscription, recommendation and profile changes remain on the website.
+
+- [ ] Compare artist reach, songs, releases, performances, videos, playlists, similar acts and biography with the website. Check missing actions and distinguish a mix from playing the first song.
+- [ ] Verify subscription and exclusion controls, feedback and effects on YouTube. Check album saving, track numbers, plays, explicit labels, durations, alternate versions and related releases.
+- [ ] Check public playlists and top artists on profiles. Verify profile editing and privacy routes on the website.
 
 ## 7. Library and offline listening
 
-- [ ] Verify collection, layout and order after relaunch and Reset library view. Check channel isolation and removal of preferences when forgetting a profile.
-- [ ] Check the New playlist website dialog. Verify privacy, channel eligibility, cancellation and the resulting list using a synthetic account.
-- [ ] Add songs to a playlist.
-- [ ] Verify the Edit playlist website dialog only for eligible playlists. Check stale buttons and automatic lists.
-- [ ] Remove or move one song.
-- [ ] Verify title sorting and search within the loaded playlist page. Exclude suggestions from search and leave the saved order intact.
-- [ ] Work on a playlist together.
-- [ ] Verify the playlist header menu opens separately from a track menu. Check automatic playlists and the fallback when no menu is visible.
-- [ ] Delete a playlist.
-- [ ] ⚠️ Verify entitlement and offline playback for Premium content and owned uploads. The applet has no verified offline store.
+The applet stores collection, sort order and list or grid choice per profile and account scope. Text filters apply to one loaded page. Playlist search and sort exclude suggestions. The applet can open New playlist and Edit playlist dialogs. The website handles submission and membership changes.
+
+- [x] ✅ Adapter checks require explicit empty notices, separate playlist and track menus and reject edit launchers for automatic lists.
+- [ ] Check playlists, songs, albums, artists, podcasts and profiles after relaunch and Reset library view. Verify filters across collection and page changes, channel isolation and preference removal when forgetting a profile.
+- [ ] Keep Liked music, Episodes for later and New episodes distinct. Verify names and order remain protected. Test empty playlists with suggestions, title sorting, search, sharing and stale or missing menus.
+- [ ] Use a synthetic playlist to check creation, privacy, channel requirements, cancellation, rename, collaboration and deletion. Verify adding, moving and removing tracks and returning to the updated list.
+- [ ] Establish offline rights for eligible Premium content and owned uploads. The applet has no offline store. Verify what remains playable during outages, regional restrictions and expired sessions before offering downloads.
 
 ## 8. Preferences and help
 
-- [x] ✅ The signed-out startup screen exposes Moksha Settings and the Dev APK contains the matching browser policy.
-- [x] ✅ On Samsung, selecting GeckoView in Moksha Settings reopened the activity with GeckoView selected. Switching back restored WebView.
-- [ ] Check unavailable-engine fallback and authenticated website return in both browsers.
-- [x] ✅ The signed-out applet defaults to Moksha theme. Classic dark remained selected after a full relaunch.
-- [x] ✅ Moksha and Classic dark use Zen Maru Gothic for text and IBM Plex Mono for counts and times. Both font licenses ship in the APK. The expanded player keeps its dark palette in both themes.
-- [ ] Check mixed scripts, large text and contrast on a phone. Switch themes during playback and return to Moksha theme.
+Moksha theme is the default. Classic dark is optional. The expanded player stays dark in both. Both themes use Zen Maru Gothic for text and IBM Plex Mono for counts and times. Moksha Settings is available before sign-in. Android handles alarm, timer, notification, sound and app storage shortcuts.
 
-- [ ] Check Android alarms, timers, notifications, sound and storage, including missing handlers. Verify Settings and the account menu open the right website surface and return under fresh proof.
-- [ ] Change the default audio quality.
-- [ ] Free up space.
-- [ ] Import playlists from another service.
-- [ ] Let a song or artist back in.
-- [ ] Reshape recommendations.
-- [ ] Update the applet when the site changes.
+- [x] ✅ Both font licenses ship with the applet. About and help includes the version or development label, independence notice and guidance for reporting problems without private details.
+- [ ] Make the bundled licenses readable in About and help. Provide an update check and verify the route to support, terms and privacy.
+- [ ] Check large text, mixed scripts and contrast in both themes on a phone. Check wrapped tile labels, switch themes during playback and restore Moksha theme.
+- [ ] Check unavailable browser fallback and authenticated website return in WebView and shared GeckoView. Verify Android shortcuts and missing handlers.
+- [ ] Check website account and Settings entry, channel management, Premium, Family Center, language, chart location and Google data. Verify fresh account checks on return.
 
-## Interaction details
+### Listening preferences
 
-- [ ] Check that the Search tab shows recent queries and browse shortcuts before keyboard focus. Verify local suggestions and result section filters.
-- [ ] Verify shelf Play all and Mix using the supplied watch and playlist destination. Check pinning and credits in the selected item menu on the site.
-- [ ] Verify ad attribution and countdown when shown. Confirm Skip appears only with a unique live site button and stale controls cannot skip a later ad.
-- [ ] Check fixed transport in Up next, Lyrics, Comments, Details and Related. Verify the visible website fallback if the active tab has no identifiable panel.
-- [ ] Protect the names and ordering of automatic playlists.
-- [ ] Explain when a change also affects YouTube.
+Check which of these choices the website and Android offer before adding applet controls.
 
-## Listening preferences
+- [ ] Verify restricted mode, explicit labels, inclusion of YouTube likes and remembered save destination. Explain effects on other YouTube clients before a change.
+- [ ] Check separate mobile and Wi-Fi quality, including 48, 128 and eligible 256 kbps modes. Verify autoplay, dynamic queue, connected devices, silence skipping, volume leveling, unplug pause and Android equalizer access.
+- [ ] Check download quality, Wi-Fi restriction, smart mixes, automatic episodes, used and free space and clearing downloads.
+- [ ] Verify playlist import, feedback, restoring excluded artists, language and artist choices and recommendation reset.
+- [ ] Check new release, podcast, mix and collaboration alerts, quiet hours and Android notification permissions.
 
-- [ ] Verify restricted mode, explicit labels, YouTube likes and the save destination on the website. Check the effect on the library and other YouTube clients before offering native changes.
-- [ ] Choose mobile and Wi-Fi quality separately with 48, 128 and eligible 256 kbps modes.
-- [ ] Configure autoplay, dynamic queue, connected devices, silence skipping, volume leveling, unplug pause and Android equalizer.
-- [ ] Control download quality, Wi-Fi restriction, smart mixes, automatic episodes, used and free space and clearing downloads.
-- [ ] Manage watch and search history separately. Import playlists, revisit feedback and excluded artists, choose languages and artists or reset recommendations.
-- [ ] Set new release, podcast, mix and collaboration alerts, quiet hours and Android notification permissions.
+## Recovery and performance
 
-## Recovery and decisions
-
-- [ ] Verify fixed playback controls during buffering and Pause during startup. Trigger a media error and check that only Pause, Stop and the website player remain available.
-- [ ] Check explicit empty history and library notices on the device. Verify empty queues require an explicit site notice and distinguish empty downloads from network failure.
-- [ ] Offer permitted downloads during outages, regional restrictions or session expiry and show retry, reconnect or update as appropriate.
-- [ ] Determine whether the service offers hum search. The microphone currently starts Android speech recognition only.
-- [ ] Confirm playlist collaboration, automatic lists, offline rights, ads, remote devices and error handling against the service.
-- [x] ✅ Host checks cover button selection, buffering, 15-second jumps and suppression during ads and errors. Run `sh tests/host.sh` after the default Dev build.
-- [ ] Check the foreground media notification, headset buttons and podcast jumps on Android before and after Android 13. Verify failed playback, ads and account changes retire the old controls.
-- [ ] Check that locking the screen or leaving the app stops playback and removes the notification. Background and screen-off playback need service permission and device verification.
-
-## Remaining verification
-
-- [x] ✅ Synthetic adapter checks cover sign-out, account menus, search scopes, empty notices, playlist dialogs, repeated entries across pages, player tabs, queue targets, ads, episode chapters, speed and seek guards. Run `node --test tests/page.test.mjs`.
-- [ ] Measure catalog refresh on a live device with a changing row, a fully replaced shelf and cached artwork. Host checks exclude browser layout and Android rendering.
-
-- [ ] Switch between two authenticated accounts and channels, cancel a switch and restart. Check warm return, slow proof and a mismatch during playback against the [account deadlines](docs/site.md#playback-and-proof).
-- [ ] Compare repeated searches, empty results and final pages with delayed documents. Verify Back restores the selected shelf and an old page cannot replace a newer result.
-- [ ] Check music, video, mixes, radio, ads and denial separately. Confirm audible output across automatic advances, focus loss, Bluetooth changes, delayed headset commands and background return.
-- [ ] Exercise queue duplicates across pages, unavailable items, reorder, shuffle, repeat and autoplay. Confirm the selected occurrence and compare the visible queue with the site.
-- [ ] Check missing lyrics, Related and return to the current queue on a music track. Verify playlist changes on authorized fixtures and inspect sharing without sending.
-- [ ] Repeat [queue and panel measurements](docs/verification.md) with the same warmup and distinguish app reopen time from panel latency.
+- [ ] Check warm return, slow sign-in and an account mismatch during playback against the [account deadlines](docs/site.md#playback-and-proof). Hide private content during checks. Verify Pause during startup, buffering and recovery. After a media error check that only Pause, Stop and website access remain.
+- [ ] Distinguish empty history, library, queue and downloads from network failure or denial. Require an explicit site notice for an empty queue. Verify retry, reconnect and update guidance for each recoverable case.
+- [ ] Check the foreground media notification, headset buttons and episode jumps before and after Android 13. Failed playback, ads and account changes must retire old commands. Check delayed commands, audio focus loss, unplugging and Bluetooth changes.
+- [ ] Verify leaving the app or locking the screen silences playback and retires the notification. Check return to a paused item. Background and screen-off listening still need service permission and device verification.
+- [ ] Measure live catalog refresh with a changed row, a replaced shelf and cached artwork. Repeat the [queue and panel measurements](docs/verification.md) with the same warmup. Separate reopen time, first live content, panel latency and frame timing. Host measurements exclude browser layout and Android rendering.
