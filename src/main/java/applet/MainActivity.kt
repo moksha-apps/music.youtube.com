@@ -1058,7 +1058,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         val running = withTimeoutOrNull(1800) {
-                            snapshotFlow { transport?.track }.first { it?.playing == true || it?.failed == true }
+                            snapshotFlow { transport?.track }.first { it?.ad == true || it?.id == id && (it.playing || it.failed) }
                         }
                         if (!foreground || visiting || !playing || owner != expected) return@launch
                         // A slow clock is not consent to leave the app. Keep the guarded

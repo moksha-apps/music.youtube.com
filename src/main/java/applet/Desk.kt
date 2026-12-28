@@ -493,10 +493,21 @@ import org.json.JSONObject
     private fun queue(songs: List<Entry>, next: Boolean) {
         val live = transport
         stage.sheet = null
-        if (live == null || !app.playing) return play(songs.first().path, songs.first()).also { songs.drop(1).forEach { song -> live?.enqueue(song, false) } }
-        (if (next) songs.asReversed() else songs).forEach { live.enqueue(it, next) }
+        val quiet = live == null || !app.playing
+        if (quiet) play(songs.first().path, songs.first())
+        // Without an account or a player nothing can wait here.
+        if (live == null || guest) return
+        val wanted = if (quiet) songs.drop(1) else songs
+        if (wanted.isEmpty()) return
+        val count = live.enqueue(wanted, next && !quiet)
         val name = songs.first().title
-        said.show(if (songs.size > 1) "${songs.size} songs added to the queue" else if (next) "“$name” plays next" else "Added to queue", "View") { stage.lift.open(); stage.panel = "Up next" }
+        said.show(when {
+            count == 0 -> "The queue is full. $MOST added songs can wait."
+            count < wanted.size -> "Only $count of ${wanted.size} songs added. $MOST can wait."
+            count > 1 -> "$count songs added to the queue"
+            next && !quiet -> "“$name” plays next"
+            else -> "Added to queue"
+        }, "View") { stage.lift.open(); stage.panel = "Up next" }
     }
 
     // Player
@@ -612,7 +623,7 @@ import org.json.JSONObject
         }
         override fun play(row: QueueRow) {
             val live = transport ?: return
-            if (row.entry != null) { stage.sheet = null; stage.video = false; live.playAdded(row.entry) }
+            if (row.entry != null) { stage.sheet = null; stage.video = false; row.added?.let(live::playAdded) }
             else live.queue.row(row.index)?.let(live::playEntry)
         }
         override fun menu(row: QueueRow) {
@@ -623,17 +634,18 @@ import org.json.JSONObject
         }
         override fun move(row: QueueRow, target: QueueRow) {
             val live = transport ?: return
-            if (row.entry != null && target.entry != null) live.waiting = live.waiting.toMutableList().apply { val to = indexOf(target.entry); if (remove(row.entry)) add(to.coerceIn(0, size), row.entry) }
+            if (row.added != null && target.added != null) live.waiting = live.waiting.toMutableList().apply { val to = indexOf(target.added); if (to >= 0 && remove(row.added)) add(to.coerceIn(0, size), row.added) }
             else if (row.index >= 0 && target.index >= 0) plan { move(row.index, order.indexOf(target.index)) }
         }
         override fun remove(rows: List<QueueRow>) {
             val live = transport ?: return
             val before = live.waiting
             val old = live.queuePlan
-            live.waiting = before - rows.mapNotNull { it.entry }.toSet()
+            val gone = rows.mapNotNull { it.added }.toSet()
+            live.waiting = before - gone
             val site = rows.filter { it.entry == null && it.index >= 0 }
             if (site.isNotEmpty()) plan { site.fold(this) { next, row -> next.remove(row.index) } }
-            said.show(if (rows.size == 1) "Removed from the queue" else "${rows.size} songs removed", "Undo") { live.waiting = before; live.arrange(old) }
+            said.show(if (rows.size == 1) "Removed from the queue" else "${rows.size} songs removed", "Undo") { live.putBack(before, gone); live.arrange(old) }
         }
         override fun keep(rows: List<QueueRow>) = lists.keep(rows)
         override fun shuffle() { val live = transport ?: return; live.waiting = live.waiting.shuffled(); plan { shuffle(live.queue.current) } }
@@ -643,7 +655,7 @@ import org.json.JSONObject
             val old = live.queuePlan
             live.waiting = emptyList()
             plan { end(live.queue.current) }
-            said.show("Queue cleared", "Undo") { live.waiting = before; live.arrange(old) }
+            said.show("Queue cleared", "Undo") { live.putBack(before, before.toSet()); live.arrange(old) }
         }
         override fun restore() { transport?.arrange(null) }
         override fun tune(chip: HeaderButton) { transport?.command("tune", menu = chip.title, press = chip.token, onRefused = { said.show("The mix didn’t change. Try again.") }) }

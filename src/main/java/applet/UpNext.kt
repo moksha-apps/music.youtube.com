@@ -23,7 +23,7 @@ import org.json.JSONObject
 @Immutable internal data class QueueRow(val key: String, val title: String, val detail: String, val image: String, val index: Int = -1,
                                         val current: Boolean = false, val playable: Boolean = true, val options: Boolean = false, val entry: Entry? = null,
                                         /** The song itself. Empty when the site does not say which one this is. */
-                                        val path: String = entry?.path.orEmpty())
+                                        val path: String = entry?.path.orEmpty(), val added: Added? = null)
 
 @Immutable internal class QueueView(val rows: List<QueueRow> = emptyList(), val source: String = "", val chips: List<HeaderButton> = emptyList(),
                                     val autoplay: Boolean? = null, val save: Boolean = false, val ready: Boolean = false, val loading: Boolean = false,
@@ -71,7 +71,7 @@ internal fun Transport.queueView(): QueueView {
     val head = feed.row(current)?.let(::line)?.copy(current = true)
         ?: song?.takeIf { !it.pauseOnly }?.let { QueueRow("now", it.title, it.artist, it.image, current = true, playable = false) }
     val chips = info?.optJSONArray("chips")
-    return QueueView(listOfNotNull(head) + waiting.map { QueueRow("added:${it.path}", it.title, it.subtitle, it.image, entry = it) } + site,
+    return QueueView(listOfNotNull(head) + waiting.map { QueueRow("added:${it.key}", it.entry.title, if (it.tried && !launches(it)) "It didn’t start. Press to try again." else it.entry.subtitle, it.entry.image, entry = it.entry, added = it) } + site,
         info?.optString("source").orEmpty(),
         if (chips == null) emptyList() else (0 until chips.length()).mapNotNull { chips.optJSONObject(it) }.map { HeaderButton(it.optString("title"), it.optString("token"), it.optBoolean("on")) },
         when (info?.optString("autoplay")) { "true" -> true; "false" -> false; else -> null },

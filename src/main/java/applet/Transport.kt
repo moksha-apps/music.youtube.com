@@ -37,6 +37,14 @@ private val watchKey = Regex("[A-Za-z0-9_-]{11}")
 internal fun Track.shareLink(): String? =
     if (!pauseOnly && watchKey.matches(id)) "https://music.youtube.com/watch?v=$id" else null
 
+/** One song added here. The same song can be added twice, so each has a [key]. [tried] means that it had its turn and didn't play. */
+@Immutable internal class Added(val entry: Entry, val key: Int = ++count, val tried: Boolean = false) {
+    private companion object { var count = 0 }
+}
+
+/** How many added songs can wait. */
+internal const val MOST = 100
+
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
                 private val cancelStart: () -> Unit,
@@ -94,30 +102,53 @@ class Transport(private val context: Context, private val browser: Session,
     internal var say: (String, String, () -> Unit) -> Unit = { _, _, _ -> }
 
     /** Songs added here with Play next and Add to queue. They play before the site's own queue. */
-    internal var waiting by mutableStateOf<List<Entry>>(emptyList())
+    internal var waiting by mutableStateOf<List<Added>>(emptyList())
     private var waitingOwner: String? = null
     internal var playWaiting: (Entry) -> Boolean = { false }
 
-    internal fun enqueue(entry: Entry, next: Boolean) {
-        val rest = waiting.filter { it.path != entry.path }
-        waiting = (if (next) listOf(entry) + rest else rest + entry).take(100)
+    /** Adds as many of [songs] as fit and says how many that were. The same song may wait more than once. */
+    internal fun enqueue(songs: List<Entry>, next: Boolean): Int {
+        val fit = songs.take((MOST - waiting.size).coerceAtLeast(0)).map { Added(it) }
+        waiting = if (next) fit + waiting else waiting + fit
+        return fit.size
     }
 
-    // An added song that was asked for but has not been heard yet. It stays in the list until then, so a failed start doesn't lose it.
-    private var launching: Entry? = null
+    /** Puts back what was taken out, in its old place. Songs that played or were added since then stay as they are. */
+    internal fun putBack(before: List<Added>, gone: Set<Added>) {
+        val now = waiting
+        waiting = (before.filter { it in gone || it in now } + (now - before.toSet())).take(MOST)
+    }
 
-    internal fun playAdded(entry: Entry) { launching = if (playWaiting(entry)) entry else null }
+    // An added song that was asked for but has not been heard yet, and the player it was asked from.
+    // It stays in the list until it plays, so a failed start or another song doesn't lose it.
+    private var launching by mutableStateOf<Pair<Added, Int>?>(null)
+
+    internal fun playAdded(song: Added) {
+        launching = null
+        if (!playWaiting(song.entry)) return
+        // It gets one turn by itself. If something else plays instead, the queue goes on and the song waits to be pressed.
+        val tried = if (song.tried) song else Added(song.entry, song.key, true).also { now -> waiting = waiting.map { if (it === song) now else it } }
+        launching = tried to generation
+    }
+
+    /** Whether [song] was asked for and can still start. */
+    internal fun launches(song: Added) = launching?.first === song
 
     private fun takeWaiting(): Boolean {
-        playAdded(waiting.firstOrNull() ?: return false)
+        playAdded(waiting.firstOrNull { !it.tried } ?: return false)
         return true
     }
 
-    /** Gives up on a song the site can't play and goes on with the next one added here. False when there is none. */
-    internal fun skipFailed(): Boolean {
-        launching?.let { waiting = waiting - it }
-        return takeWaiting()
+    /** Takes an added song off the list once that very song plays in the player that was opened for it. */
+    private fun heard(live: Track) {
+        val (song, since) = launching ?: return
+        if (!live.playing || live.pauseOnly || generation == since || live.id != song.entry.path.substringAfter("v=", "").substringBefore('&')) return
+        waiting = waiting.filter { it !== song }
+        launching = null
     }
+
+    /** Leaves a song the site can't play where it is and goes on with the next one added here. False when there is none. */
+    internal fun skipFailed(): Boolean = takeWaiting()
 
     /** The listener chose another song, so the one before no longer counts as about to start. */
     internal fun otherChosen() { launching = null }
@@ -583,7 +614,7 @@ class Transport(private val context: Context, private val browser: Session,
         if (handed == next.id && next.playing && next.position < next.duration - 5) handed = ""
         if (before != null && (before.id != next.id || before.pauseOnly != next.pauseOnly)) releaseMedia()
         track = next
-        if (next.playing && !next.pauseOnly) launching?.let { waiting = waiting - it; launching = null }
+        heard(next)
         followQueue()
         if (before != null && before.buffering && !next.buffering || next.playing && before?.playing != true) wake()
         val session = media ?: MediaSession(context, "Music").also { created ->
