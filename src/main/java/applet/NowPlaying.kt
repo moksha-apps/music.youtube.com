@@ -1,6 +1,10 @@
 package applet
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +39,27 @@ import androidx.compose.ui.unit.dp
 
 @Composable internal fun PlayingScreen(art: Artwork, song: Track, notice: String,
     collapse: () -> Unit, queue: () -> Unit, options: () -> Unit,
-    command: (String) -> Unit, seek: (Long) -> Unit) {
+    openTab: (String) -> Unit, command: (String) -> Unit, seek: (Long) -> Unit) {
+    val latestCommand by rememberUpdatedState(command)
+    val gestures = Modifier.pointerInput(song.id, song.controls) {
+        var travel = Offset.Zero
+        val threshold = 64.dp.toPx()
+        detectDragGestures(
+            onDragStart = { travel = Offset.Zero },
+            onDragEnd = {
+                when {
+                    travel.y > threshold && travel.y > abs(travel.x) -> collapse()
+                    abs(travel.x) > threshold && abs(travel.x) > abs(travel.y) && !song.episode -> {
+                        val direction = if (travel.x < 0) "next" else "previous"
+                        if (direction in song.controls) latestCommand(direction)
+                    }
+                }
+            }
+        ) { change, delta ->
+            change.consume()
+            travel += delta
+        }
+    }
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(Color(0xff28282e), paper, paper))).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -54,26 +78,31 @@ import androidx.compose.ui.unit.dp
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(24.dp))
-            art.Cover(song.image, Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f), expanded = true)
+            art.Cover(song.image, Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f).then(gestures), expanded = true)
             Spacer(Modifier.height(30.dp))
             Label(song.title.ifBlank { "Now playing" }, Modifier.fillMaxWidth().semantics { heading() }, 24, weight = FontWeight.Bold)
             Label(song.artist, Modifier.fillMaxWidth().padding(top = 4.dp), 16, color = muted)
             if (song.buffering || notice.isNotBlank()) Label(notice.ifBlank { "Buffering…" },
                 Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, color = accent)
             Spacer(Modifier.height(12.dp))
+            if (song.episode && song.duration > 0) {
+                Label("${timestamp((song.duration - song.position).coerceAtLeast(0))} left · ${song.speed}×", color = muted, size = 13)
+            }
             Timeline(song, seek)
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 if (song.shuffleLabel.isNotBlank()) ToggleTool(Symbol.Shuffle,song.shuffleLabel) { command("shuffle") }
                 else Spacer(Modifier.width(12.dp))
-                if ("rewind" in song.controls) TimeJump("−10s") { command("rewind") }
+                if (song.episode && song.duration > 0) TimeJump("−15s") { seek((song.position - 15).coerceAtLeast(0)) }
+                else if ("rewind" in song.controls) TimeJump("−10s") { command("rewind") }
                 else if ("previous" in song.controls) Tool(Symbol.Previous) { command("previous") }
                 else TimeJump("−10s") { seek((song.position-10).coerceAtLeast(0)) }
                 Tool(if (song.playing) Symbol.Pause else Symbol.Play, large = true) {
                     command(if (song.playing) "pause" else "play")
                 }
-                if ("forward" in song.controls) TimeJump("+30s") { command("forward") }
+                if (song.episode && song.duration > 0) TimeJump("+15s") { seek((song.position + 15).coerceAtMost(song.duration)) }
+                else if ("forward" in song.controls) TimeJump("+30s") { command("forward") }
                 else if ("next" in song.controls) Tool(Symbol.Next) { command("next") }
                 else TimeJump("+30s") { seek((song.position+30).coerceAtMost(song.duration)) }
                 if (song.repeatLabel.isNotBlank()) ToggleTool(Symbol.Repeat,song.repeatLabel) { command("repeat") }
@@ -81,10 +110,12 @@ import androidx.compose.ui.unit.dp
             }
             Spacer(Modifier.height(20.dp))
         }
-        Row(Modifier.fillMaxWidth().background(card).clickable(role = Role.Button, onClick = queue)
-            .padding(18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Mark(Symbol.Queue)
-            Label("Up next",Modifier.padding(start = 10.dp),16,weight=FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().background(card).horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Category("Up next", action = queue)
+            for (tab in song.tabs.filterNot { it == "Up next" }) {
+                Category("$tab on site") { openTab(tab) }
+            }
         }
     }
 }

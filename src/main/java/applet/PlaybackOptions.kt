@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -34,15 +34,54 @@ fun PlaybackOptions(track: Track, player: Transport, close: () -> Unit, openPlay
                 player.command("volume", percent = (track.volume + 10).coerceAtMost(100))
             }
         }
+        if (track.duration == 0L) Action("Pause", Modifier.fillMaxWidth(), Tone.MAIN) { player.command("pause") }
         if (track.duration > 0) {
             Scrubber(track, player)
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Action("−10s") { player.command("seek", (track.position - 10).coerceAtLeast(0)) }
+                Action("−15s") { player.command("seek", (track.position - 15).coerceAtLeast(0)) }
                 Action(if (track.playing) "Pause" else "Play", tone = Tone.MAIN) {
                     player.command(if (track.playing) "pause" else "play")
                 }
-                Action("+30s") { player.command("seek", (track.position + 30).coerceAtMost(track.duration)) }
+                Action("+15s") { player.command("seek", (track.position + 15).coerceAtMost(track.duration)) }
             }
+        }
+        if (track.episode) {
+            Heading("Playback speed · ${track.speed}×")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (rate in listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)) {
+                    Category("$rate×", rate == track.speed) {
+                        if (rate != track.speed) player.command("speed", rate = rate)
+                    }
+                }
+            }
+        }
+        var timerChoices by remember { mutableStateOf(false) }
+        val minutes = player.sleepMinutes
+        Action("Sleep timer · " + if (minutes > 0) "$minutes min left" else "Off", Modifier.fillMaxWidth()) {
+            timerChoices = !timerChoices
+        }
+        if (timerChoices) {
+            Label("Pauses this listening session. Stopping playback or opening the website cancels the timer.", color = muted, size = 13)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (duration in listOf(0, 5, 15, 30, 45, 60)) {
+                    Action(if (duration == 0) "Off" else "$duration min", tone = Tone.PLAIN) {
+                        player.setSleepTimer(duration)
+                        timerChoices = false
+                    }
+                }
+            }
+        }
+        var details by remember(track.id) { mutableStateOf(false) }
+        Action(if (details) "Hide playback details" else "Playback details", Modifier.fillMaxWidth()) { details = !details }
+        if (details) {
+            Label(when {
+                track.buffering -> "Buffering"
+                track.playing -> "Playing"
+                else -> "Paused"
+            }, weight = FontWeight.Bold)
+            if (track.duration > 0) Label("${timestamp(track.position)} of ${timestamp(track.duration)} · ${track.speed}×")
+            if (track.mode.isNotBlank()) Label("Mode · ${track.mode}")
+            if (track.videoWidth > 0 && track.videoHeight > 0) Label("Video · ${track.videoWidth} × ${track.videoHeight}")
         }
         if (track.shuffleLabel.isNotBlank()) Action(track.shuffleLabel, Modifier.fillMaxWidth()) {
             player.command("shuffle")

@@ -157,6 +157,7 @@ class MainActivity : ComponentActivity() {
                             }
                             if (event.context == "player") {
                                 if (visiting) {
+                                    transport?.setSleepTimer(0)
                                     verifyPlayerReturn = true
                                     playerRoot.bringToFront()
                                 } else root.bringToFront()
@@ -382,6 +383,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopPlayer() {
+        transport?.setSleepTimer(0)
         playerUi.close()
         endBrowseGuard()
         restorePaused = false

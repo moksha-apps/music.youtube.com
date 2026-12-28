@@ -23,7 +23,9 @@ internal object Arguments : Codec<JSONObject> {
 data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
                  val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
                  val controls: Set<String>, val mode: String, val tabs: List<String>,
-                 val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String, val image: String) {
+                 val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String, val image: String,
+                 val speed: Float, val videoWidth: Int, val videoHeight: Int) {
+    val episode get() = "rewind" in controls || "forward" in controls
     val pauseOnly get() = ad || id.isBlank()
 }
 
@@ -43,6 +45,30 @@ class Transport(private val context: Context, private val browser: Session,
     private var startCheck: Job? = null
     private var generation = 0
     private var owner: String? = null
+
+    // A catalog move temporarily clears private metadata. Keep the deadline
+    // through that move, cancelling it when the listening session ends.
+    private var timer: Job? = null
+    var sleepMinutes by mutableIntStateOf(0)
+        private set
+
+    fun setSleepTimer(minutes: Int) {
+        timer?.cancel()
+        timer = null
+        sleepMinutes = 0
+        if (minutes !in 1..60 || track?.pauseOnly != false) return
+        val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L
+        timer = scope.launch {
+            while (isActive) {
+                val remaining = deadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0) break
+                sleepMinutes = ((remaining + 59_999L) / 60_000L).toInt()
+                delay(remaining.coerceAtMost(60_000L))
+            }
+            sleepMinutes = 0
+            command("pause")
+        }
+    }
 
     fun clear() {
         generation++
@@ -109,7 +135,8 @@ class Transport(private val context: Context, private val browser: Session,
                                 data.optBoolean("playing"), data.optLong("position"), data.optLong("duration"), data.optBoolean("ad"),
                                 data.optBoolean("buffering"), controls, data.optString("mode"), tabs,
                                 data.optInt("volume", 100).coerceIn(0, 100), data.optBoolean("muted"),
-                                data.optString("repeat"), data.optString("shuffle"), data.optString("image"))
+                                data.optString("repeat"), data.optString("shuffle"), data.optString("image"),
+                                data.optDouble("speed", 1.0).toFloat(), data.optInt("videoWidth"), data.optInt("videoHeight"))
                             if (next != track) update(next, token)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
@@ -121,7 +148,7 @@ class Transport(private val context: Context, private val browser: Session,
     }
 
     fun command(action: String, seconds: Long = 0, percent: Int? = null,
-                tab: String? = null, entry: JSONObject? = null, onAccepted: (() -> Unit)? = null) {
+                tab: String? = null, entry: JSONObject? = null, rate: Float? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             starting?.cancel()
             startCheck?.cancel()
@@ -150,6 +177,7 @@ class Transport(private val context: Context, private val browser: Session,
                 if (browser.accountScope("player") != expected || currentOwner() != expected ||
                     token != generation || track?.id != item.id) return@launch
                 val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
+                if (rate != null) args.put("rate", rate.toDouble())
                 if (percent != null) args.put("percent", percent)
                 if (tab != null) args.put("tab", tab)
                 if (action == "repeat") args.put("label", item.repeatLabel)
@@ -231,7 +259,7 @@ class Transport(private val context: Context, private val browser: Session,
         }
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(actions)
-            .setState(state, next.position * 1000, if (state == PlaybackState.STATE_PLAYING) 1f else 0f,
+            .setState(state, next.position * 1000, if (state == PlaybackState.STATE_PLAYING) next.speed else 0f,
                 SystemClock.elapsedRealtime()).build())
         session.isActive = true
     }

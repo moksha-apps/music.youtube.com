@@ -13,7 +13,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToLong
 
-private fun timestamp(seconds: Long): String {
+internal fun timestamp(seconds: Long): String {
     val minutes = seconds / 60
     val hours = if (minutes >= 60) "${minutes / 60}:" else ""
     val mm = if (minutes >= 60) (minutes % 60).toString().padStart(2, '0') else minutes.toString()

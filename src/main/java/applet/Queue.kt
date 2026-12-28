@@ -84,6 +84,9 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
                     Label("Now playing",color=accent,size=12)
                     Label(song.title,weight=FontWeight.Bold,lines=1)
                 }
+                Tool(if (song.playing) Symbol.Pause else Symbol.Play) {
+                    player.command(if (song.playing) "pause" else "play")
+                }
             }
         }
         if (!fresh && rows.isNotEmpty()) Label("Checking queue…", size = 13, color = muted)

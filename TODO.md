@@ -45,19 +45,19 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 5. Now playing
 
-- [ ] Control playback.
+- [ ] Verify horizontal artwork swipes with available previous and next controls. Swipe down to collapse without restarting playback.
 - [ ] Watch the video.
-- [ ] Listen to a podcast.
+- [ ] Verify podcast speed, time left and 15-second jumps on an episode with seekable duration. Check that advertisements disable these controls.
 - [ ] Reorder or remove songs in the queue.
 - [ ] Tune what plays next.
 - [ ] Save the queue as a playlist.
 - [ ] Clear the queue.
 - [ ] Follow the lyrics and share a line.
 - [ ] Read and write comments.
-- [ ] Set a sleep timer.
+- [ ] Verify the sleep timer expires during playback, persists across catalog navigation and cancels on Stop or website handoff.
 - [ ] Change the quality of this song.
 - [ ] Play on another device.
-- [ ] See playback details.
+- [ ] Compare playback details with observed speed, buffering, duration and video dimensions.
 - [ ] Deal with interrupted playback.
 
 ## 6. Artists and releases
@@ -98,7 +98,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Check that the Search tab shows recent queries and browse shortcuts before keyboard focus. Verify local suggestions and result section filters.
 - [ ] Offer radio-style mixes, Play all, pinned listening shortcuts and song credits from the appropriate rows.
 - [ ] Show ad position, sponsor and the available skip action.
-- [ ] Keep transport in place while browsing related music, lyrics, discussion and the queue.
+- [ ] ⚠️ Check Play and Pause in Up next. Other available tabs open the website player and still need native panes.
 - [ ] Protect the names and ordering of automatic playlists.
 - [ ] Offer downloads only for eligible Premium content or owned uploads when supported.
 - [ ] Explain when a change also affects YouTube.

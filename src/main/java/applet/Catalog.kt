@@ -507,6 +507,7 @@ class PlayerUi {
                 decorFitsSystemWindows = false)) {
             Themed(Classic) {
                 PlayingScreen(artwork, active, notice, { expanded = false }, { queueOpen = true }, { options = true },
+                    { tab -> transport.command("tab", tab = tab, onAccepted = { expanded = false; expand() }) },
                     { transport.command(it) },
                     { if (transport.track?.id == active.id) transport.command("seek", it) })
             }
@@ -526,9 +527,7 @@ class PlayerUi {
                 Label("Checking playback…", color = muted)
                 if (notice.isNotBlank()) Action("Open website player", tone = Tone.PLAIN, action = expand)
             }
-            if (active?.ad != true) {
-                Tool(Symbol.Pause) { transport?.command("pause") }
-            }
+            Tool(Symbol.Pause) { transport?.command("pause") }
             Action("Stop", tone = Tone.PLAIN, action = cancelStart)
         }
     }

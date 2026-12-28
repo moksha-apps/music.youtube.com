@@ -396,6 +396,13 @@ startAgent(definePageModule({
           if (tab.getAttribute('aria-selected') !== 'true') tab.click();
           break;
         }
+        case 'speed': {
+          if (![0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].includes(args.rate)) return false;
+          const buttons = available(doc);
+          if (!buttons.has('rewind') && !buttons.has('forward')) return false;
+          media.playbackRate = args.rate;
+          return media.playbackRate === args.rate;
+        }
         case 'seek':
           if (!Number.isFinite(args.seconds) || !Number.isFinite(media.duration)) return false;
           media.currentTime = Math.max(0, Math.min(media.duration, args.seconds));
@@ -478,6 +485,9 @@ startAgent(definePageModule({
         repeat: buttons.get('repeat')?.getAttribute('aria-label') ?? '',
         shuffle: buttons.get('shuffle')?.getAttribute('aria-label') ?? '',
         tabs: Array.from(playerTabs(doc).keys()), volume: Math.round(media.volume * 100), muted: media.muted,
+        speed: media.playbackRate,
+        videoWidth: media instanceof HTMLVideoElement ? media.videoWidth : 0,
+        videoHeight: media instanceof HTMLVideoElement ? media.videoHeight : 0,
         buffering: !media.paused && media.readyState < 3, id, title: clean(bar?.querySelector('.title')), artist: clean(bar?.querySelector('.byline')),
         playing: !media.paused && !media.ended, position: Math.floor(media.currentTime || 0),
         duration: Number.isFinite(media.duration) ? Math.floor(media.duration) : 0, ad: !!doc.querySelector('.ad-showing') };
@@ -492,7 +502,7 @@ startAgent(definePageModule({
       const second = Math.floor((event.target as HTMLMediaElement).currentTime);
       if (lastTick !== second) { lastTick = second; state(); }
     }, true);
-    for (const event of ['volumechange','waiting','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
+    for (const event of ['volumechange','ratechange','waiting','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
     let timer = 0;
     let last = '';
     const schedule = () => {
