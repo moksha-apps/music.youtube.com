@@ -51,12 +51,12 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Verify podcast speed, time left and 15-second jumps on an episode with seekable duration. Check that advertisements disable these controls.
 - [ ] Check reorder and removal in the visible website queue, including identical songs. Native controls currently play an entry or open its menu.
 - [ ] Verify the queue source, selected filter and autoplay when visible in Up next. Change tuning and autoplay in the website player.
-- [ ] Verify saving a queue in the site player and confirm the playlist contains the selected occurrences.
+- [ ] Verify the Save queue handoff opens a dialog for the selected queue and leaves submission on the website. Check stale entries and missing controls.
 - [ ] Clear the queue.
 - [ ] Verify active lyric highlighting, scroll to stop following, resume and share a line without sending. Static lyrics have no time data.
 - [ ] ⚠️ Check reading comments in the native player. Verify sorting, writing and replies on the visible site using synthetic content.
 - [ ] Verify the sleep timer expires during playback, persists across catalog navigation and cancels on Stop or website handoff.
-- [ ] Check quality and captions through the site player. Do not infer bitrate from video dimensions.
+- [ ] Check the video settings and current item menus. Verify quality and captions through the site player without inferring bitrate from dimensions.
 - [ ] Play on another device.
 - [ ] Compare playback details with observed speed, buffering, duration and video dimensions.
 - [ ] Deal with interrupted playback.
@@ -77,7 +77,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Remove or move one song.
 - [ ] Verify title sorting and search within the loaded playlist page. Exclude suggestions from search and leave the saved order intact.
 - [ ] Work on a playlist together.
-- [ ] Act on a whole playlist.
+- [ ] Verify the playlist header menu opens separately from a track menu. Check automatic playlists and the fallback when no menu is visible.
 - [ ] Delete a playlist.
 - [ ] ⚠️ Verify entitlement and offline playback for Premium content and owned uploads. The applet has no verified offline store.
 

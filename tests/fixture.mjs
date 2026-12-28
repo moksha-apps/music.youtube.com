@@ -24,7 +24,7 @@ export function makeAdapter(source = readFileSync(new URL('../page.ts', import.m
       querySelectorAll(selector) {
         if (selector === 'ytmusic-player-page [role="tab"]') return this.tabs ?? [];
         if (selector.startsWith('ytmusic-chip-cloud-renderer')) return this.chips ?? [];
-        if (selector.startsWith('ytmusic-responsive-header-renderer')) return this.headers ?? [];
+        if (selector.startsWith('ytmusic-responsive-header-renderer,')) return this.headers ?? [];
         if (selector.startsWith('ytmusic-responsive-list-item-renderer')) return rows;
         if (selector === 'ytmusic-menu-renderer button') return rows.flatMap(item => item.buttons);
         if (selector === 'audio,video') return this.media ? [this.media] : [];

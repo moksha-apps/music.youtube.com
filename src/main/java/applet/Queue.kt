@@ -64,6 +64,10 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { rows = emptyList(); summary = null; empty = false }
     }
+    LaunchedEffect(session, id) {
+        val current = player.track
+        if (current?.id == id && "Up next" in current.tabs) player.command("tab", tab = "Up next")
+    }
     // Only inspect queue rows while this item’s sheet is visible.
     LaunchedEffect(session, id, requested) {
         val args = JSONObject().put("action", "refreshQueue").put("id", id).put("page", requested)
@@ -174,6 +178,12 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
                         player.command("queueMenu", entry = row, onAccepted = openPlayer)
                     }
                 }
+            }
+        }
+        val save = summary?.optString("save").orEmpty()
+        if (fresh && first != null && save.isNotBlank()) {
+            Action("Save queue to playlist on website", Modifier.fillMaxWidth()) {
+                player.command("saveQueueMenu", entry = first, menu = save, onAccepted = openPlayer)
             }
         }
         if (player.error.isNotBlank()) Label(player.error, color = accent)

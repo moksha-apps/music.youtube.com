@@ -471,7 +471,8 @@ class CatalogMemory {
                     CatalogActions(item, play)
                     val share = shareAddress(path)
                     if (share != null && activity != null) ShareLink(session, canShare, share, activity)
-                    Action(if (path.startsWith("/playlist?")) "Playlist options on site" else "More on the website",
+                    if (item.has("menu")) SiteMenu(item, session, canShare, visit, playing)
+                    Action(if (path.startsWith("/playlist?")) "Open playlist on website" else "More on the website",
                         Modifier.fillMaxWidth().padding(bottom = 12.dp), action = visit)
                     return@itemsIndexed
                 }
@@ -646,7 +647,12 @@ class PlayerUi {
     if (playing) Label("Opening the website stops playback.", color = muted, size = 13)
     val label = dialog?.optString("label")
     if (dialog != null) Label("Review privacy and collaboration before saving.", size = 13, color = muted)
-    Action(if (label == null) "Open item menu on website" else "$label on website", Modifier.fillMaxWidth(), enabled = !busy) {
+    val actionLabel = when {
+        label != null -> "$label on website"
+        item.optString("path") == item.optString("route") -> "Playlist options on website"
+        else -> "Open item menu on website"
+    }
+    Action(actionLabel, Modifier.fillMaxWidth(), enabled = !busy) {
         busy = true
         scope.launch {
             try {

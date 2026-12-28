@@ -146,6 +146,14 @@ function homeFilters(doc: Document) {
 // The site owns all playlist edits, including the privacy and collaboration
 // controls. Only open a live dialog launcher, never a form or submit button.
 const dialogLaunchers = new WeakMap<Element, string>();
+function playlistMenu(doc: Document) {
+  if (location.pathname !== '/playlist') return;
+  const ids = new URLSearchParams(location.search).getAll('list');
+  if (ids.length !== 1 || !/^[A-Za-z0-9_-]{2,110}$/.test(ids[0])) return;
+  return menuLauncher(doc, 'ytmusic-responsive-header-renderer ytmusic-menu-renderer button',
+    /^(?:action menu|more actions|playlist options|more options)$/i);
+}
+
 function playlistDialog(doc: Document) {
   const create = location.pathname === '/library/playlists';
   if (!create) {
@@ -277,6 +285,7 @@ function catalog(doc: Document) {
     const image = header.querySelector('img')?.src ?? '';
     const description = header.querySelector<HTMLElement>('.description, #description, ytmusic-description-shelf-renderer');
     rows.push({key: 'detail', value: {title: heading, subtitle, path: route, route, section: '', documentKey,
+      menu: playlistMenu(doc)?.token,
       description: description && visibleControl(description) ? description.innerText.trim().slice(0, 1600) : '',
       actions: playbackLinks(header), image: image.startsWith('https://') ? image : ''}});
   }
@@ -555,6 +564,46 @@ function advertisement(root: Element) {
   return { button, info: {sponsor, sequence, countdown, token} };
 }
 
+// Only hand off to a visible menu or dialog. Saving a queue and changing
+// playback preferences are separate gestures on the website.
+type Launcher = {button: HTMLButtonElement; token: string};
+function menuLauncher(root: ParentNode, selector: string, label: RegExp): Launcher | undefined {
+  const matches = Array.from(root.querySelectorAll<HTMLButtonElement>(selector)).filter(button =>
+    !button.form && !button.disabled && button.getAttribute('type') !== 'submit' &&
+    !button.closest('form,[aria-hidden=true],[inert],a[href],ytmusic-player-queue-item') &&
+    visibleControl(button) && label.test((button.getAttribute('aria-label') || clean(button)).trim()));
+  if (matches.length !== 1) return;
+  const button = matches[0];
+  const token = dialogLaunchers.get(button) ?? crypto.randomUUID();
+  dialogLaunchers.set(button, token);
+  return {button, token};
+}
+
+function openMenu(launcher: Launcher | undefined, token: unknown) {
+  if (!launcher || launcher.token !== token) return false;
+  const {button} = launcher;
+  dialogLaunchers.delete(button);
+  if (button.getAttribute('aria-expanded') !== 'true') button.click();
+  return true;
+}
+
+function videoMenu(doc: Document, media: HTMLMediaElement) {
+  const player = media.closest?.('ytmusic-player');
+  if (!player || !doc.contains(player)) return;
+  return menuLauncher(player, 'button.ytp-settings-button', /^(?:settings|player settings|quality)$/i);
+}
+
+function songMenu(doc: Document) {
+  return menuLauncher(doc, 'ytmusic-player-bar ytmusic-menu-renderer button',
+    /^(?:action menu|more actions|more options)$/i);
+}
+
+function saveQueueMenu(panel: Element) {
+  return menuLauncher(panel,
+    'ytmusic-queue-header-renderer button[aria-haspopup="dialog"], ytmusic-queue-header-renderer button[aria-haspopup="menu"]',
+    /^save(?: queue)? (?:as|to) (?:a )?playlist$/i);
+}
+
 function queueSummary(doc: Document) {
   const panel = selectedPanel(doc, 'Up next');
   if (!panel) return;
@@ -567,7 +616,7 @@ function queueSummary(doc: Document) {
   const autoplay = unique('[role="switch"][aria-label="Autoplay"], [role="checkbox"][aria-label="Autoplay"]')?.getAttribute('aria-checked');
   const tuning = clean(unique('ytmusic-chip-cloud-chip-renderer[selected], yt-chip-cloud-chip-renderer[selected]'));
   const message = clean(unique('ytmusic-message-renderer, .empty-queue'));
-  return {source, tuning, autoplay: autoplay === 'true' || autoplay === 'false' ? autoplay : '',
+  return {source, tuning, save: saveQueueMenu(panel)?.token, autoplay: autoplay === 'true' || autoplay === 'false' ? autoplay : '',
     empty: /^(?:no items in (?:the |your )?queue|(?:your )?queue is empty)[.!]?$/i.test(message)};
 }
 
@@ -685,6 +734,10 @@ startAgent(definePageModule({
       const owner = principal();
       if (!owner || args.document !== documentKey || args.route !== route || batchScope !== owner + ':' + route ||
           typeof args.token !== 'string' || !args.token) return false;
+      if (args.path === route && location.pathname === '/playlist') {
+        const launcher = playlistMenu(doc);
+        return openMenu(launcher, args.token);
+      }
       for (const button of doc.querySelectorAll<HTMLButtonElement>(menuSelector)) {
         if (menuButtons.get(button) !== args.token || !visibleControl(button)) continue;
         const item = button.closest(itemSelector);
@@ -765,6 +818,17 @@ startAgent(definePageModule({
         case 'play': {
           if (!media.paused) return true;
           return playMedia(doc, media, id);
+        }
+        case 'videoMenu':
+          return !doc.hidden && openMenu(videoMenu(doc, media), args.menu);
+        case 'songMenu':
+          return !doc.hidden && openMenu(songMenu(doc), args.menu);
+        case 'saveQueueMenu': {
+          const panel = selectedPanel(doc, 'Up next');
+          if (!panel || doc.hidden || !Number.isSafeInteger(args.index) || args.index < 0) return false;
+          const item = doc.querySelectorAll('ytmusic-player-queue-item')[args.index];
+          if (!item || !entries.has(item) || queueEntry(item, args.index).token !== args.token) return false;
+          return openMenu(saveQueueMenu(panel), args.menu);
         }
         case 'refreshQueue':
           if (!Number.isSafeInteger(args.page) || args.page < -1) return false;
@@ -917,6 +981,7 @@ startAgent(definePageModule({
       }
       lastCover = image;
       const info = { controls: Array.from(buttons.keys()), mode,
+        videoMenu: videoMenu(doc, media)?.token, songMenu: songMenu(doc)?.token,
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
         repeat: buttons.get('repeat')?.getAttribute('aria-label') ?? '',
         shuffle: buttons.get('shuffle')?.getAttribute('aria-label') ?? '',
@@ -933,12 +998,15 @@ startAgent(definePageModule({
         lastState = next;
       }
     };
+    doc.addEventListener('error', event => {
+      if (event.target === doc.querySelector('video,audio')) state();
+    }, true);
     let lastTick = -1;
     doc.addEventListener('timeupdate', event => {
       const second = Math.floor((event.target as HTMLMediaElement).currentTime);
       if (lastTick !== second) { lastTick = second; state(); }
     }, true);
-    for (const event of ['volumechange','ratechange','waiting','stalled','error','emptied','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
+    for (const event of ['volumechange','ratechange','waiting','stalled','emptied','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
     let timer = 0;
     let last = '';
     const schedule = () => {

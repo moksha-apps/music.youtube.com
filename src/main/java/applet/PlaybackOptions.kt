@@ -89,6 +89,12 @@ fun PlaybackOptions(track: Track, player: Transport, close: () -> Unit, openPlay
         if (track.repeatLabel.isNotBlank()) Action(track.repeatLabel, Modifier.fillMaxWidth()) {
             player.command("repeat")
         }
+        if (track.videoMenu.isNotBlank()) Action("Quality and captions on website", Modifier.fillMaxWidth()) {
+            player.command("videoMenu", menu = track.videoMenu, onAccepted = openPlayer)
+        }
+        if (track.songMenu.isNotBlank()) Action("Item menu on website", Modifier.fillMaxWidth()) {
+            player.command("songMenu", menu = track.songMenu, onAccepted = openPlayer)
+        }
         if (track.tabs.isNotEmpty()) {
             Label("On the YouTube Music website", size = 14, color = muted)
             track.tabs.forEach { tab ->

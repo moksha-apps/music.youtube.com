@@ -561,7 +561,7 @@ test('buffering preserves control state, while media errors retire the queue and
   assert.equal(current().buffering, true);
   assert.equal(current().playing, true);
   media.error = { code:2, message:'Do not publish a provider error' };
-  page.events.get('error')();
+  page.events.get('error')({target:media});
   assert.equal(current().failed, true);
   assert.equal(current().controls, undefined);
   assert.equal(current().title, undefined);
@@ -577,4 +577,87 @@ test('buffering preserves control state, while media errors retire the queue and
   page.events.get('canplay')();
   assert.equal(current().failed, undefined);
   assert.equal(current().playing, false);
+});
+
+function menuButton(textContent) {
+  return {
+    textContent, clicks:0, getClientRects:() => [1], closest:() => null,
+    getAttribute:() => null, click() { this.clicks++; },
+  };
+}
+
+test('video and song menus refuse replacement buttons, ads, other tracks and duplicate gestures', async () => {
+  const page = await fixture(playerPath);
+  const settings = menuButton('Settings'), song = menuButton('More actions');
+  let buttons = [settings];
+  const player = {querySelectorAll: () => buttons};
+  page.doc.media = {paused:true, closest:() => player};
+  page.doc.contains = target => target === player;
+  const all = page.doc.querySelectorAll.bind(page.doc);
+  page.doc.querySelectorAll = name => name.startsWith('ytmusic-player-bar ytmusic-menu') ? [song] : all(name);
+  const state = () => {
+    page.events.get('playing')();
+    return page.publications.get('playback')[0].value;
+  };
+  const initial = state();
+  const open = (action, menu, id = track) => page.act('transport', {action, id, menu});
+  assert.ok(initial.videoMenu && initial.songMenu);
+  assert.equal(await open('songMenu', initial.songMenu, 'KJIHGFEDCBA'), false);
+  assert.equal(await open('songMenu', initial.songMenu), true);
+  assert.equal(await open('songMenu', initial.songMenu), false);
+  buttons = [menuButton('Settings')];
+  assert.equal(await open('videoMenu', initial.videoMenu), false);
+  buttons.push(settings);
+  assert.equal(state().videoMenu, undefined);
+  buttons = [settings];
+  const target = state().videoMenu;
+  page.doc.ad = true;
+  assert.equal(await open('videoMenu', target), false);
+  page.doc.ad = null;
+  assert.equal(await open('videoMenu', target), true);
+  assert.equal(settings.clicks, 1);
+  assert.equal(song.clicks, 1);
+});
+
+test('save queue opens a single playlist dialog only for the current queue and never submits', async () => {
+  const page = await fixture(playerPath);
+  const items = [queueRow()];
+  const refresh = queueFixture(page, items);
+  const {panel} = panelDocument(page, 'Up next', []);
+  const save = menuButton('Save queue to playlist');
+  panel.querySelectorAll = selector => selector.includes('aria-haspopup') ? [save] : [];
+  const first = (await refresh())[0].value;
+  const open = row => page.act('transport', {...row, action:'saveQueueMenu', menu:row.summary.save});
+  assert.ok(first.summary.save);
+  items[0] = queueRow();
+  assert.equal(await open(first), false);
+  const fresh = (await refresh())[0].value;
+  save.form = {};
+  assert.equal(await open(fresh), false);
+  save.form = null;
+  save.textContent = 'Save';
+  assert.equal(await open(fresh), false);
+  save.textContent = 'Save queue to playlist';
+  assert.equal(await open(fresh), true);
+  assert.equal(await open(fresh), false);
+  assert.equal(save.clicks, 1);
+});
+
+test('playlist options stay distinct from the first track menu', async () => {
+  const item = row('Example');
+  const page = await fixture('/playlist?list=PL1234567890', [item]);
+  const title = {textContent:'Playlist'};
+  const header = {getClientRects:() => [1], closest:() => null,
+    querySelector: name => name.startsWith('h1') ? title : null, querySelectorAll: () => []};
+  const button = menuButton('Action menu');
+  const all = page.doc.querySelectorAll.bind(page.doc);
+  page.doc.headers = [header];
+  page.doc.querySelectorAll = selector => selector.startsWith('ytmusic-responsive-header-renderer ytmusic-menu') ?
+    [button] : all(selector);
+  const [detail, entry] = page.refresh();
+  const open = token => page.act('openRowMenu', {...detail.value, document:page.documentKey, token});
+  assert.equal(await open(entry.value.menu), false);
+  assert.equal(await open(detail.value.menu), true);
+  assert.equal(button.clicks, 1);
+  assert.equal(item.clicks, 0);
 });

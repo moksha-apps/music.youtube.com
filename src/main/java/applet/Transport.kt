@@ -26,7 +26,8 @@ data class Track(val id: String, val title: String, val artist: String, val play
                  val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
                  val controls: Set<String>, val mode: String, val tabs: List<String>,
                  val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String, val image: String,
-                 val speed: Float, val videoWidth: Int, val videoHeight: Int, val promo: Advertisement?, val failed: Boolean) {
+                 val speed: Float, val videoWidth: Int, val videoHeight: Int, val promo: Advertisement?, val failed: Boolean,
+                 val videoMenu: String, val songMenu: String) {
     val episode get() = "rewind" in controls || "forward" in controls
     val pauseOnly get() = failed || ad || id.isBlank()
 }
@@ -143,7 +144,7 @@ class Transport(private val context: Context, private val browser: Session,
                                 data.optJSONObject("promo")?.let { promo ->
                                     Advertisement(promo.optString("sponsor"), promo.optString("sequence"),
                                         promo.optString("countdown"), promo.optString("token"))
-                                }, data.optBoolean("failed"))
+                                }, data.optBoolean("failed"), data.optString("videoMenu"), data.optString("songMenu"))
                             if (next != track) update(next, token)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
@@ -164,7 +165,7 @@ class Transport(private val context: Context, private val browser: Session,
     }
 
     fun command(action: String, seconds: Long = 0, percent: Int? = null,
-                tab: String? = null, entry: JSONObject? = null, rate: Float? = null, onAccepted: (() -> Unit)? = null) {
+                tab: String? = null, entry: JSONObject? = null, rate: Float? = null, menu: String? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             cancelStart()
             starting?.cancel()
@@ -205,6 +206,7 @@ class Transport(private val context: Context, private val browser: Session,
                 if (rate != null) args.put("rate", rate.toDouble())
                 if (percent != null) args.put("percent", percent)
                 if (tab != null) args.put("tab", tab)
+                if (menu != null) args.put("menu", menu)
                 if (action == "repeat") args.put("label", item.repeatLabel)
                 if (action == "shuffle") args.put("label", item.shuffleLabel)
                 if (entry != null) {
