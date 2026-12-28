@@ -4,6 +4,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 1. Listeners and channels
 
+- [x] ✅ The signed-out welcome clips the orbit banner to its own bounds. Settings sits above the scrollable account and appearance controls. Sign in and guest listening share the fixed footer.
+- [ ] Check the banner edge, both footer buttons and scrolling to Classic dark at large font sizes on a phone.
 - [ ] Sign in for the first time.
 - [x] ✅ A signed-out guest search on Samsung opened website results with the query intact.
 - [ ] Check guest discovery, website return and account switching. Native playback requires matching signed-in owners.
@@ -40,6 +42,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 4. Finding music
 
+- [x] ✅ Guest discovery and recent searches expose button roles. Forget remains a separate action.
+- [ ] Check TalkBack focus order, search and Forget on a phone.
 - [ ] Search for music.
 - [ ] ⚠️ Check the Library and Uploads search tabs when YouTube Music supplies matching links. The local library filter covers one page at a time. Verify it follows collection and page changes.
 - [ ] Verify Android speech recognition, cancellation and unavailable recognition. Confirm the result appears for review after renewed profile proof.
@@ -88,7 +92,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [x] ✅ On Samsung, selecting GeckoView in Moksha Settings reopened the activity with GeckoView selected. Switching back restored WebView.
 - [ ] Check unavailable-engine fallback and authenticated website return in both browsers.
 - [x] ✅ The signed-out applet defaults to Moksha theme. Classic dark remained selected after a full relaunch.
-- [ ] Verify theme changes during active playback and return to Moksha theme.
+- [x] ✅ Moksha and Classic dark use Zen Maru Gothic for text and IBM Plex Mono for counts and times. Both font licenses ship in the APK. The expanded player keeps its dark palette in both themes.
+- [ ] Check mixed scripts, large text and contrast on a phone. Switch themes during playback and return to Moksha theme.
 
 - [ ] Check Android alarms, timers, notifications, sound and storage, including missing handlers. Verify Settings and the account menu open the right website surface and return under fresh proof.
 - [ ] Change the default audio quality.

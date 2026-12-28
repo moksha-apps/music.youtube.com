@@ -152,7 +152,7 @@ fun Eyebrow(text: String, modifier: Modifier = Modifier, color: Color = accent) 
  *  page at a clean edge. Purely decorative — it carries no logo or wordmark. */
 @Composable
 fun Banner(modifier: Modifier = Modifier) {
-    Canvas(modifier.fillMaxWidth()) {
+    Canvas(modifier.fillMaxWidth().clipToBounds()) {
         val h = size.height
         val center = Offset(size.width * .544f, h * .573f)
         // A warm wash, light peach settling into orange, full-bleed to every edge.
