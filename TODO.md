@@ -15,7 +15,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 - [ ] Play something from Home.
 - [ ] Verify pull to refresh, cancelling a short pull and Back during a reload.
-- [ ] Browse by mood.
+- [ ] Verify the site’s Home filters and mood directory. Check a changed button, selection, repeated tap and return from a mood.
 - [ ] Listen to a mix.
 - [ ] Line up a song.
 - [ ] Like or dislike a song.
@@ -30,7 +30,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 3. Discovery and episodes
 
 - [ ] See what's new.
-- [ ] Check the charts for a country.
+- [ ] Check chart ranks and the country selector on the visible website.
 - [ ] Explore a mood or genre.
 - [ ] Find and play a podcast episode.
 - [ ] Save an episode for later.
@@ -62,7 +62,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 6. Artists and releases
 
-- [ ] Explore an artist.
+- [ ] Verify the artist description, site-supplied Play, Mix or Shuffle links and numbered release rows. Check missing actions and an alternate version.
 - [ ] Subscribe to an artist, or hide one.
 - [ ] Save or act on an album.
 - [ ] Look at a profile.
@@ -98,7 +98,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## Interaction details
 
 - [ ] Check that the Search tab shows recent queries and browse shortcuts before keyboard focus. Verify local suggestions and result section filters.
-- [ ] Offer radio-style mixes, Play all, pinned listening shortcuts and song credits from the appropriate rows.
+- [ ] Verify shelf Play all and Mix using the supplied watch and playlist destination. Check pinning and credits in the selected item menu on the site.
 - [ ] Show ad position, sponsor and the available skip action.
 - [ ] Check fixed transport in Up next, Lyrics, Comments, Details and Related. Verify the visible website fallback if the active tab has no identifiable panel.
 - [ ] Protect the names and ordering of automatic playlists.

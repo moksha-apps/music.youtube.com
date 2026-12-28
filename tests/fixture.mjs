@@ -23,6 +23,8 @@ export function makeAdapter(source = readFileSync(new URL('../page.ts', import.m
       },
       querySelectorAll(selector) {
         if (selector === 'ytmusic-player-page [role="tab"]') return this.tabs ?? [];
+        if (selector.startsWith('ytmusic-chip-cloud-renderer')) return this.chips ?? [];
+        if (selector.startsWith('ytmusic-responsive-header-renderer')) return this.headers ?? [];
         if (selector.startsWith('ytmusic-responsive-list-item-renderer')) return rows;
         if (selector === 'ytmusic-menu-renderer button') return rows.flatMap(item => item.buttons);
         if (selector === 'audio,video') return this.media ? [this.media] : [];
@@ -37,7 +39,7 @@ export function makeAdapter(source = readFileSync(new URL('../page.ts', import.m
       setTimeout(callback) { pending.push(callback); return pending.length; },
     };
     const context = {
-      crypto, URL, URLSearchParams, TextEncoder, window, location, document:doc, HTMLVideoElement: class {},
+      crypto, URL, URLSearchParams, TextEncoder, window, location, document:doc, HTMLVideoElement: class {}, HTMLAnchorElement: class {},
       getComputedStyle: item => ({ visibility: item.hidden ? 'hidden' : 'visible' }),
       definePageModule: options => options, startAgent: options => { module = options; },
       value: read => read, feed: options => options,

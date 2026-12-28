@@ -40,7 +40,14 @@ function pause(doc: Document) {
 }
 
 type Credit = { title: string; path: string };
-type Row = { key: string, value: { menu?: string; credits?: Credit[]; batch?: number, more?: boolean, continuation?: boolean, title: string, subtitle: string, path: string, image: string, section: string, route: string, documentKey: string } };
+type Row = {
+  key: string;
+  value: {
+    filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string;
+    credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean;
+    title: string; subtitle: string; path: string; image: string; section: string; route: string; documentKey: string;
+  };
+};
 const clean = (n?: Element | null) => n?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 150) ?? '';
 
 const menuButtons = new WeakMap<Element, string>();
@@ -62,6 +69,46 @@ function menuFor(item: Element) {
   const token = menuButtons.get(button) ?? crypto.randomUUID();
   menuButtons.set(button, token);
   return token;
+}
+
+type Filter = { title: string; token: string; selected: boolean };
+const homeChips = 'ytmusic-chip-cloud-renderer ytmusic-chip-cloud-chip-renderer, ytmusic-chip-cloud-renderer yt-chip-cloud-chip-renderer';
+const filters = new WeakMap<HTMLElement, string>();
+
+function homeFilters(doc: Document) {
+  const list: Filter[] = [];
+  for (const chip of doc.querySelectorAll<HTMLElement>(homeChips)) {
+    if (!visibleControl(chip) || chip.closest('ytmusic-player-page,ytmusic-player-bar,[inert],[aria-hidden=true]')) continue;
+    const button = chip.querySelector<HTMLElement>('button,[role="button"],a') ?? chip;
+    const title = clean(button);
+    if (!visibleControl(button) || !title || title.length > 48) continue;
+    if (button instanceof HTMLAnchorElement && button.hasAttribute('href') && button.origin !== origin) continue;
+    const token = filters.get(button) ?? crypto.randomUUID();
+    filters.set(button, token);
+    const selected = chip.hasAttribute('selected') || button.getAttribute('aria-pressed') === 'true' ||
+      button.getAttribute('aria-selected') === 'true';
+    list.push({title, token, selected});
+    if (list.length === 24) break;
+  }
+  return list;
+}
+
+function playbackLinks(root: Element) {
+  const links: Credit[] = [];
+  const names = new Set<string>();
+  for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')) {
+    if (link.origin !== origin || link.username || link.password || link.pathname !== '/watch' ||
+        !visibleControl(link) || link.closest('[aria-hidden=true],[inert]')) continue;
+    const url = new URL(link.href);
+    const id = url.searchParams.get('v');
+    if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || url.searchParams.getAll('v').length !== 1) continue;
+    const label = (link.getAttribute('aria-label') || clean(link)).trim();
+    if (!/^(?:play all|play|shuffle|shuffle play|mix|start mix|radio)$/i.test(label) || names.has(label.toLowerCase())) continue;
+    names.add(label.toLowerCase());
+    links.push({title: label, path: url.pathname + url.search});
+    if (links.length === 4) break;
+  }
+  return links;
 }
 
 const moodButtons = new WeakMap<HTMLButtonElement, string>();
@@ -137,15 +184,17 @@ function catalog(doc: Document) {
   }
   const seen = new Map<string, number>();
   let skip = batch * batchSize;
-  const header = Array.from(doc.querySelectorAll('ytmusic-responsive-header-renderer'))
+  const header = Array.from(doc.querySelectorAll('ytmusic-responsive-header-renderer, ytmusic-immersive-header-renderer, ytmusic-visual-header-renderer'))
     .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page'));
-  const heading = clean(header?.querySelector('h1'));
+  const heading = clean(header?.querySelector('h1, .title'));
   if (!batch && header && heading && ['/playlist', '/browse/', '/channel/', '/podcast/', '/@'].some(prefix => location.pathname.startsWith(prefix))) {
-    const subtitle = ['.subtitle-wrapper', '.second-subtitle-container'].map(selector => clean(header.querySelector(selector)))
+    const subtitle = ['.subtitle-wrapper, .subtitle', '.second-subtitle-container, .subscriber-count'].map(selector => clean(header.querySelector(selector)))
       .filter(Boolean).join(' · ');
     const image = header.querySelector('img')?.src ?? '';
+    const description = header.querySelector<HTMLElement>('.description, #description, ytmusic-description-shelf-renderer');
     rows.push({key: 'detail', value: {title: heading, subtitle, path: route, route, section: '', documentKey,
-      image: image.startsWith('https://') ? image : ''}});
+      description: description && visibleControl(description) ? description.innerText.trim().slice(0, 1600) : '',
+      actions: playbackLinks(header), image: image.startsWith('https://') ? image : ''}});
   }
   const episode = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(location.pathname)?.[1];
   if (!batch && episode) {
@@ -164,6 +213,7 @@ function catalog(doc: Document) {
   const fixed = rows.length;
   // Several visible cards share the same heading. Cache only for this read.
   const headings = new Map<Element, string>();
+  const offered = new Set<Element>();
   function headingOf(shelf: Element | null) {
     if (!shelf) return '';
     let text = headings.get(shelf);
@@ -178,7 +228,7 @@ function catalog(doc: Document) {
     if (!item.getClientRects().length || item.closest('[hidden],ytmusic-player-page,ytmusic-player-queue')) continue;
     const link = itemLink(item);
     const title = clean(item.querySelector('.title')) || clean(link) || clean(item);
-    if (route === '/moods_and_genres' && title && item.matches('ytmusic-navigation-button-renderer')) {
+    if (location.pathname === '/moods_and_genres' && title && item.matches('ytmusic-navigation-button-renderer')) {
       const button = item.querySelector('button');
       if (!button || button.disabled || !button.getClientRects().length) continue;
       if (skip > 0) { skip--; continue; }
@@ -197,9 +247,17 @@ function catalog(doc: Document) {
     const section = location.pathname === '/playlist'
       ? item.closest('ytmusic-playlist-shelf-renderer') ? 'In this playlist' : 'More from YouTube Music'
       : headingOf(shelf);
+    let actions: Credit[] | undefined;
+    if (shelf && !offered.has(shelf)) {
+      offered.add(shelf);
+      const controls = shelf.querySelector('ytmusic-carousel-shelf-basic-header-renderer, #header, .header');
+      if (controls) actions = playbackLinks(controls);
+    }
+    const number = location.pathname === '/charts' || location.pathname.startsWith('/browse/') || location.pathname === '/playlist'
+      ? clean(item.querySelector('.index, .rank, .track-number')) : '';
     const occurrence = seen.get(key) ?? 0;
     seen.set(key, occurrence + 1);
-    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, menu: menuFor(item), image } });
+    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, actions, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), image } });
   }
   if (!rows.length && !batch) {
     const marker = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer'))
@@ -222,6 +280,7 @@ function catalog(doc: Document) {
     return catalog(doc);
   }
   if (rows.length) {
+    if (location.pathname === '/' && !batch) rows[0].value.filters = homeFilters(doc);
     const more = rows.length > batchSize + fixed;
     if (more) rows.pop();
     Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc)});
@@ -451,7 +510,23 @@ startAgent(definePageModule({
       return true;
     },
     mood: (args, doc) => {
-      if (!principal() || args.document !== documentKey || location.pathname !== '/moods_and_genres') return false;
+      const owner = principal();
+      const route = location.pathname + location.search;
+      if (!owner || args.document !== documentKey || batchScope !== owner + ':' + route) return false;
+      if (location.pathname === '/') {
+        for (const chip of doc.querySelectorAll<HTMLElement>(homeChips)) {
+          const button = chip.querySelector<HTMLElement>('button,[role="button"],a') ?? chip;
+          if (filters.get(button) !== args.token || !args.token || clean(button) !== args.title ||
+              !visibleControl(button) || !visibleControl(chip) ||
+              chip.closest('ytmusic-player-page,ytmusic-player-bar,[inert],[aria-hidden=true]')) continue;
+          if (button instanceof HTMLAnchorElement && button.hasAttribute('href') && button.origin !== origin) return false;
+          button.click();
+          scheduleCatalog();
+          return true;
+        }
+        return false;
+      }
+      if (location.pathname !== '/moods_and_genres') return false;
       for (const button of doc.querySelectorAll<HTMLButtonElement>('ytmusic-navigation-button-renderer button')) {
         if (moodButtons.get(button) !== args.token || !button.getClientRects().length || button.disabled ||
             button.closest('[hidden],[aria-disabled=true]') || clean(button) !== args.title) continue;

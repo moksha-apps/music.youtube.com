@@ -264,6 +264,17 @@ class CatalogMemory {
             PlayerStrip(artwork, session, transport, problem, starting, playing, playerUi, cancelStart, expand, play)
             return@Column
         }
+        if (path == "/") first?.optJSONArray("filters")?.let { chips ->
+            if (chips.length() > 0) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Gutter),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (index in 0 until chips.length()) {
+                    val chip = chips.getJSONObject(index)
+                    val name = chip.getString("title")
+                    Category(name, chip.optBoolean("selected")) { mood(chip.getString("token"), name) }
+                }
+            }
+        }
+        if (path == "/charts") Action("Choose country on website", Modifier.fillMaxWidth(), Tone.PLAIN, action = visit)
         if (sections.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -328,6 +339,7 @@ class CatalogMemory {
             }
             if (picks.isNotEmpty()) item(key = "featured") {
                 var selected by remember(picks) { mutableStateOf<JSONObject?>(null) }
+                CatalogActions(featured.first(), play)
                 Highlights(artwork, featured, selection,
                     { selected = if (selected === it) null else it }) {
                     val route = it.getString("path")
@@ -387,6 +399,16 @@ class CatalogMemory {
                             if (summary.isNotBlank()) Label(summary, color = muted, size = 14, lines = 3)
                         }
                     }
+                    val description = item.optString("description")
+                    if (description.isNotBlank()) {
+                        var full by remember(entry.id, description) { mutableStateOf(false) }
+                        Label(description, Modifier.padding(bottom = 6.dp), color = muted,
+                            lines = if (full) Int.MAX_VALUE else 3)
+                        if (description.length > 100) Action(if (full) "Show less" else "Read more", tone = Tone.PLAIN) { full = !full }
+                    }
+                    CatalogActions(item, play)
+                    val share = shareAddress(path)
+                    if (share != null && activity != null) ShareLink(session, canShare, share, activity)
                     Action(if (path.startsWith("/playlist?")) "Playlist options on site" else "More on the website",
                         Modifier.fillMaxWidth().padding(bottom = 12.dp), action = visit)
                     return@itemsIndexed
@@ -396,6 +418,7 @@ class CatalogMemory {
                     Label("More picks", Modifier.padding(start=14.dp,top = 18.dp,bottom = 10.dp),21,weight=FontWeight.Bold)
                 else if (section.isNotBlank() && rest.getOrNull(index - 1)?.value?.optString("section") != section)
                     Label(section, Modifier.semantics { heading() }.padding(start=if (picks.isEmpty()) 0.dp else 14.dp, top = 18.dp, bottom = 10.dp), 21, weight = FontWeight.Bold)
+                CatalogActions(item, play)
                 val target = item.getString("path")
                 if (target.startsWith("mood:")) {
                     val label = item.getString("title")
@@ -607,10 +630,26 @@ class PlayerUi {
     }
 }
 
+@Composable private fun CatalogActions(item: JSONObject, play: (String) -> Unit) {
+    val actions = item.optJSONArray("actions") ?: return
+    if (actions.length() == 0) return
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (index in 0 until actions.length()) {
+            val action = actions.getJSONObject(index)
+            Action(action.getString("title"), tone = if (index == 0) Tone.MAIN else Tone.SOFT) {
+                play(action.getString("path"))
+            }
+        }
+    }
+}
+
 @Composable internal fun MusicRow(item: JSONObject, artwork: Artwork, kind: String, links: Boolean,
     expanded: Boolean, toggle: () -> Unit, current: Boolean = false, choose: () -> Unit) {
     Row(Modifier.fillMaxWidth().combinedClickable(onClickLabel = kind, onClick = choose,
         onLongClick = if (links) toggle else null, onLongClickLabel = if (links) "Show options" else null).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val number = item.optString("number")
+        if (number.isNotEmpty()) Label(number, Modifier.widthIn(min = 26.dp).padding(end = 6.dp), color = muted, size = 13)
         artwork.Cover(item.optString("image"),Modifier.size(54.dp).then(if (kind == "Artist or profile") Modifier.clip(CircleShape) else Modifier))
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Label(item.optString("title"), color = if (current) accent else ink, weight = FontWeight.SemiBold, lines = 2)

@@ -689,7 +689,7 @@ class MainActivity : ComponentActivity() {
         val session = client ?: return
         val expected = owner ?: return
         val source = document
-        if (path != "/moods_and_genres" || navigation?.isActive == true) return
+        if ((path != "/moods_and_genres" && path != "/") || navigation?.isActive == true) return
         navigation = scope.launch {
             try {
                 if (session.accountScope("main") != expected || owner != expected || document != source) return@launch
@@ -698,7 +698,7 @@ class MainActivity : ComponentActivity() {
                 if (expected != lastOwner || !foreground || visiting) return@launch
                 if (accepted) moodSelected = true
                 if (accepted && history.lastOrNull() != path) history.addLast(path)
-                problem = if (accepted) "" else "Category changed. Reopen Moods to refresh."
+                problem = if (accepted) "" else "This category changed. Refresh the page and try again."
             } catch (_: ClientFailure) { problem = "Could not confirm the category. Check the website." }
         }
     }

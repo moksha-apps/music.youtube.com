@@ -204,3 +204,46 @@ test('panel watches reject stale tracks and malformed requests', async () => {
   assert.equal(stale.rows.length, 0);
   assert.equal(stale.pending(), false);
 });
+
+test('Home moods are bound to the current document and visible button', async () => {
+  const page = await fixture('/', [row('One')]);
+  const chip = {
+    textContent: 'Focus', clicks: 0, querySelector: () => null, closest: () => null,
+    getClientRects: () => [1], getAttribute: () => null, hasAttribute: name => name === 'selected',
+    click() { this.clicks++; },
+  };
+  page.doc.chips = [chip];
+  const choice = page.refresh()[0].value.filters[0];
+  assert.equal(choice.selected, true);
+  const request = { ...choice, document: page.documentKey };
+  assert.equal(page.act('mood', request), true);
+  chip.hidden = true;
+  assert.equal(page.act('mood', request), false);
+  chip.hidden = false;
+  chip.textContent = 'Work';
+  assert.equal(page.act('mood', request), false);
+  assert.equal(chip.clicks, 1);
+});
+
+test('release header preserves the supplied playlist context and rejects unrelated actions', async () => {
+  const page = await fixture('/browse/release');
+  const makeLink = (title, target) => Object.assign(new URL(target, 'https://music.youtube.com'), {
+    textContent:title, getClientRects:() => [1], getAttribute: () => null, closest: () => null,
+  });
+  const target = playerPath + '&list=fixture';
+  const links = [
+    makeLink('Play all', target), makeLink('Play all', playerPath),
+    makeLink('Shuffle', 'https://example.org' + playerPath), makeLink('Mix', '/watch?v=short'),
+    makeLink('Save', target),
+  ];
+  const description = {innerText:'Fictional release', getClientRects:() => [1], closest:() => null};
+  page.doc.headers = [{
+    getClientRects:() => [1], closest:() => null,
+    querySelector: name => name.startsWith('h1') ? {textContent:'Album'} : name.startsWith('.description') ? description : null,
+    querySelectorAll: () => links,
+  }];
+  const detail = page.refresh()[0].value;
+  assert.equal(detail.description, description.innerText);
+  assert.equal(detail.actions.length, 1);
+  assert.equal(detail.actions[0].path, target);
+});
