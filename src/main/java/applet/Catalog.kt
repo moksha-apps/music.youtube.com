@@ -323,6 +323,17 @@ class CatalogMemory {
             }
         }
         if (path == "/charts") Action("Choose country on website", Modifier.fillMaxWidth(), Tone.PLAIN, action = visit)
+        if (results) first?.optJSONArray("scopes")?.let { scopes ->
+            if (scopes.length() > 0) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Gutter),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (index in 0 until scopes.length()) {
+                    val scope = scopes.getJSONObject(index)
+                    val destination = scope.getString("path")
+                    val selected = first.getString("route") == destination
+                    Category(scope.getString("title"), selected) { if (!selected) navigate(destination) }
+                }
+            }
+        }
         if (sections.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {

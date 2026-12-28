@@ -43,7 +43,8 @@ type Credit = { title: string; path: string };
 type Row = {
   key: string;
   value: {
-    playlistDialog?: {label: string; token: string}; filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string;
+    scopes?: Credit[]; playlistDialog?: {label: string; token: string};
+    filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string;
     credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean;
     title: string; subtitle: string; path: string; image: string; section: string; route: string; documentKey: string;
   };
@@ -74,6 +75,25 @@ function menuFor(item: Element) {
 type Filter = { title: string; token: string; selected: boolean };
 const homeChips = 'ytmusic-chip-cloud-renderer ytmusic-chip-cloud-chip-renderer, ytmusic-chip-cloud-renderer yt-chip-cloud-chip-renderer';
 const filters = new WeakMap<HTMLElement, string>();
+
+function searchScopes(doc: Document) {
+  const query = new URLSearchParams(location.search).getAll('q');
+  if (query.length !== 1 || !query[0]) return [];
+  const scopes = new Map<string, string | null>();
+  for (const link of doc.querySelectorAll<HTMLAnchorElement>(
+    'ytmusic-search-page [role="tablist"] a[href], ytmusic-search-page a[role="tab"][href]'
+  )) {
+    const title = clean(link);
+    if (!['YouTube Music', 'Library', 'Uploads'].includes(title) || link.origin !== origin ||
+        link.username || link.password || link.pathname !== '/search' || !visibleControl(link) ||
+        link.closest('[aria-hidden=true],[inert]')) continue;
+    const params = new URLSearchParams(link.search);
+    if (params.getAll('q').length !== 1 || params.get('q') !== query[0] || link.search.length > 1200) continue;
+    const path = link.pathname + link.search;
+    scopes.set(title, scopes.has(title) && scopes.get(title) !== path ? null : path);
+  }
+  return Array.from(scopes, ([title, path]) => path ? [{title, path}] : []).flat();
+}
 
 function homeFilters(doc: Document) {
   const list: Filter[] = [];
@@ -316,6 +336,7 @@ function catalog(doc: Document) {
   }
   if (rows.length) {
     if (location.pathname === '/' && !batch) rows[0].value.filters = homeFilters(doc);
+    if (location.pathname === '/search') rows[0].value.scopes = searchScopes(doc);
     const dialog = !batch && playlistDialog(doc);
     if (dialog) rows[0].value.playlistDialog = {label: dialog.label, token: dialog.token};
     const more = rows.length > batchSize + fixed;
@@ -586,6 +607,34 @@ startAgent(definePageModule({
   },
   controls: {
     guest: args => args.document === documentKey && principal() === false,
+    accountMenu: (args, doc) => {
+      if (!principal() || args.document !== documentKey || !['profile', 'settings'].includes(args.section)) return false;
+      const shown = (node: HTMLElement) => visibleControl(node) && !node.closest(
+        'form, [inert], [aria-hidden=true], ytmusic-player-page, ytmusic-player-bar'
+      );
+      const menus = Array.from(doc.querySelectorAll<HTMLElement>(
+        'ytmusic-multi-page-menu-renderer, ytd-multi-page-menu-renderer'
+      )).filter(shown);
+      if (args.section === 'profile') {
+        if (menus.length) return menus.length === 1;
+        const avatars = Array.from(doc.querySelectorAll<HTMLButtonElement>(
+          'ytmusic-nav-bar #avatar-btn, ytmusic-nav-bar ytmusic-settings-button button, ytmusic-nav-bar button[aria-label="Account menu"]'
+        )).filter(button => shown(button) && !button.disabled && !button.form &&
+          button.getAttribute('type') !== 'submit' && button.getAttribute('aria-expanded') !== 'true' &&
+          (button.id === 'avatar-btn' || /^(?:account|account menu|profile|profile menu)$/i.test(button.getAttribute('aria-label') || clean(button))));
+        if (avatars.length !== 1) return false;
+        avatars[0].click();
+        return true;
+      }
+      if (menus.length !== 1) return false;
+      const choices = Array.from(menus[0].querySelectorAll<HTMLElement>(
+        '[role="menuitem"], ytmusic-compact-link-renderer, ytd-compact-link-renderer'
+      )).filter(item => shown(item) && clean(item).toLowerCase() === 'settings' &&
+        !item.closest('a[href], [role="switch"]') && !item.querySelector('a[href], [role="switch"]'));
+      if (choices.length !== 1) return false;
+      choices[0].click();
+      return true;
+    },
     openPlaylistDialog: (args, doc) => {
       const owner = principal();
       const route = location.pathname + location.search;

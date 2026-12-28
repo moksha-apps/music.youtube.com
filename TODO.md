@@ -39,7 +39,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 4. Finding music
 
 - [ ] Search for music.
-- [ ] ⚠️ Search all library pages. Verify that a query opened from Search follows collection and page changes. Matching covers the current page only.
+- [ ] ⚠️ Check the Library and Uploads search tabs when YouTube Music supplies matching links. The local library filter covers one page at a time. Verify it follows collection and page changes.
 - [ ] Verify Android speech recognition, cancellation and unavailable recognition. Confirm the result appears for review after renewed profile proof.
 - [ ] Verify deleting a single recent search and clearing this session. Website history stays separate.
 
@@ -87,7 +87,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [x] ✅ The signed-out applet defaults to Moksha theme. Classic dark remained selected after a full relaunch.
 - [ ] Verify theme changes during active playback and return to Moksha theme.
 
-- [ ] Verify the Android notifications, sound, storage and About links in Accounts. Check the help and privacy routes on the site.
+- [ ] Check Android alarms, timers, notifications, sound and storage, including missing handlers. Verify Settings and the account menu open the right website surface and return under fresh proof.
 - [ ] Change the default audio quality.
 - [ ] Free up space.
 - [ ] Import playlists from another service.

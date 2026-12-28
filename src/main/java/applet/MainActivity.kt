@@ -877,6 +877,41 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("Restore and open") { _, _ -> open(true) }.show()
     }
 
+    private var openingMenu by mutableStateOf(false)
+
+    private fun accountMenu(settings: Boolean) {
+        val session = client ?: return
+        val expected = owner ?: return
+        val source = document
+        fun current() = accounts && mounted && foreground && !visiting && client === session &&
+            owner == expected && source == document
+        if (!current() || openingMenu) return
+        openingMenu = true
+        scope.launch {
+            suspend fun open(section: String): Boolean {
+                if (!current() || session.accountScope("main") != expected || !current()) return false
+                val args = org.json.JSONObject().put("document", source).put("section", section)
+                return session.control("main", "accountMenu", args, Arguments) { it == "true" }
+            }
+            try {
+                // Leave channel choice, preference changes and every confirmation
+                // to the site. If the menu is unavailable, show the original page.
+                withTimeoutOrNull(1800) {
+                    if (open("profile") && settings) {
+                        delay(300)
+                        open("settings")
+                    }
+                }
+                if (current() && session.accountScope("main") == expected && current()) visit()
+                else if (current()) checkOwner()
+            } catch (_: ClientFailure) {
+                if (current()) checkOwner()
+            } finally {
+                openingMenu = false
+            }
+        }
+    }
+
     private fun visit() = visitDestination(null)
 
     private fun visitDestination(guestPath: String?) {
@@ -1052,7 +1087,8 @@ class MainActivity : ComponentActivity() {
                     val searchOpen = available && catalogMemory.searching
                     MusicTabs(if (searchOpen) "search" else path) { target ->
                         if (target == "search") {
-                            if (available) catalogMemory.searching = true
+                            // The panel stays hidden until proof for this catalog returns.
+                            catalogMemory.searching = true
                         } else {
                             catalogMemory.searching = false
                             val destination = if (target == "/library") catalogMemory.collection else target
@@ -1128,7 +1164,11 @@ class MainActivity : ComponentActivity() {
             Group("YouTube Music settings") {
                 Label("On the website, open your profile and choose Settings for playback quality, history, recommendations, downloads, language and location. Some changes also affect YouTube.", Modifier.padding(16.dp))
                 if (playing) Label("Opening the website stops playback.", Modifier.padding(16.dp), color = accent)
-                Action("Open website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted) { visit() }
+                if (owner != null) {
+                    Action("Settings on website", Modifier.fillMaxWidth(), enabled = mounted && !openingMenu) { accountMenu(true) }
+                    Action("Channel and account menu on website", Modifier.fillMaxWidth(), Tone.PLAIN,
+                        mounted && !openingMenu) { accountMenu(false) }
+                } else Action("Open website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted) { visit() }
             }
             DevicePreferences(this@MainActivity)
             Action(if (!mounted) "Reconnect" else if (pageFailed) "Check page again" else "Check sign-in", tone = Tone.PLAIN) {

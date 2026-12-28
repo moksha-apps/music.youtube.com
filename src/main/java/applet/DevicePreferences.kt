@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.provider.AlarmClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -24,6 +25,8 @@ internal fun DevicePreferences(activity: Activity) {
         }
     }
     Group("On this device") {
+        Action("Alarms", Modifier.fillMaxWidth(), Tone.PLAIN) { open(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+        Action("Timers", Modifier.fillMaxWidth(), Tone.PLAIN) { open(Intent(AlarmClock.ACTION_SHOW_TIMERS)) }
         Action("Android notifications", Modifier.fillMaxWidth(), Tone.PLAIN) {
             open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName))
         }

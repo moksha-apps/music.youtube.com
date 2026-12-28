@@ -458,3 +458,55 @@ test('queue status needs selected Up next and an explicit empty notice', async (
   panel.hidden = true;
   assert.equal((await refresh()).length, 0);
 });
+
+test('account navigation opens only a unique avatar or Settings, never a profile or toggle', async () => {
+  const page = await fixture('/');
+  const clicks = [];
+  const button = textContent => ({
+    textContent, closest: () => null, getClientRects: () => [1], getAttribute: () => null,
+    querySelector: () => null, click() { clicks.push(textContent); },
+  });
+  const avatar = button('Account menu');
+  const settings = button('Settings');
+  const choices = [button('Switch account'), button('Sign out'), settings];
+  const menu = {...button('Menu'), querySelectorAll: () => choices};
+  const avatars = [avatar];
+  const menus = [];
+  const all = page.doc.querySelectorAll.bind(page.doc);
+  page.doc.querySelectorAll = selector => selector.startsWith('ytmusic-nav-bar') ? avatars :
+    selector.startsWith('ytmusic-multi-page-menu') ? menus : all(selector);
+  const open = (section, document = page.documentKey) => page.act('accountMenu', {section, document});
+  assert.equal(open('profile', 'expired'), false);
+  avatars.push(avatar);
+  assert.equal(open('profile'), false);
+  avatars.pop();
+  assert.equal(open('profile'), true);
+  menus.push(menu);
+  assert.equal(open('profile'), true);
+  assert.equal(open('Switch account'), false);
+  settings.querySelector = () => ({});
+  assert.equal(open('settings'), false);
+  settings.querySelector = () => null;
+  assert.equal(open('settings'), true);
+  page.config.LOGGED_IN = false;
+  assert.equal(open('settings'), false);
+  assert.deepEqual(clicks, ['Account menu', 'Settings']);
+});
+
+test('search scope links preserve a single matching query and reject conflicting destinations', async () => {
+  const page = await fixture('/search?q=input', [row('Example')]);
+  const link = (title, url) => Object.assign(new URL(url, 'https://music.youtube.com'), {
+    textContent:title, closest:() => null, getClientRects:() => [1],
+  });
+  const all = page.doc.querySelectorAll.bind(page.doc);
+  const library = '/search?q=input&mode=library';
+  page.doc.querySelectorAll = name => name.startsWith('ytmusic-search-page [role=') ? [
+    link('Library', library), link('Library', '/search?q=other'),
+    link('Library', 'https://example.org/search?q=input'), link('Library', '/search?q=input&q=other'),
+    link('Uploads', '/search?q=input&mode=uploads'), link('Uploads', '/search?q=input&mode=unverified'),
+    link('Play', '/watch?v=ABCDEFGHIJK'), link('Settings', '/search?q=input'),
+  ] : all(name);
+  const scopes = page.refresh()[0].value.scopes;
+  assert.equal(scopes.length, 1);
+  assert.equal(scopes[0].path, library);
+});
