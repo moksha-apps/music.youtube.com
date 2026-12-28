@@ -392,10 +392,14 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
 @Composable private fun Footer(track: Track?, open: (String) -> Unit) {
     val names = tabs.filter { it in track?.tabs.orEmpty() }
     Box(Modifier.fillMaxWidth().height(1.dp).background(NightLine))
-    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-        names.forEach { name ->
-            Box(Modifier.weight(1f).heightIn(min = 50.dp).clickable(role = Role.Button) { open(name) }, Alignment.Center) {
-                Snug { Label(name, size = 14, color = Cream, weight = FontWeight.Bold, lines = 1) }
+    // Large text makes the names wider than the screen. Then the row scrolls, and each name stays whole.
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        val share = maxWidth / names.size.coerceAtLeast(1)
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            names.forEach { name ->
+                Box(Modifier.widthIn(min = share).heightIn(min = 50.dp).clickable(role = Role.Button) { open(name) }.padding(horizontal = 10.dp), Alignment.Center) {
+                    Label(name, size = 14, color = Cream, weight = FontWeight.Bold, lines = 1)
+                }
             }
         }
     }

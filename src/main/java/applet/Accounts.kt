@@ -100,7 +100,7 @@ import androidx.compose.ui.zIndex
                                     change.consume()
                                     move(account.handle, by.y)
                                 }
-                            }.size(44.dp).semantics { contentDescription = "Drag to reorder ${account.name}" }, Alignment.Center) { Mark(Symbol.Handle, muted, 20) }
+                            }.size(48.dp).semantics { contentDescription = "Drag to reorder ${account.name}" }, Alignment.Center) { Mark(Symbol.Handle, muted, 20) }
                             Tool(Symbol.More, "Options for ${account.name}", tint = muted) { options(account) }
                         }
                     }) { options(account) }
