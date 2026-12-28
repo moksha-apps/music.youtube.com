@@ -23,6 +23,8 @@ import kotlinx.coroutines.*
 @Stable private class Screen(val place: Place) {
     val list = LazyListState()
     var last by mutableStateOf<Page?>(null)
+    /** The proof [last] was read under. */
+    var proofs = 0
     var spot = 0 to 0
 }
 
@@ -187,7 +189,7 @@ private val Unanswered = setOf("slow", "failed")
     SideEffect { desk.browser = browser }
     LaunchedEffect(browser) { browser?.follow() }
     val page = browser?.page
-    SideEffect { screen.last = page }
+    SideEffect { screen.last = page; screen.proofs = desk.stage.proofs }
     // Coming back finds the page where it was left, once its rows are there again.
     LaunchedEffect(screen, page != null) {
         if (page != null && screen.spot.first > screen.list.firstVisibleItemIndex) screen.list.scrollToItem(screen.spot.first, screen.spot.second)
@@ -207,7 +209,6 @@ private val Unanswered = setOf("slow", "failed")
     val near = far * 3 / 8
     // A new proof starts with a new transition. Pages keep where they were scrolled to, and nothing else.
     val proofs = desk.stage.proofs
-    remember(proofs) { screens.values.forEach { it.last = null } }
     key(proofs) { AnimatedContent(screen, Modifier.fillMaxSize().graphicsLayer {
         val part = if (desk.stage.pages.isEmpty() && !desk.stage.lift.up) desk.stage.pulled.value else 0f
         translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
@@ -223,7 +224,7 @@ private val Unanswered = setOf("slow", "failed")
             if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
             if (current && trouble == "account") Unproven(desk)
             else Pull({ if (current && proven) reload() }, Modifier.weight(1f)) {
-                Body(desk, shown, if (current) page else shown.last, if (current) trouble else "", current && browser?.ended == true)
+                Body(desk, shown, if (current) page else shown.last?.takeIf { shown.proofs == proofs }, if (current) trouble else "", current && browser?.ended == true)
             }
         }
     } }
