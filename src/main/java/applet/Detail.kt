@@ -86,10 +86,10 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                 val seen = animateFloatAsState(if (collapsed) 1f else 0f, Motion.quick(), label = "title")
                 Label(header?.title.orEmpty(), Modifier.weight(1f).padding(horizontal = 4.dp).graphicsLayer { alpha = seen.value }.clearAndSetSemantics { }, 17, weight = FontWeight.Bold, lines = 1)
                 if (tracks.isNotEmpty()) Tool(Symbol.Search, "Search in this list") { searching = true }
-                if (own) Tool(Symbol.Edit, "Edit playlist") { actions.edit(page!!.header!!) }
+                if (own) Tool(Symbol.Edit, "Edit playlist") { actions.edit(page.header) }
                 val library = page?.header?.buttons?.firstOrNull { "library" in it.title.lowercase() }
                 if (library != null) Tool(if (library.on) Symbol.Saved else Symbol.Save, if (library.on) "Remove from library" else "Save to library", filled = library.on,
-                    tint = if (library.on) accent else ink) { host.header(page.header!!, library) }
+                    tint = if (library.on) accent else ink) { host.header(page.header, library) }
                 if (page?.header != null) Tool(Symbol.More, "Options for ${page.header.title}") { host.pageMenu(page.header) }
             }
         }
@@ -104,11 +104,12 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                         Eyebrow(if (shown.size == 1) "1 match" else "${shown.size} matches", Modifier.padding(horizontal = Gutter, vertical = 10.dp), muted)
                     }
                     if (tracks.size > 1 && !album && !searching) item("order") {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = Gutter), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                            Chip(site?.title ?: order.ifBlank { first }, false, after = Symbol.Down) { if (site != null) host.choose(site) else choosing = order.ifBlank { first } }
-                            if (heard.isNotEmpty()) Chip(heard, filter.isNotEmpty()) { filter = if (filter.isEmpty()) heard else "" }
-                            Spacer(Modifier.weight(1f))
-                            if (own) TextLink("Add songs", icon = Symbol.Plus) { actions.add(page.header!!) }
+                        FlowRow(Modifier.fillMaxWidth().padding(horizontal = Gutter), Arrangement.SpaceBetween) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Chip(site?.title ?: order.ifBlank { first }, false, after = Symbol.Down) { if (site != null) host.choose(site) else choosing = order.ifBlank { first } }
+                                if (heard.isNotEmpty()) Chip(heard, filter.isNotEmpty()) { filter = if (filter.isEmpty()) heard else "" }
+                            }
+                            if (own) TextLink("Add songs", icon = Symbol.Plus) { actions.add(page.header) }
                         }
                     }
                     if (tracks.isEmpty()) item("empty") {

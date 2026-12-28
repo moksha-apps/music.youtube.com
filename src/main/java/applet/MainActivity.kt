@@ -791,6 +791,11 @@ class MainActivity : ComponentActivity() {
     internal fun back() {
         if (stage?.back() == true) return
         stage?.rest()
+        retreat()
+    }
+
+    /** Leaves the current place, whatever is open above it. */
+    internal fun retreat() {
         val before = history.removeLastOrNull()
         if (before != null) show(before, -1)
         else if (touring && slots[selected] in pending) { touring = false; if (place.path != "/") show(Place("/", serial = ++serial), -1) }

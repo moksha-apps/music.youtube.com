@@ -47,8 +47,13 @@ private fun mark(title: String) = title.lowercase().let {
                 Note("YouTube Music didn’t open its settings here.", Modifier.padding(Gutter)) { TextLink("Open original page", action = visit) }
             } else items(tabs, { "tab:${it.title}" }) { SheetRow(it.title, mark(it.title), trailing = { Mark(Symbol.Right, muted, 18) }) { section(it) } }
         }
+        if (signedIn) {
+            item("site") { Part("On YouTube Music") }
+            item("channel") { SheetRow("Channel", Symbol.Person, value = "Opens page", trailing = { Mark(Symbol.Site, muted, 18) }, press = visit) }
+            item("premium") { SheetRow("Music Premium", Symbol.Crown, value = "Opens page", trailing = { Mark(Symbol.Site, muted, 18) }, press = visit) }
+        }
         item("phone") { Part("This phone") }
-        item("accounts") { SheetRow("Accounts", Symbol.People, value = "$count", trailing = { Mark(Symbol.Right, muted, 18) }) { open(Local.Accounts) } }
+        item("accounts") { SheetRow("Manage accounts", Symbol.People, value = "$count", trailing = { Mark(Symbol.Right, muted, 18) }) { open(Local.Accounts) } }
         item("look") { SheetRow("Appearance", Symbol.Moon, trailing = { Mark(Symbol.Right, muted, 18) }) { open(Local.Appearance) } }
         item("clock") { SheetRow("Alarm and timers", Symbol.Clock, trailing = { Mark(Symbol.Right, muted, 18) }) { open(Local.Clock) } }
         item("help") { SheetRow("Help", Symbol.Help, trailing = { Mark(Symbol.Right, muted, 18) }) { open(Local.Help) } }

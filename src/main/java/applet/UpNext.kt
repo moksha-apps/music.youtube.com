@@ -33,6 +33,8 @@ internal interface QueueDeck {
     /** Puts [row] where [target] is. Both always belong to the same group. */
     fun move(row: QueueRow, target: QueueRow) {}
     fun remove(rows: List<QueueRow>) {}
+    /** Saves these songs to a playlist the person then picks. */
+    fun keep(rows: List<QueueRow>) {}
     fun shuffle() {}
     fun clear() {}
     fun restore() {}
@@ -78,7 +80,6 @@ internal fun Transport.queueView(): QueueView {
     var order by remember(rest.map { it.key }) { mutableStateOf(rest) }
     var held by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
-    var target by remember { mutableStateOf<QueueRow?>(null) }
     val haptic = LocalHapticFeedback.current
     val byKey = rest.associateBy { it.key }
     val selecting = picked != null
@@ -94,19 +95,21 @@ internal fun Transport.queueView(): QueueView {
         val from = order.indexOfFirst { it.key == row.key }
         val to = order.indexOfFirst { it.key == over.key }
         if (from < 0 || to < 0) return
-        target = byKey[over.key]
         order = order.toMutableList().apply { add(to, removeAt(from)) }
         offset += mine.offset - over.offset + if (to > from) mine.size - over.size else 0
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
     fun drop() {
         val row = byKey[held]
-        val at = target
+        // The place it was let go in, which can be the one it started from.
+        val at = rest.getOrNull(order.indexOfFirst { it.key == held })
         held = null
         offset = 0f
-        target = null
         if (row != null && at != null && at.key != row.key) deck.move(row, at)
     }
+    // A running gesture keeps its first lambda, so it reaches the current ones through these.
+    val move by rememberUpdatedState(::drag)
+    val settle by rememberUpdatedState(::drop)
 
     Column(Modifier.fillMaxSize()) {
         AnimatedContent(selecting, transitionSpec = { Motion.still() }, label = "queue head") { on ->
@@ -116,6 +119,10 @@ internal fun Transport.queueView(): QueueView {
                     Row(Modifier.fillMaxWidth().heightIn(min = 57.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Tool(Symbol.Close, "Stop selecting") { picked = null }
                         Label("$count selected", Modifier.weight(1f).padding(start = 4.dp), 16, weight = FontWeight.Bold)
+                        Tool(Symbol.Queue, "Save to playlist", enabled = count > 0 && view.ready && rest.all { it.key !in picked.orEmpty() || it.options }) {
+                            deck.keep(rest.filter { it.key in picked.orEmpty() })
+                            picked = null
+                        }
                         Tool(Symbol.Trash, "Remove from the queue", tint = alarm, enabled = count > 0 && view.ready) {
                             deck.remove(rest.filter { it.key in picked.orEmpty() })
                             picked = null
@@ -145,9 +152,9 @@ internal fun Transport.queueView(): QueueView {
                 val rise = androidx.compose.animation.core.animateFloatAsState(if (lifted) 1f else 0f, Motion.press(), label = "lift")
                 val place = if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset; scaleX = 1f + .02f * rise.value; scaleY = scaleX } else Modifier.animateItem()
                 val grip = if (selecting || !view.ready) null else Modifier.pointerInput(row.key) {
-                    detectDragGestures({ held = row.key; offset = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, ::drop, ::drop) { change, by ->
+                    detectDragGestures({ held = row.key; offset = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
                         change.consume()
-                        drag(row, by.y)
+                        move(row, by.y)
                     }
                 }
                 val at = order.indexOf(stale)

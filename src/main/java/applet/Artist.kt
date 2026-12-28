@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.em
                     }
                 }
             }
+            item("public") { Strip("Only public playlists show here.", Symbol.Globe) }
             page.shelves.forEachIndexed { index, shelf ->
                 if (shelf.title.isNotEmpty()) item("t$index") { Heading(shelf.title) }
                 items(shelf.entries, { "$index:${it.id}" }) { if (it.path.startsWith("/watch")) SongRow(it) else PlaceRow(it) }

@@ -29,5 +29,6 @@ internal sealed interface Local {
     data object Help : Local { override val page get() = true; override val private get() = false }
     data object About : Local { override val page get() = true; override val private get() = false }
     data object Appearance : Local { override val page get() = true; override val private get() = false }
+    data class Add(val entry: Entry) : Local { override val page get() = true }
     data class Edit(val entry: Entry) : Local { override val page get() = true }
 }

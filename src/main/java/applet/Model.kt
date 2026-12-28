@@ -24,7 +24,7 @@ import org.json.JSONObject
     val state: String = "", val date: String = "", val left: Int = 0, val progress: Int = 0, val resume: String = "",
     val episode: Boolean = false, val kind: String = "", val buttons: List<HeaderButton> = emptyList(),
     val route: String = "", val document: String = "", val wide: Boolean = false, val explicit: Boolean = false,
-    val plays: String = "", val movement: String = "", val more: String = "",
+    val more: String = "",
 ) {
     val watch get() = path.startsWith("/watch?") || path.startsWith("/podcast/")
     val playable get() = path.takeIf { it.startsWith("/watch?") } ?: actions.firstOrNull { it.path.startsWith("/watch?") }?.path
@@ -40,17 +40,20 @@ private fun links(array: JSONArray?) = array.each { Link(it.optString("title"), 
 
 internal fun entry(id: String, row: JSONObject): Entry {
     val episode = row.optJSONObject("episode")
+    // The site shows this badge after the names. Here it stands in front of them.
+    val subtitle = row.optString("subtitle")
+    val explicit = subtitle == "Explicit" || subtitle.endsWith("· Explicit")
     // The site writes "9 min left" beside the length. Without both there is no honest share to draw.
     val left = episode?.optString("progress").orEmpty().takeIf { it.endsWith(" left", true) }?.let(::minutes) ?: 0
     val whole = if (left == 0) 0 else row.optString("subtitle").split('·', '•').firstNotNullOfOrNull { part -> minutes(part).takeIf { it > 0 && !part.trim().endsWith(" left", true) } } ?: 0
-    return Entry(id, row.optString("title"), row.optString("subtitle"), row.optString("image"), row.optString("section"),
+    return Entry(id, row.optString("title"), if (explicit) subtitle.removeSuffix("Explicit").trimEnd(' ', '·', '•') else subtitle, row.optString("image"), row.optString("section"),
         row.optString("path"), row.optString("number"), row.optString("description"), links(row.optJSONArray("credits")),
         links(row.optJSONArray("actions")), row.optString("menu"), episode?.optString("state").orEmpty(),
         episode?.optString("date").orEmpty(), left, if (whole >= left && whole > 0) ((whole - left) * 100 / whole).coerceIn(1, 99) else 0, episode?.optString("resume").orEmpty(),
         episode != null, row.optString("kind"),
         row.optJSONArray("buttons").each { HeaderButton(it.optString("title"), it.optString("token"), it.optBoolean("on")) },
-        row.optString("route"), row.optString("documentKey"), row.optBoolean("wide"), row.optBoolean("explicit"),
-        row.optString("plays"), row.optString("movement"), row.optString("sectionPath"))
+        row.optString("route"), row.optString("documentKey"), row.optBoolean("wide"), explicit,
+        row.optString("sectionPath"))
 }
 
 /** The rows of one page, already checked against the document and address that asked for them. */

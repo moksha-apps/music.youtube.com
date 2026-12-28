@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import computer.nirvana.moksha.runtime.MokshaSettings
+import kotlinx.coroutines.awaitCancellation
 
 /** One visited page: where it was scrolled to and, while it slides away, what it last showed. */
 @Stable private class Screen(val place: Place) {
@@ -81,7 +82,7 @@ private object Idle : Host
             AnimatedVisibility(listening, enter = expandVertically(Motion.page()) + fadeIn(Motion.quick()), exit = shrinkVertically(Motion.leave()) + fadeOut(Motion.quick())) {
                 Mini(desk, now, Modifier.onGloballyPositioned { bar = it.boundsInRoot() }) { cover = it }
             }
-            AnimatedVisibility(place.path != "#typing" && stage.pages.none { it is Local.Edit },
+            AnimatedVisibility(place.path != "#typing" && stage.pages.none { it is Local.Edit || it is Local.Add },
                 enter = expandVertically(Motion.page()), exit = shrinkVertically(Motion.leave())) {
                 Column(Modifier.background(paper).navigationBarsPadding()) {
                     Tabs(tabOf(place.path) ?: tab) { next ->
@@ -211,7 +212,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         base in named -> ShelvesPage(place.path, named.getValue(base), page, trouble, list, ended)
         base.startsWith("#mood") -> ShelvesPage(place.path, place.hint?.title ?: "Mood", page, trouble, list, ended)
         base == "/playlist" || page?.header != null || place.hint?.image?.isNotEmpty() == true || kindOf(place.path).isNotEmpty() ->
-            DetailPage(place.path, place.hint, page, trouble, list, ended, PageActions({ desk.type() }, desk::edit))
+            DetailPage(place.path, place.hint, page, trouble, list, ended, PageActions({ desk.local(Local.Add(it)) }, desk::edit))
         else -> ShelvesPage(place.path, place.hint?.title.orEmpty(), page, trouble, list, ended)
     }
 }
@@ -237,6 +238,15 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         if (settling && owner != null) desk.openSettings()
     }
     DisposableEffect(settling) { onDispose { if (settling) desk.settings.close() } }
+    val filling = stage.pages.any { it is Local.Add }
+    // Songs are looked for on pages of their own. Afterwards the playlist comes back, with what was added.
+    DisposableEffect(filling) { onDispose { if (filling) {
+        val changed = desk.added.isNotEmpty()
+        desk.main.close()
+        desk.added = emptySet()
+        if (place.serial == stage.detour) retreat() else if (changed && owner != null) reload()
+        stage.detour = -1
+    } } }
     val editing = stage.pages.any { it is Local.Edit }
     DisposableEffect(editing) { onDispose { if (editing) desk.main.close() } }
 }
@@ -259,6 +269,14 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         Local.Help -> HelpPage(this, back, desk::visit, { stage.close(); if (mounted) reloadHome() else recreate() }, ::nothing)
         Local.About -> AboutPage(this, back) { stage.messages.show(it) }
         Local.Appearance -> AppearancePage(classic, back, ::appearance)
+        is Local.Add -> {
+            val away = place.serial == stage.detour
+            AddPage(local.entry.title, if (away) place.path else "", if (away) desk.browser?.takeIf { it.path == place.path }?.page else desk.browser?.page,
+                if (pageFailed) "slow" else desk.browser?.trouble.orEmpty(), desk.adding, desk.added, back, { address ->
+                    if (address.isEmpty()) { if (away) { stage.detour = -1; retreat() } }
+                    else { go(address, replace = away); stage.detour = place.serial }
+                }, ::reload) { desk.add(it, local.entry) }
+        }
         is Local.Edit -> EditPage(local.entry, desk.main.rows?.firstOrNull { it.kind == "form" }, desk.main.lost, desk.browser?.page?.rows.orEmpty().filter { it.path.startsWith("/watch?") }, desk::visit,
             { stage.question = it }, { stage.pages.remove(local) }, desk::edit) { wrong -> stage.pages.remove(local); stage.messages.show(wrong ?: "Playlist saved") }
         else -> Unit
@@ -315,6 +333,14 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             PlayerSheet.SPEED -> if (track != null) SpeedSheet(track.speed) { live.command("speed", rate = it) }
             PlayerSheet.STATS -> if (track != null) StatsSheet(track, live.ahead) { copy(it); stage.messages.show("Copied") }
         }
+    }
+    val still = desk?.still.orEmpty()
+    LaunchedEffect(still) {
+        if (still.isEmpty() || desk == null) return@LaunchedEffect
+        val asked = Question("Still listening?", "The music paused after a few quiet hours.", "Keep playing", "Stop", refuse = desk::stopMusic) { desk.goOn(still) }
+        stage.question = asked
+        // The site can take its question back, for example when playback goes on elsewhere.
+        try { awaitCancellation() } finally { if (stage.question === asked) stage.question = null }
     }
     Confirm(stage.question) { stage.question = null }
     if (stage.full && desk != null) Dialog({ stage.full = false }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {

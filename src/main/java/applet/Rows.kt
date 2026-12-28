@@ -112,8 +112,6 @@ internal val LocalArtwork = staticCompositionLocalOf { Artwork() }
         if (entry.number.isNotEmpty()) Column(Modifier.widthIn(min = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (current != null && !cover) Equaliser(current.moving, tint = accent)
             else Label(entry.number, size = 14, color = muted, weight = FontWeight.Bold, lines = 1)
-            if (entry.movement.isNotEmpty()) Mark(when (entry.movement) { "up" -> Symbol.Rise; "down" -> Symbol.Fall; else -> Symbol.Minus },
-                if (entry.movement == "up") accent else muted, 12)
         }
         if (cover) Box(Modifier.size(side)) {
             Cover(entry.image, Modifier.fillMaxSize(), entry.person)
@@ -186,14 +184,13 @@ internal fun Entry.go(host: Host) {
 }
 
 /** A cover that carries its own name over a dark foot, as in Listen again. */
-@Composable internal fun NamedCover(entry: Entry, modifier: Modifier, pinned: Boolean = false) {
+@Composable internal fun NamedCover(entry: Entry, modifier: Modifier) {
     val host = LocalHost.current
     val current = host.song?.takeIf { it.id.isNotEmpty() && it.id == entry.video }
     Box(modifier.aspectRatio(1f).give(hold = { host.menu(entry) }) { entry.go(host) }) {
         Cover(entry.image, Modifier.fillMaxSize(), large = true)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.4f to Color.Transparent, 1f to Color(0xe622100c))))
         if (current != null) Equaliser(current.moving, Modifier.align(Alignment.Center))
-        if (pinned) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).background(accent, Square), Alignment.Center) { Mark(Symbol.Pin, onAccent, 14) }
         Label(entry.title, 12.5f, Modifier.align(Alignment.BottomStart).padding(start = 7.dp, end = 7.dp, bottom = 6.dp), Color.White, FontWeight.Bold, 2)
     }
 }

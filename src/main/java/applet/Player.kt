@@ -326,7 +326,7 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
         }
         if (can || !promo?.countdown.isNullOrBlank()) Box(Modifier.clip(Square).background(if (can) Peach else Cream.copy(.85f)).clickable(enabled = can, role = Role.Button) { deck.send("skipAd") }
             .heightIn(min = 46.dp).padding(horizontal = 20.dp), Alignment.Center) {
-            val wait = promo?.countdown.orEmpty().filter { it.isDigit() }
+            val wait = promo.countdown.filter { it.isDigit() }
             Label(if (can) "Skip ad" else if (wait.isEmpty()) "Skip soon" else "Skip in $wait", size = 15, color = if (can) Plate else Plate.copy(.6f), weight = FontWeight.Bold)
         }
     }
@@ -395,7 +395,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         names.forEach { name ->
             Box(Modifier.weight(1f).heightIn(min = 50.dp).clickable(role = Role.Button) { open(name) }, Alignment.Center) {
-                Label(name, size = 14, color = Cream, weight = FontWeight.Bold, lines = 1)
+                Snug { Label(name, size = 14, color = Cream, weight = FontWeight.Bold, lines = 1) }
             }
         }
     }
@@ -436,7 +436,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     }) {
         names.forEach { name ->
             Box(Modifier.weight(1f).heightIn(min = 44.dp).selectable(name == selected, role = Role.Tab) { pick(name) }, Alignment.Center) {
-                Label(name, size = 14, color = if (name == selected) accent else muted, weight = if (name == selected) FontWeight.Bold else FontWeight.Medium, lines = 1)
+                Snug { Label(name, size = 14, color = if (name == selected) accent else muted, weight = if (name == selected) FontWeight.Bold else FontWeight.Medium, lines = 1) }
             }
         }
     }

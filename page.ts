@@ -718,6 +718,12 @@ const selectors = {
   video: 'ytmusic-av-toggle button.video-button',
 };
 
+// After some quiet hours the site pauses and asks before it goes on.
+const stillThere = (doc: Document) => {
+  const asked = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-you-there-renderer button')).filter(exposed);
+  return asked.length === 1 ? asked[0] : undefined;
+};
+
 function available(doc: Document) {
   const buttons = new Map<string, HTMLButtonElement>();
   for (const [name, selector] of Object.entries(selectors)) {
@@ -1331,6 +1337,14 @@ startAgent(definePageModule({
           (chip.node.querySelector<HTMLElement>('a,button') ?? chip.node).click();
           break;
         }
+        case 'still': {
+          const button = stillThere(doc);
+          if (!button || doc.hidden || !args.token || tokenFor(button) !== args.token) return false;
+          switches.delete(button);
+          blocked = false;
+          button.click();
+          break;
+        }
         case 'videoMenu':
           return !doc.hidden && openMenu(videoMenu(doc, media), args.menu);
         case 'songMenu':
@@ -1504,7 +1518,8 @@ startAgent(definePageModule({
         coverId = id;
       }
       lastCover = image;
-      const info = { controls: Array.from(buttons.keys()), mode,
+      const asked = stillThere(doc);
+      const info = { controls: Array.from(buttons.keys()), mode, ...(asked && {still: tokenFor(asked)}),
         videoMenu: videoMenu(doc, media)?.token, songMenu: songMenu(doc)?.token,
         rating: playerRating(doc, id),
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
@@ -1531,7 +1546,9 @@ startAgent(definePageModule({
       const second = Math.floor((event.target as HTMLMediaElement).currentTime);
       if (lastTick !== second) { lastTick = second; state(); }
     }, true);
-    for (const event of ['volumechange','ratechange','waiting','stalled','emptied','canplay','playing','pause','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
+    for (const event of ['volumechange','ratechange','waiting','stalled','emptied','canplay','playing','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
+    // The site can ask if anyone is still listening just after the music stops.
+    doc.addEventListener('pause', () => { state(); schedule(); }, true);
     let timer = 0;
     let last = '';
     let lastGuest = '';

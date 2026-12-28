@@ -4,7 +4,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 
@@ -18,10 +20,10 @@ import androidx.compose.ui.unit.*
             }
             Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 24.dp)) {
                 Eyebrow("Moksha · music.youtube.com")
-                Column(Modifier.padding(top = 10.dp, bottom = 12.dp).semantics(mergeDescendants = true) { heading() }) {
-                    Label("Your library,", size = 32, weight = FontWeight.Bold, tracking = (-.02).em)
-                    Label("and a little more.", size = 32, color = accent, weight = FontWeight.Bold, tracking = (-.02).em)
-                }
+                val tint = accent
+                BasicText(remember(tint) { buildAnnotatedString { append("Your library,\n"); withStyle(SpanStyle(tint)) { append("and a little more.") } } },
+                    Modifier.padding(top = 10.dp, bottom = 12.dp).semantics { heading() },
+                    TextStyle(ink, 32.sp, FontWeight.Bold, fontFamily = Display, letterSpacing = (-.02).em, lineHeight = 34.sp))
                 Label("You sign in on music.youtube.com itself. Your password goes only to them, and the session stays on this phone.", size = 15, color = soft)
                 if (status.isNotEmpty()) Label(status, Modifier.padding(top = 14.dp).semantics { liveRegion = LiveRegionMode.Polite }, 13, muted)
             }

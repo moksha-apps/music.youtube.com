@@ -62,6 +62,8 @@ class Transport(private val context: Context, private val browser: Session,
     internal var links by mutableStateOf<List<Link>>(emptyList())
         private set
     internal var ahead by mutableIntStateOf(0)
+    /** Set while the site asks if anyone is still listening. */
+    internal var still by mutableStateOf("")
         private set
 
     internal val queue = QueueFeed(browser, this)
@@ -254,6 +256,7 @@ class Transport(private val context: Context, private val browser: Session,
         rating = ""
         links = emptyList()
         ahead = 0
+        still = ""
         track = null
         followQueue()
         releaseMedia()
@@ -336,6 +339,7 @@ class Transport(private val context: Context, private val browser: Session,
                                 (0 until found.length()).mapNotNull { found.optJSONObject(it) }.map { Link(it.optString("title"), it.optString("path")) }
                             }.orEmpty()
                             ahead = data.optInt("ahead")
+                            still = if (next.pauseOnly) "" else data.optString("still")
                             if (next != track) update(next, token)
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
@@ -384,7 +388,7 @@ class Transport(private val context: Context, private val browser: Session,
         if (currentOwner() != expected) return
         val skip = action == "skipAd" && item.ad && item.id.isNotBlank() && !item.promo?.token.isNullOrEmpty()
         if (item.pauseOnly && !skip) return
-        val startsPlayback = action == "play" || action == "queuePlay" || action == "next" || action == "previous"
+        val startsPlayback = action == "play" || action == "queuePlay" || action == "next" || action == "previous" || action == "still"
         if (action == "play" && item.playing) return
         if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
         if (startsPlayback) startCheck?.cancel()

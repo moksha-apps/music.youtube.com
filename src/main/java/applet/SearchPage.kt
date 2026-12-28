@@ -189,12 +189,17 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     val host = LocalHost.current
     val ways = entry.actions.filter { it.path.startsWith("/watch?") }.distinctBy { it.path }.take(2)
     Row(Modifier.padding(horizontal = Gutter, vertical = 2.dp).fillMaxWidth().give(hold = { host.menu(entry) }) { entry.go(host) }
-        .background(card).border(1.dp, edge, Square).padding(14.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        .background(card).border(1.dp, edge, Square).padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 4.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Cover(entry.image, Modifier.size(84.dp), entry.person, large = true)
         Column(Modifier.weight(1f)) {
-            Label(entry.title, size = 19, weight = FontWeight.Bold, lines = 2, tracking = (-.015).em)
-            if (entry.subtitle.isNotEmpty()) Label(entry.subtitle, 13.5f, Modifier.padding(top = 1.dp), muted, lines = 2)
-            if (ways.isNotEmpty()) FlowRow(Modifier.padding(top = 10.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Label(entry.title, size = 19, weight = FontWeight.Bold, lines = 2, tracking = (-.015).em)
+                    if (entry.subtitle.isNotEmpty()) Label(entry.subtitle, 13.5f, Modifier.padding(top = 1.dp), muted, lines = 2)
+                }
+                if (entry.menu.isNotEmpty() || entry.watch) Tool(Symbol.More, "Options for ${entry.title}", tint = muted) { host.menu(entry) }
+            }
+            if (ways.isNotEmpty()) FlowRow(Modifier.padding(top = 10.dp, end = 10.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 ways.forEachIndexed { index, way ->
                     val mix = way.title.contains("radio", true) || way.title.contains("mix", true)
                     Action(if (mix) "Mix" else way.title.ifEmpty { "Play" }, Modifier, if (index == 0) Tone.MAIN else Tone.OUTLINE, height = 43.dp,
@@ -202,6 +207,5 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
                 }
             }
         }
-        if (entry.menu.isNotEmpty() || entry.watch) Tool(Symbol.More, "Options for ${entry.title}", tint = muted) { host.menu(entry) }
     }
 }

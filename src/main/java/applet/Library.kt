@@ -101,6 +101,7 @@ private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to
     Endless(list, page)
     if (searching) HoldBack { searching = false; term = "" }
     val rows = page?.rows.orEmpty()
+    val days = remember(page) { page?.shelves.orEmpty().flatMap { day -> day.entries.map { it.id to day.title } }.toMap() }
     val found = remember(rows, term) { val needle = term.trim(); if (needle.isEmpty()) rows else rows.filter { it.title.contains(needle, true) || it.subtitle.contains(needle, true) } }
     Column(Modifier.fillMaxSize()) {
         AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open ->
@@ -128,7 +129,9 @@ private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to
             else LazyColumn(Modifier.fillMaxSize(), list) {
                 if (term.isNotBlank()) {
                     item("count") { Eyebrow(if (found.size == 1) "1 song" else "${found.size} songs", Modifier.padding(start = Gutter, top = 16.dp, bottom = 8.dp)) }
-                    items(found, { it.id }) { SongRow(it, Modifier.animateItem()) }
+                    items(found, { it.id }) { row ->
+                        SongRow(row.copy(subtitle = listOf(row.subtitle, days[row.id].orEmpty().replaceFirstChar { it.lowercase() }).filter(String::isNotBlank).joinToString(" · ")), Modifier.animateItem())
+                    }
                 } else {
                     page.shelves.forEachIndexed { index, day ->
                         if (day.title.isNotBlank()) item("day$index") { Eyebrow(day.title, Modifier.padding(start = Gutter, top = 18.dp, bottom = 8.dp)) }

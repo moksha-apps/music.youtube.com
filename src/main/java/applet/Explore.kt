@@ -5,19 +5,21 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note), Triple("Charts", "/charts", Symbol.Chart),
     Triple("Moods and genres", "/moods_and_genres", Symbol.Mood), Triple("Podcasts", "/podcasts", Symbol.Podcast))
 
-/** Rows of equal width that share one height, two to a row. */
+/** Rows of equal width that share one height, two to a row, or one when large text would break their names. */
 @Composable internal fun <T> Pairs(items: List<T>, modifier: Modifier = Modifier, gap: Int = 10, tile: @Composable (T, Modifier) -> Unit) =
     Column(modifier.fillMaxWidth().padding(horizontal = Gutter), Arrangement.spacedBy(gap.dp)) {
-        items.chunked(2).forEach { pair ->
+        val across = if (LocalDensity.current.fontScale > 1.5f) 1 else 2
+        items.chunked(across).forEach { pair ->
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(gap.dp)) {
                 pair.forEach { tile(it, Modifier.weight(1f).fillMaxHeight()) }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                if (pair.size < across) Spacer(Modifier.weight(1f))
             }
         }
     }

@@ -119,7 +119,7 @@ private operator fun List<String>.component6() = get(5)
                     }
                     val play = start?.path ?: header?.playable
                     if (play != null) Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
-                        Action(if (start?.title?.startsWith("Resume") == true) "Resume" else "Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play, entry) }
+                        Action(if (start?.title?.startsWith("Resume") == true || entry != null && entry.resume.isNotEmpty()) "Resume" else "Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play, entry) }
                         if (entry?.menu?.isNotEmpty() == true && !host.guest) Action("Save for later", Modifier.weight(1f)) { host.later(entry) }
                     }
                 }

@@ -158,6 +158,13 @@ fun Label(text: String, size: Float, modifier: Modifier = Modifier, color: Color
         fontWeight = weight, textAlign = align, letterSpacing = tracking))
 }
 
+/** Limits text growth where several names must share one line, so each name stays whole. */
+@Composable
+internal fun Snug(most: Float = 1.3f, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, most)), content)
+}
+
 /** A small uppercase monospace label that titles a section or names the source. */
 @Composable
 fun Eyebrow(text: String, modifier: Modifier = Modifier, color: Color = alarm) =
