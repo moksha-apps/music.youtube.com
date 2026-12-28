@@ -441,9 +441,11 @@ class PlayerUi {
         if (expanded) androidx.compose.ui.window.Dialog(onDismissRequest = { expanded = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false)) {
-            PlayingScreen(artwork, active, notice, { expanded = false }, { queueOpen = true }, { options = true },
-                { transport.command(it) },
-                { if (transport.track?.id == active.id) transport.command("seek", it) })
+            Themed(Classic) {
+                PlayingScreen(artwork, active, notice, { expanded = false }, { queueOpen = true }, { options = true },
+                    { transport.command(it) },
+                    { if (transport.track?.id == active.id) transport.command("seek", it) })
+            }
         }
         if (options) androidx.compose.ui.window.Dialog(onDismissRequest = { options = false }) {
             PlaybackOptions(active, transport, { options = false }, { options = false; expanded = false; expand() })

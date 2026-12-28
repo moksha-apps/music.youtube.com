@@ -49,10 +49,10 @@ class Palette(val dark: Boolean, canvas: Long, background: Long, chip: Long,
     val onAccent = if (dark) Color(0xff0c1f1a) else Color.White
 }
 
-internal val Light = Palette(false, 0xfff8f6ef, 0xffffffff, 0xffecebe3, 0xff242625, 0xff5f635f, 0xffe3e0d5, 0xff29534a)
-internal val Dark = Palette(true, 0xff141615, 0xff1e2120, 0xff2a2e2c, 0xffecefec, 0xffa3aaa6, 0xff323735, 0xff8fcdbd)
+internal val Moksha = Palette(false, 0xffffffff, 0xfffbf7ef, 0xfff1e8da, 0xff22100c, 0xff65585e, 0xffe8deda, 0xff5e1a14)
+internal val Classic = Palette(true, 0xff0d0d10, 0xff1c1b20, 0xff29282e, 0xfffaf9fc, 0xffb6b3be, 0xff39383e, 0xffff8797)
 
-private val palettes = staticCompositionLocalOf { Light }
+private val palettes = staticCompositionLocalOf { Moksha }
 internal val paper: Color @Composable get() = palettes.current.paper
 internal val card: Color @Composable get() = palettes.current.card
 internal val surface: Color @Composable get() = palettes.current.surface

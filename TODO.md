@@ -5,10 +5,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 1. Listeners and channels
 
 - [ ] Sign in for the first time.
-- [ ] Listen without an account.
+- [ ] ⚠️ Verify guest listening on the visible website. Native playback still requires matching signed-in owners.
 - [ ] Sign in again after the session ends.
 - [ ] Switch account or channel.
-- [ ] Manage or reorder accounts.
+- [ ] Confirm Move up survives relaunch and leaves playback and the selected browser profile unchanged.
 - [ ] Remove an account from this phone.
 
 ## 2. Home and listening history
@@ -80,6 +80,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 8. Preferences and help
 
+- [ ] Verify Moksha Settings on startup, signed out, on recovery and after returning from the website. Check WebView fallback without a matching browser provider.
+- [ ] Switch between the default Moksha theme and Classic dark in Accounts. Check the saved choice after restart and the active player during a change.
+
+- [ ] Verify the Android notifications, sound, storage and About links in Accounts. Check the help and privacy routes on the site.
 - [ ] Change the default audio quality.
 - [ ] Free up space.
 - [ ] Import playlists from another service.

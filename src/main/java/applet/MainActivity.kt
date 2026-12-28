@@ -7,6 +7,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,7 +26,6 @@ import kotlinx.coroutines.flow.first
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
 
-private val Night = Palette(true, 0xff0d0d10, 0xff1c1b20, 0xff29282e, 0xfffaf9fc, 0xffb6b3be, 0xff39383e, 0xffff8797)
 private object Empty : Codec<Unit> {
     override fun encode(value: Unit) = "{}"
     override fun decode(json: String) = Unit
@@ -33,7 +34,15 @@ private object Empty : Codec<Unit> {
 class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs by lazy { getSharedPreferences("browsers", MODE_PRIVATE) }
+    private var classic by mutableStateOf(false)
+    private val palette get() = if (classic) Classic else Moksha
+    private fun applyAppearance() {
+        val style = if (classic) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
+        enableEdgeToEdge(style, style)
+    }
+
     private var slots by mutableStateOf(listOf<String>())
+    private var displayOrder by mutableStateOf(emptyList<String>())
     private var selected by mutableIntStateOf(0)
     private var client: Session? = null
     private var status by mutableStateOf("Connecting…")
@@ -61,7 +70,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+        classic = prefs.getBoolean("classic", false)
+        applyAppearance()
         DebugControls.install(this)
         val noisy = android.content.IntentFilter("android.media.AUDIO_BECOMING_NOISY")
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
@@ -70,6 +80,7 @@ class MainActivity : ComponentActivity() {
         deleting = prefs.getStringSet("deleting", emptySet()).orEmpty().toSet()
         slots = slots.filterNot { it in deleting }
         pending = prefs.getStringSet("pending", emptySet()).orEmpty().intersect(slots.toSet())
+        displayOrder = (prefs.getString("order", "").orEmpty().split(',').filter { it in slots } + slots).distinct()
         if (slots.isEmpty()) addSlot()
         selected = prefs.getInt("selected", 0).coerceIn(slots.indices)
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
@@ -89,7 +100,7 @@ class MainActivity : ComponentActivity() {
             addView(root)
         })
         fun content() = ComposeView(this).apply {
-            setBackgroundColor(Night.paper.toArgb())
+            setBackgroundColor(palette.paper.toArgb())
             setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 androidx.compose.ui.platform.InterceptPlatformTextInput(
@@ -100,7 +111,11 @@ class MainActivity : ComponentActivity() {
                             connection
                         }
                     }
-                ) { Themed(Night) { Dashboard() } }
+                ) {
+                    val colors = palette
+                    SideEffect { setBackgroundColor(colors.paper.toArgb()) }
+                    Themed(colors) { Dashboard() }
+                }
             }
         }
         val screen = content()
@@ -109,7 +124,7 @@ class MainActivity : ComponentActivity() {
             if (isDestroyed || isFinishing) return
             invalidateOwner()
             mounted = false
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Night.paper.toArgb()))
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(palette.paper.toArgb()))
             screen.disposeComposition()
             client?.close()
             client = null
@@ -181,7 +196,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 root.removeAllViews()
-                session.mount("main", root, screen, Night.paper.toArgb()) { status = "Check your connection." }
+                session.mount("main", root, screen, palette.paper.toArgb()) { status = "Check your connection." }
                 window.setBackgroundDrawable(null)
                 mounted = true
                 checkOwner()
@@ -448,6 +463,7 @@ class MainActivity : ComponentActivity() {
     private fun addSlot() {
         val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
         slots = slots + bytes.joinToString("") { "%02x".format(it) }
+        displayOrder = displayOrder + slots.last()
         pending = pending + slots.last()
         prefs.edit().putString("slots", slots.joinToString(",")).putStringSet("pending", pending).apply()
     }
@@ -462,7 +478,8 @@ class MainActivity : ComponentActivity() {
         mounted = false
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
-                prefs.edit().putStringSet("deleting", blocked).putStringSet("pending", waiting)
+                prefs.edit().putString("order", (displayOrder - handle).joinToString(","))
+                    .putStringSet("deleting", blocked).putStringSet("pending", waiting)
                     .putString("slots", remaining.joinToString(",")).putInt("selected", 0).commit()
             }
             if (!saved) {
@@ -696,8 +713,8 @@ class MainActivity : ComponentActivity() {
                 if (!session.silence("main") && siteExposed && !siteMuteConfirmed) return@launch
                 if (!playerReady) {
                     val cover = android.view.View(this@MainActivity)
-                    cover.setBackgroundColor(Night.paper.toArgb())
-                    session.mount("player", playerRoot, cover, Night.paper.toArgb(), SiteOptions(autoplay = true)) { problem = "Player unavailable. Try again."; stopPlayer() }
+                    cover.setBackgroundColor(palette.paper.toArgb())
+                    session.mount("player", playerRoot, cover, palette.paper.toArgb(), SiteOptions(autoplay = true)) { problem = "Player unavailable. Try again."; stopPlayer() }
                     playerReady = true
                 }
                 if (!foreground || owner != expected || session.accountScope("main") != expected) return@launch
@@ -881,6 +898,13 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    @Composable private fun Header(size: Int) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label("YouTube Music", Modifier.weight(1f), size, weight = FontWeight.Bold)
+            Tool(Symbol.Settings, "Moksha Settings") { MokshaSettings.show(this@MainActivity) }
+        }
+    }
+
     @Composable private fun Dashboard() {
         val current = client
         val waiting = loading || (checking && owner == null && !accounts && slots[selected] !in pending)
@@ -891,7 +915,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     if (waiting) {
                         Column(Modifier.fillMaxSize()) {
-                            Label("YouTube Music", Modifier.padding(16.dp), 22, weight = FontWeight.Bold)
+                            Box(Modifier.padding(horizontal = 16.dp)) { Header(22) }
                             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                                 Column(Modifier.fillMaxSize().padding(16.dp)) {
                                     Label(if (checking) "Checking your profile…" else "Loading music…",color=muted)
@@ -925,24 +949,53 @@ class MainActivity : ComponentActivity() {
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
             .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Spacer(Modifier.height(28.dp))
-            Label("YouTube Music", size = 32, weight = FontWeight.Bold)
+            Header(28)
             Group("Profile ${selected + 1}") {
                 Label(status, Modifier.padding(16.dp), color = muted)
-                Action(if (owner == null) "Sign in or continue on website" else "Open website", Modifier.fillMaxWidth(),
-                    Tone.MAIN, mounted) { visit() }
+                if (owner == null) {
+                    Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted) { visit() }
+                    if (slots[selected] in pending) {
+                        Label("You can also listen as a guest on the website when signed out.", Modifier.padding(16.dp), color = muted)
+                        Action("Browse on the website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted) { visit() }
+                    }
+                } else {
+                    Action("Open YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted) { visit() }
+                }
             }
             if (mounted && owner == null && slots[selected] !in pending)
                 Action("Reload Home", Modifier.fillMaxWidth()) { reloadHome() }
             if (owner != null) Action("Return to music") { accounts = false }
             if (playing) Action("Stop playback", action = ::stopPlayer)
-            Heading("Accounts")
-            slots.indices.forEach { index ->
-                val detail = if (slots[index] in pending) " · Finish sign-in" else ""
-                Action("Profile ${index + 1}$detail" + if (index == selected) " · Current" else "",
-                    Modifier.fillMaxWidth(), enabled = mounted && index != selected) { switchTo(index) }
+            Group("Appearance") {
+                for (dark in listOf(false, true)) {
+                    val name = if (dark) "Classic dark" else "Moksha theme"
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(selected = dark == classic, role = Role.RadioButton, onClick = {
+                            classic = dark
+                            prefs.edit().putBoolean("classic", dark).apply()
+                            applyAppearance()
+                        }).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Label(name, Modifier.weight(1f), weight = FontWeight.Medium)
+                        if (dark == classic) Label("Selected", color = accent, size = 13)
+                    }
+                }
             }
-            Action("Add account", Modifier.fillMaxWidth(), enabled = mounted) { addSlot(); switchTo(slots.lastIndex) }
+            Heading("Accounts")
+            displayOrder.forEachIndexed { position, handle ->
+                val index = slots.indexOf(handle)
+                val detail = if (handle in pending) " · Finish sign-in" else ""
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Action("Profile ${index + 1}$detail" + if (index == selected) " · Current" else "",
+                        Modifier.weight(1f), enabled = mounted && index != selected && !confirmingRemoval) {
+                        switchTo(index)
+                    }
+                    if (position > 0) Action("Move up", tone = Tone.PLAIN, enabled = mounted && !confirmingRemoval) {
+                        displayOrder = displayOrder.toMutableList().apply { add(position - 1, removeAt(position)) }
+                        prefs.edit().putString("order", displayOrder.joinToString(",")).apply()
+                    }
+                }
+            }
+            Action("Add account", Modifier.fillMaxWidth(), enabled = mounted && !confirmingRemoval) { addSlot(); switchTo(slots.lastIndex) }
             if (deleting.isNotEmpty()) Label("Local profile cleanup pending. It will retry on launch.", color = muted)
             if (confirmingRemoval) {
                 Label("Remove Profile ${selected + 1} from this device? This erases its local sign-in and site data. Your Google account and online library stay intact.")
@@ -951,6 +1004,12 @@ class MainActivity : ComponentActivity() {
             } else Action("Remove this profile", tone = Tone.PLAIN, enabled = mounted) { confirmingRemoval = true }
             Label("Each profile keeps its own Google sign-in. Choose a YouTube channel from the site's account menu.",
                 color = muted, size = 14)
+            Group("YouTube Music settings") {
+                Label("On the website, open your profile and choose Settings for playback quality, history, recommendations, downloads, language and location. Some changes also affect YouTube.", Modifier.padding(16.dp))
+                if (playing) Label("Opening the website stops playback.", Modifier.padding(16.dp), color = accent)
+                Action("Open website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted) { visit() }
+            }
+            DevicePreferences(this@MainActivity)
             Action(if (!mounted) "Reconnect" else if (pageFailed) "Check page again" else "Check sign-in", tone = Tone.PLAIN) {
                 if (mounted) checkOwner() else recreate()
             }

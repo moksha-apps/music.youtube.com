@@ -16,6 +16,7 @@ internal enum class Symbol(val outline: String, val fill: Boolean = false) {
     Home("M3 10L12 3L21 10V21H15V14H9V21H3Z"),
     Explore("M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12 M16 8L13.5 13.5L8 16L10.5 10.5Z"),
     Library("M4 4V20 M9 4V20 M14 5L17 4L21 19L18 20Z"),
+    Settings("M10 2H14L15 5L17 6L20 5L22 9L20 11V13L22 15L20 19L17 18L15 19L14 22H10L9 19L7 18L4 19L2 15L4 13V11L2 9L4 5L7 6L9 5Z M15.5 12A3.5 3.5 0 1 1 8.5 12A3.5 3.5 0 1 1 15.5 12"),
     Search("M18 10A8 8 0 1 1 2 10A8 8 0 1 1 18 10 M16 16L22 22"),
     Accounts("M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12 M15 9A3 3 0 1 1 9 9A3 3 0 1 1 15 9 M6 18Q12 11 18 18"),
     Play("M6 3V21L21 12Z", true),
@@ -33,7 +34,7 @@ internal enum class Symbol(val outline: String, val fill: Boolean = false) {
 }
 
 @Composable internal fun Mark(symbol: Symbol, color: Color = ink, side: Int = 24) {
-    val path = remember(symbol) { androidx.core.graphics.PathParser.createPathFromPathData(symbol.outline)!!.asComposePath() }
+    val path = remember(symbol) { androidx.core.graphics.PathParser.createPathFromPathData(symbol.outline).asComposePath() }
     Canvas(Modifier.size(side.dp)) {
         scale(size.width / 24f, size.height / 24f, androidx.compose.ui.geometry.Offset.Zero) {
             drawPath(path, color, style = if (symbol.fill) Fill else Stroke(
