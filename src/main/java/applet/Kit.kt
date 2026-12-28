@@ -148,21 +148,22 @@ fun Eyebrow(text: String, modifier: Modifier = Modifier, color: Color = accent) 
 
 // ---- Welcome art ----------------------------------------------------------
 
-/** A warm generated wash that greets a signed-out visitor. It settles into the page below it,
- *  so no hard edge cuts across the screen. Purely decorative — it carries no logo or wordmark. */
+/** A warm generated wash that greets a signed-out visitor: a full-bleed orbit motif that meets the
+ *  page at a clean edge. Purely decorative — it carries no logo or wordmark. */
 @Composable
 fun Banner(modifier: Modifier = Modifier) {
-    val base = paper
-    Canvas(modifier.fillMaxWidth().clip(RoundedCornerShape(Corner))) {
+    Canvas(modifier.fillMaxWidth()) {
         val h = size.height
-        drawRect(Brush.verticalGradient(
-            0f to Color(0xfff2cda4), .42f to Color(0xffe08a4a), .74f to Color(0xffc1502c), 1f to base))
-        val center = Offset(size.width * .4f, h * .52f)
-        val ring = Color(0xff7a241a)
-        for (r in listOf(.56f, .4f, .26f))
-            drawCircle(ring, radius = h * r, center = center, alpha = .55f, style = Stroke(width = h * .012f))
-        drawCircle(Color(0xff5e1a14), radius = h * .12f, center = center)
-        drawCircle(Color(0xff231a1d), radius = h * .05f, center = Offset(center.x + h * .34f, center.y - h * .3f))
+        val center = Offset(size.width * .544f, h * .573f)
+        // A warm wash, light peach settling into orange, full-bleed to every edge.
+        drawRect(Brush.verticalGradient(0f to Color(0xfff1ceb9), 1f to Color(0xffe87c45)))
+        // Three orbit rings, plum at the core out to orange at the rim.
+        drawCircle(Color(0xff6e1b3f), radius = h * .295f, center = center, style = Stroke(width = h * .013f))
+        drawCircle(Color(0xffb0372f), radius = h * .427f, center = center, style = Stroke(width = h * .016f))
+        drawCircle(Color(0xffe8743a), radius = h * .564f, center = center, style = Stroke(width = h * .018f))
+        // The plum core and one dark satellite riding the middle ring.
+        drawCircle(Color(0xff6e1b3f), radius = h * .15f, center = center)
+        drawCircle(Color(0xff241a1d), radius = h * .052f, center = Offset(center.x + h * .295f, center.y - h * .298f))
     }
 }
 

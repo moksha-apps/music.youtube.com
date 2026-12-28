@@ -1137,26 +1137,22 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
+        if (guestBrowse && signedOut) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
+                .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                GuestBrowser(::visitDestination) { guestBrowse = false }
+            }
+            return
+        }
+        // A signed-out visitor with a single profile meets the full welcome; management keeps the plain view.
+        if (owner == null && !confirmingRemoval && !changingProfile && displayOrder.size <= 1) {
+            WelcomeScreen()
+            return
+        }
         Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
             .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (guestBrowse && signedOut) {
-                GuestBrowser(::visitDestination) { guestBrowse = false }
-                return@Column
-            }
-            // A signed-out visitor meets a warm welcome; the management view keeps the plain header.
-            val welcome = owner == null && !confirmingRemoval && !changingProfile && displayOrder.size <= 1
-            if (welcome) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Tool(Symbol.Settings, "Moksha Settings") { MokshaSettings.show(this@MainActivity) }
-                }
-                Banner(Modifier.height(228.dp))
-                Eyebrow("Moksha · music.youtube.com")
-                Column {
-                    Label("Your library,", size = 32, weight = FontWeight.Bold)
-                    Label("and a little more.", size = 32, color = accent, weight = FontWeight.Bold)
-                }
-            } else Header(28)
-            Group(if (welcome) null else "Profile ${selected + 1}") {
+            Header(28)
+            Group("Profile ${selected + 1}") {
                 Label(status, Modifier.padding(16.dp), color = muted)
                 if (confirmingRemoval || changingProfile) return@Group
                 if (owner == null) {
@@ -1168,66 +1164,121 @@ class MainActivity : ComponentActivity() {
                     Action("Open YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted && !openingMenu && !openingSite) { visit() }
                 }
             }
-            if (mounted && !openingSite && !confirmingRemoval && owner == null && slots[selected] !in pending)
-                Action("Reload Home", Modifier.fillMaxWidth()) { reloadHome() }
-            if (owner != null) Action("Return to music") { accounts = false }
-            if (playing) Action("Stop playback", action = ::stopPlayer)
-            Group("Appearance") {
-                for (dark in listOf(false, true)) {
-                    val name = if (dark) "Classic dark" else "Moksha theme"
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .selectable(selected = dark == classic, role = Role.RadioButton, onClick = {
-                            classic = dark
-                            prefs.edit().putBoolean("classic", dark).apply()
-                            applyAppearance()
-                        }).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Label(name, Modifier.weight(1f), weight = FontWeight.Medium)
-                        if (dark == classic) Label("Selected", color = accent, size = 13)
+            ManagementControls()
+        }
+    }
+
+    // The signed-out hero: a full-bleed welcome wash, a reassuring word, and the two next steps
+    // anchored in a cream footer. Every other control still scrolls below the headline.
+    @Composable private fun WelcomeScreen() {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    Box(Modifier.fillMaxWidth()) {
+                        Banner(Modifier.height(330.dp))
+                        Box(Modifier.align(Alignment.TopEnd)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                            .padding(4.dp)) {
+                            Tool(Symbol.Settings, "Moksha Settings") { MokshaSettings.show(this@MainActivity) }
+                        }
+                    }
+                    Column(Modifier.fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .padding(horizontal = 16.dp, vertical = 20.dp)) {
+                        Eyebrow("Moksha · music.youtube.com")
+                        Spacer(Modifier.height(10.dp))
+                        Label("Your library,", size = 32, weight = FontWeight.Bold)
+                        Label("and a little more.", size = 32, color = accent, weight = FontWeight.Bold)
+                        Spacer(Modifier.height(20.dp))
+                        Label("You sign in on music.youtube.com itself. Your password goes only to them, and the session stays on this phone.",
+                            color = muted)
+                    }
+                    Column(Modifier.fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        ManagementControls()
                     }
                 }
             }
-            val canEditProfiles = mounted && !confirmingRemoval && !openingMenu && !openingSite
-            Heading("Accounts")
-            displayOrder.forEachIndexed { position, handle ->
-                val index = slots.indexOf(handle)
-                val detail = if (handle in pending) " · Finish sign-in" else ""
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Action("Profile ${index + 1}$detail" + if (index == selected) " · Current" else "",
-                        Modifier.weight(1f), enabled = canEditProfiles && index != selected) {
-                        confirmSwitch { switchTo(index) }
-                    }
-                    if (position > 0) Action("Move up", tone = Tone.PLAIN, enabled = canEditProfiles) {
-                        displayOrder = displayOrder.toMutableList().apply { add(position - 1, removeAt(position)) }
-                        prefs.edit().putString("order", displayOrder.joinToString(",")).apply()
-                    }
+            Column(Modifier.fillMaxWidth().background(card)) {
+                Divider()
+                Column(Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (status.isNotEmpty()) Label(status, color = muted, size = 13)
+                    Action("Sign in on YouTube Music", Modifier.fillMaxWidth(), Tone.MAIN, mounted && !openingSite) { visit() }
+                    if (signedOut) Action("Listen without an account", Modifier.fillMaxWidth(), Tone.PLAIN,
+                        mounted && !openingSite) { guestBrowse = true }
+                    if (openingSite) Label("Opening the website…", color = muted, size = 13)
                 }
             }
-            Action("Add account", Modifier.fillMaxWidth(), enabled = canEditProfiles) {
-                confirmSwitch { addSlot(); switchTo(slots.lastIndex) }
+        }
+    }
+
+    // The management controls shared by the welcome scroll and the multi-profile view: appearance,
+    // accounts, website settings and reconnect. Each emits straight into the calling column.
+    @Composable private fun ManagementControls() {
+        if (mounted && !openingSite && !confirmingRemoval && owner == null && slots[selected] !in pending)
+            Action("Reload Home", Modifier.fillMaxWidth()) { reloadHome() }
+        if (owner != null) Action("Return to music") { accounts = false }
+        if (playing) Action("Stop playback", action = ::stopPlayer)
+        Group("Appearance") {
+            for (dark in listOf(false, true)) {
+                val name = if (dark) "Classic dark" else "Moksha theme"
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .selectable(selected = dark == classic, role = Role.RadioButton, onClick = {
+                        classic = dark
+                        prefs.edit().putBoolean("classic", dark).apply()
+                        applyAppearance()
+                    }).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Label(name, Modifier.weight(1f), weight = FontWeight.Medium)
+                    if (dark == classic) Label("Selected", color = accent, size = 13)
+                }
             }
-            if (deleting.isNotEmpty()) Label("Local profile cleanup pending. It will retry on launch.", color = muted)
-            if (confirmingRemoval) {
-                Label("Remove Profile ${selected + 1} from this device? This erases its local sign-in and site data. Your Google account and online library stay intact.")
-                Action("Cancel") { confirmingRemoval = false }
-                Action("Remove local profile", enabled = mounted) { forgetCurrent() }
-            } else Action("Remove this profile", tone = Tone.PLAIN, enabled = canEditProfiles) { confirmingRemoval = true }
-            Label("Each profile keeps its own Google sign-in. Choose a YouTube channel from the site's account menu.",
-                color = muted, size = 14)
-            Group("YouTube Music settings") {
-                Label("On the website, open your profile and choose Settings for playback quality, history, recommendations, downloads, language and location. Some changes also affect YouTube.", Modifier.padding(16.dp))
-                if (playing) Label("Opening the website stops playback.", Modifier.padding(16.dp), color = accent)
-                if (owner != null) {
-                    Action("Settings on website", Modifier.fillMaxWidth(), enabled = mounted && !openingMenu && !confirmingRemoval) { accountMenu(true) }
-                    Action("Channel and account menu on website", Modifier.fillMaxWidth(), Tone.PLAIN,
-                        mounted && !openingMenu && !confirmingRemoval) { accountMenu(false) }
-                } else Action("Open website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted && !openingSite && !confirmingRemoval) { visit() }
+        }
+        val canEditProfiles = mounted && !confirmingRemoval && !openingMenu && !openingSite
+        Heading("Accounts")
+        displayOrder.forEachIndexed { position, handle ->
+            val index = slots.indexOf(handle)
+            val detail = if (handle in pending) " · Finish sign-in" else ""
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Action("Profile ${index + 1}$detail" + if (index == selected) " · Current" else "",
+                    Modifier.weight(1f), enabled = canEditProfiles && index != selected) {
+                    confirmSwitch { switchTo(index) }
+                }
+                if (position > 0) Action("Move up", tone = Tone.PLAIN, enabled = canEditProfiles) {
+                    displayOrder = displayOrder.toMutableList().apply { add(position - 1, removeAt(position)) }
+                    prefs.edit().putString("order", displayOrder.joinToString(",")).apply()
+                }
             }
-            DevicePreferences(this@MainActivity)
-            if (changingProfile) Label("Updating profiles…", color = muted)
-            else Action(if (!mounted) "Reconnect" else if (pageFailed) "Check page again" else "Check sign-in",
-                tone = Tone.PLAIN, enabled = !openingMenu && !openingSite && !confirmingRemoval) {
-                if (mounted) checkOwner() else recreate()
-            }
+        }
+        Action("Add account", Modifier.fillMaxWidth(), enabled = canEditProfiles) {
+            confirmSwitch { addSlot(); switchTo(slots.lastIndex) }
+        }
+        if (deleting.isNotEmpty()) Label("Local profile cleanup pending. It will retry on launch.", color = muted)
+        if (confirmingRemoval) {
+            Label("Remove Profile ${selected + 1} from this device? This erases its local sign-in and site data. Your Google account and online library stay intact.")
+            Action("Cancel") { confirmingRemoval = false }
+            Action("Remove local profile", enabled = mounted) { forgetCurrent() }
+        } else Action("Remove this profile", tone = Tone.PLAIN, enabled = canEditProfiles) { confirmingRemoval = true }
+        Label("Each profile keeps its own Google sign-in. Choose a YouTube channel from the site's account menu.",
+            color = muted, size = 14)
+        Group("YouTube Music settings") {
+            Label("On the website, open your profile and choose Settings for playback quality, history, recommendations, downloads, language and location. Some changes also affect YouTube.", Modifier.padding(16.dp))
+            if (playing) Label("Opening the website stops playback.", Modifier.padding(16.dp), color = accent)
+            if (owner != null) {
+                Action("Settings on website", Modifier.fillMaxWidth(), enabled = mounted && !openingMenu && !confirmingRemoval) { accountMenu(true) }
+                Action("Channel and account menu on website", Modifier.fillMaxWidth(), Tone.PLAIN,
+                    mounted && !openingMenu && !confirmingRemoval) { accountMenu(false) }
+            } else Action("Open website", Modifier.fillMaxWidth(), Tone.PLAIN, mounted && !openingSite && !confirmingRemoval) { visit() }
+        }
+        DevicePreferences(this@MainActivity)
+        if (changingProfile) Label("Updating profiles…", color = muted)
+        else Action(if (!mounted) "Reconnect" else if (pageFailed) "Check page again" else "Check sign-in",
+            tone = Tone.PLAIN, enabled = !openingMenu && !openingSite && !confirmingRemoval) {
+            if (mounted) checkOwner() else recreate()
         }
     }
 }
