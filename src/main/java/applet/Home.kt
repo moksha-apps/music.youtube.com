@@ -15,6 +15,7 @@ private val Whole = Modifier.fillMaxHeight()
     when (kind) {
         "offline" -> Blank("You’re offline", "Pages need a connection. They come back when your phone does.", Art.Hills, Whole) {
             Action("Retry", tone = Tone.MAIN) { host.retry() }
+            Action("Open original page") { host.visit() }
         }
         "slow" -> Blank("$name is taking a while", "YouTube Music has not answered yet. You can wait, or look at the page itself.", Art.Bars, Whole) {
             Action("Try again", tone = Tone.MAIN) { host.retry() }

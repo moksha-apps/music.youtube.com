@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import computer.nirvana.moksha.runtime.MokshaSettings
 import java.net.InetAddress
 import kotlinx.coroutines.*
@@ -144,13 +145,14 @@ private val Unanswered = setOf("slow", "failed")
     var cut by remember(reason) { mutableStateOf(false) }
     val again by rememberUpdatedState(retry)
     LaunchedEffect(reason) {
-        while (true) {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        // It asks less and less often, and stops after a few minutes. Coming back to the app starts over, and Retry always works.
+        repeatOnLifecycle(Lifecycle.State.STARTED) {
+            for (pause in listOf(4L, 6, 10, 15, 30, 30, 60, 60, 0)) {
                 val found = withContext(Dispatchers.IO) { runCatching { InetAddress.getByName("music.youtube.com") }.isSuccess }
-                if (found) { if (cut) again(); break }
+                if (found) { if (cut) { cut = false; again() }; break }
                 cut = true
+                delay(pause * 1_000)
             }
-            delay(4_000)
         }
     }
     return cut
