@@ -67,7 +67,7 @@ internal fun ColumnScope.SearchPanel(
             }
             items(memory.recent.filter { it.contains(query, true) }, key = { it }) { phrase ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label(phrase, Modifier.weight(1f).clickable {
+                    Label(phrase, Modifier.weight(1f).clickable(role = Role.Button) {
                         memory.phrase = phrase
                         submit()
                     }.heightIn(min = 48.dp).padding(vertical = 12.dp))
@@ -121,7 +121,7 @@ internal fun GuestBrowser(open: (String) -> Unit, close: () -> Unit) {
         val picks = discovery.filterNot { it.second == "/history" }
         picks.forEachIndexed { index, (label, route) ->
             if (index > 0) Divider()
-            Row(Modifier.fillMaxWidth().clickable { open(route) }.heightIn(min = 52.dp)
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(route) }.heightIn(min = 52.dp)
                 .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label(label, Modifier.weight(1f), weight = FontWeight.Medium)
                 Mark(Symbol.Site, muted, 18)
