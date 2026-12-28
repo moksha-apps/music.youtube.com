@@ -91,8 +91,10 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
 @Composable internal fun TypingPage(memory: CatalogMemory, known: List<Entry>, shown: Boolean, close: () -> Unit, search: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { focus.requestFocus() } }
+    // Typed words belong to the account they were typed for. They wait, unseen, until it is certain again.
+    val typed = if (shown) memory.phrase else ""
     val index = remember(known) { PageSuggestions(known.filter { it.path.startsWith("/") }.map { it.title } + known.flatMap { it.credits }.map { it.title }) }
-    val query = memory.phrase.trim()
+    val query = typed.trim()
     val recent = if (shown) index.recentMatches(query, memory.recent) else emptyList()
     val found = if (shown) index.matching(query, recent) else emptyList()
     val direct = remember(known, query) {
@@ -101,12 +103,12 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = Gutter, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Tool(Symbol.Back, "Back", press = close)
-            Field(memory.phrase, { memory.phrase = it }, HINT, Modifier.weight(1f), Symbol.Search, limit = 180, focus = focus,
+            Field(typed, { if (shown) memory.phrase = it }, HINT, Modifier.weight(1f), Symbol.Search, limit = 180, focus = focus,
                 done = { if (query.isNotEmpty()) search(query) }) {
-                if (memory.phrase.isNotEmpty()) Tool(Symbol.Close, "Clear", tint = muted) { memory.phrase = "" }
+                if (typed.isNotEmpty()) Tool(Symbol.Close, "Clear", tint = muted) { memory.phrase = "" }
             }
         }
-        if (!LocalHost.current.guest) Scopes(memory.mine) { memory.mine = it }
+        if (shown && !LocalHost.current.guest) Scopes(memory.mine) { memory.mine = it }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             val lines = recent.take(if (query.isEmpty()) 10 else 3).map { it to Symbol.Clock } + found.map { it to Symbol.Search }
             items(lines, { "${it.second}:${it.first}" }) { (phrase, icon) ->

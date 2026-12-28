@@ -306,6 +306,7 @@ class MainActivity : ComponentActivity() {
         if (browseGuard?.isActive == true) return
         proofDeadline?.cancel()
         binding?.cancel()
+        desk?.playerLost()
         transport?.pauseOnly()
         movingOwner = expected
         browseGuard = scope.launch {
@@ -343,6 +344,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun guardPlayback() {
+        desk?.playerLost()
         if (!playing || visiting || !foreground) {
             proofDeadline?.cancel()
             proofDeadline = null
@@ -403,7 +405,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /** [keep] is for a song that takes over from the one before. The player stays open and the sleep timer runs on. */
-    private fun stopPlayer(keep: Boolean = false) {
+    private fun stopPlayer(keep: Boolean = false, arranged: Boolean = false) {
+        desk?.playerLost()
         if (!keep) {
             transport?.setSleepTimer(0)
             stage?.closePlayer()

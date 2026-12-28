@@ -14,10 +14,11 @@ private const val LIKED = "/playlist?list=LM"
 private const val PLAYED = "/history"
 
 /**
+ * [open] is false while the account it was opened for is not certain. Then nothing typed, found or added is on screen.
  * Fills an own playlist from what the site suggests, liked songs, recent plays or a search.
  * [source] is the page the songs come from; empty stands for the playlist itself.
  */
-@Composable internal fun AddPage(name: String, source: String, page: Page?, trouble: String, adding: String?, added: Set<String>, close: () -> Unit,
+@Composable internal fun AddPage(open: Boolean, name: String, source: String, page: Page?, trouble: String, adding: String?, added: Set<String>, close: () -> Unit,
                                  show: (String) -> Unit, retry: () -> Unit, add: (Entry) -> Unit) {
     var term by remember { mutableStateOf("") }
     val songs = remember(page, source) {
@@ -28,11 +29,11 @@ private const val PLAYED = "/history"
     LaunchedEffect(page != null) { if (source.isEmpty() && page != null && page.header != null && songs.isEmpty()) { offered = false; show(LIKED) } }
     Column(Modifier.fillMaxSize().imePadding()) {
         PageBar(if (name.isEmpty()) "Add songs" else "Add to $name", close, close = true) { TextLink("Done", action = close) }
-        Field(term, { term = it }, "Search songs", Modifier.padding(start = Gutter, end = Gutter, top = 12.dp, bottom = 6.dp), Symbol.Search, limit = 180,
-            done = { if (term.isNotBlank()) show("/search?q=" + android.net.Uri.encode(term.trim())) }) {
-            if (term.isNotEmpty()) Tool(Symbol.Close, "Clear", tint = muted) { term = ""; if (source.startsWith("/search")) show(LIKED) }
+        Field(if (open) term else "", { if (open) term = it }, "Search songs", Modifier.padding(start = Gutter, end = Gutter, top = 12.dp, bottom = 6.dp), Symbol.Search, limit = 180,
+            done = { if (open && term.isNotBlank()) show("/search?q=" + android.net.Uri.encode(term.trim())) }) {
+            if (open && term.isNotEmpty()) Tool(Symbol.Close, "Clear", tint = muted) { term = ""; if (source.startsWith("/search")) show(LIKED) }
         }
-        ChipRow(Modifier.padding(vertical = 6.dp)) {
+        if (open) ChipRow(Modifier.padding(vertical = 6.dp)) {
             fun pick(address: String) { term = ""; if (address != source) show(address) }
             if (offered) item { Chip("Suggested", source.isEmpty()) { pick("") } }
             item { Chip("Liked", source == LIKED) { pick(LIKED) } }
@@ -49,7 +50,7 @@ private const val PLAYED = "/history"
                 items(songs, { it.id }) { song ->
                     val done = song.path in added
                     val busy = adding == song.id
-                    Row(Modifier.animateItem().fillMaxWidth().clickable(enabled = !done && adding == null, onClickLabel = "Add", role = Role.Button) { add(song) }
+                    Row(Modifier.animateItem().fillMaxWidth().clickable(enabled = open && !done && adding == null, onClickLabel = "Add", role = Role.Button) { add(song) }
                         .semantics { stateDescription = if (done) "Added" else if (busy) "Adding" else "Not added" }
                         .heightIn(min = 60.dp).padding(start = Gutter, top = 7.dp, bottom = 7.dp, end = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Cover(song.image, Modifier.size(50.dp))

@@ -229,7 +229,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val hint = place.hint.takeIf { open }
     when {
         base == "#search" -> SearchHome(memory, list, "", open, { desk.type() }, desk::search)
-        base == "#typing" -> TypingPage(memory, page?.rows.orEmpty(), open, ::back, desk::search)
+        base == "#typing" -> TypingPage(memory, if (open) page?.rows.orEmpty() else emptyList(), open, ::back, desk::search)
         base == "/" -> HomePage(page, trouble, list, ended)
         base == "/explore" -> ExplorePage(page, trouble, list, ended)
         base == "/moods_and_genres" -> MoodsPage(page, trouble, list, ended)
@@ -281,6 +281,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val filling = stage.pages.any { it is Local.Add }
     // Songs are looked for on pages of their own. Afterwards the playlist comes back, with what was added.
     DisposableEffect(filling) { onDispose { if (filling) {
+        desk.lists.leaveAdding()
         val changed = desk.lists.added.isNotEmpty()
         desk.lists.added = emptySet()
         if (place.serial == stage.detour) retreat() else if (changed && owner != null) reload()
@@ -290,6 +291,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     LaunchedEffect(owner, signedOut) {
         if (filling && (signedOut || owner != null && owner != stage.filler)) {
             stage.detour = -1
+            desk.lists.leaveAdding()
             desk.lists.added = emptySet()
             stage.pages.removeAll { it is Local.Add }
         }
@@ -321,11 +323,14 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         Local.Appearance -> AppearancePage(classic, back, ::appearance)
         is Local.Add -> {
             val away = place.serial == stage.detour
-            AddPage(if (owner != null && owner == stage.filler) local.entry.title else "", if (away) place.path else "", if (away) desk.browser?.takeIf { it.path == place.path }?.page else desk.browser?.page,
-                if (pageFailed) "slow" else desk.browser?.trouble.orEmpty(), lists.adding, lists.added, back, { address ->
-                    if (address.isEmpty()) { if (away) { stage.detour = -1; retreat() } }
+            fun mine() = owner != null && owner == stage.filler
+            val mine = mine()
+            AddPage(mine, if (mine) local.entry.title else "", if (away) place.path else "", if (!mine) null else if (away) desk.browser?.takeIf { it.path == place.path }?.page else desk.browser?.page,
+                if (!mine) "" else if (pageFailed) "slow" else desk.browser?.trouble.orEmpty(), lists.adding, if (mine) lists.added else emptySet(), { lists.leaveAdding(); back() }, { address ->
+                    if (!mine()) Unit
+                    else if (address.isEmpty()) { if (away) { stage.detour = -1; retreat() } }
                     else { go(address, replace = away); stage.detour = place.serial }
-                }, ::reload) { lists.add(it, local.entry) }
+                }, ::reload) { if (mine()) lists.add(it, local.entry) }
         }
         is Local.Edit -> EditPage(local.entry, lists.editor?.rows?.firstOrNull { it.kind == "form" }, lists.editor?.lost != false, lists.unsure,
             desk.browser?.page?.rows.orEmpty().filter { it.member && it.path.startsWith("/watch?") }, desk::visit,
@@ -343,8 +348,9 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     // A sheet on its way out keeps the lines of the operation that filled it.
     var last by remember { mutableStateOf<Operation?>(null) }
     stage.work?.let { last = it }
+    val playerShown = transport?.track != null
     Sheet(stage.sheet, shut) { sheet ->
-        if (sheet.private && !open) return@Sheet
+        if (sheet.private && !open || !playerShown && ((sheet as? Local.Menu)?.player == true || (sheet as? Local.Options)?.player == true)) return@Sheet
         val work = last
         when (sheet) {
             Local.Switcher -> SwitcherSheet(accountList(), owner != null, { stage.sheet = null; if (!it.current) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
@@ -363,13 +369,13 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             }
             is Local.Menu -> if (desk != null) {
                 val bare = sheet.entry.menu.isEmpty() && !sheet.player
-                SiteSheet(sheet.entry.title, sheet.entry.subtitle, sheet.entry.image, sheet.entry.person, if (bare) listOf(Choice("", "")) else work?.rows, work?.lost == true, work?.busy == true || desk.lists.busy,
+                key(work) { SiteSheet(sheet.entry.title, sheet.entry.subtitle, sheet.entry.image, sheet.entry.person, if (bare) listOf(Choice("", "")) else work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work || desk.lists.busy,
                     if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { if (work != null) desk.press(work, it) }, { form, name, about, audience -> if (work != null) desk.lists.create(work, form, name, about, audience) },
-                    { stage.sheet = null; if (sheet.player) openPlayer() else visit() }, shut) { if (sheet.player) { stage.detach()?.leave(); stage.sheet = null; openPlayer() } else desk.byHand() }
+                    { stage.sheet = null; if (sheet.player) openPlayer() else visit() }, shut) { if (sheet.player) { stage.detach()?.leave(); stage.sheet = null; openPlayer() } else desk.byHand() } }
             }
             is Local.Options, Local.NewPlaylist -> if (desk != null) {
-                SiteSheet((sheet as? Local.Options)?.title ?: "New playlist", "", "", false, work?.rows, work?.lost == true, work?.busy == true || desk.lists.busy, emptyList(), { if (work != null) desk.press(work, it) },
-                    { form, name, about, audience -> if (work != null) desk.lists.create(work, form, name, about, audience) }, { stage.sheet = null; visit() }, shut, desk::byHand)
+                key(work) { SiteSheet((sheet as? Local.Options)?.title ?: "New playlist", "", "", false, work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work || desk.lists.busy, emptyList(), { if (work != null) desk.press(work, it) },
+                    { form, name, about, audience -> if (work != null) desk.lists.create(work, form, name, about, audience) }, { stage.sheet = null; visit() }, shut, desk::byHand) }
             }
             else -> Unit
         }
@@ -390,6 +396,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         }
     }
     Sheet(stage.playerSheet, { stage.playerSheet = null }) { sheet ->
+        if (!playerShown) return@Sheet
         val live = transport
         val track = live?.track
         when (sheet) {

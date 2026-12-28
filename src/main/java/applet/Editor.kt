@@ -12,11 +12,11 @@ import kotlinx.coroutines.launch
                                   save: suspend (Choice, String, String, String, List<Entry>) -> Answer, done: (Answer) -> Unit) {
     val scope = rememberCoroutineScope()
     var first by remember { mutableStateOf<Choice?>(null) }
-    if (first == null && form != null) first = form
+    if (first?.section.isNullOrEmpty() && form != null) first = form
     val start = first
     var name by remember(start != null) { mutableStateOf(start?.title ?: entry.title) }
     var about by remember(start != null) { mutableStateOf(start?.detail.orEmpty()) }
-    var audience by remember(start != null) { mutableStateOf(start?.section.orEmpty()) }
+    var audience by remember(start?.section) { mutableStateOf(start?.section.orEmpty()) }
     var out by remember { mutableStateOf(emptyList<Entry>()) }
     var busy by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }

@@ -168,13 +168,25 @@ type Choice = {
 };
 const pressable = new WeakMap<HTMLElement, string>();
 
-// One thing a person asked for. Only its own reader sees the menu or dialog it
-// opened, and a new one waits until the last one has nothing left to open.
-type Operation = { id: string; owner: string; item: string; list: string; videos: Set<string>; before: string; until: number };
+// One thing a person asked for. What it is about is fixed when it begins and
+// never grows from what a popup shows. Only its own reader sees the menu or
+// dialog it opened, and a new one waits until the last has nothing left to open.
+type Operation = {
+  id: string; owner: string;
+  /** The exact song, or the exact playlists when it is about a whole page. */
+  video: string; lists: Set<string>;
+  /** The playlist the song's row is in, and the songs of a whole queue. */
+  from: string; songs: Set<string>;
+  /** The playlist that was picked, also while the site asks about it. */
+  target: string;
+  /** The last button pressed. Questions and forms can only follow a press. */
+  pressed: string; closed: boolean; before: string; until: number;
+};
+type Waiting = { id: string; until: number; video: string; target: string };
 const operationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 let operation: Operation | undefined;
-let unanswered: { id: string; until: number }[] = [];
-const notices = new Map<HTMLElement, { text: string; data: unknown; id: string }>();
+let unanswered: Waiting[] = [];
+const notices = new Map<HTMLElement, { text: string; data: unknown; id: string; tied: boolean; list?: string }>();
 
 // The site keeps the songs and playlists behind a menu on its elements. This is
 // only compared with what was asked for, never followed.
@@ -190,7 +202,13 @@ function idsIn(value: unknown, names: string[], found = new Set<string>(), left 
   }
   return found;
 }
-const meets = (found: Set<string>, wanted: Iterable<string>) => Array.from(wanted).some(id => found.has(id));
+const videoId = /^[A-Za-z0-9_-]{11}$/;
+const listOf = (id: string) => id.replace(/^VL(?=.{3})/, '');
+const listsIn = (value: unknown) => new Set(Array.from(idsIn(value, ['playlistId', 'browseId']), listOf));
+const about = (found: { videos: Set<string>; lists: Set<string> }, asked: Operation) => asked.video ? found.videos.has(asked.video) :
+  Array.from(asked.lists).some(id => found.lists.has(id));
+// Only an explicit answer counts. Anything else is unknown, not off.
+const pressedState = (value?: string | null) => value === 'true' ? true : value === 'false' ? false : undefined;
 
 const messageSelector = 'yt-notification-action-renderer tp-yt-paper-toast, ytmusic-notification-action-renderer tp-yt-paper-toast';
 function openMessages(doc: Document) {
@@ -199,8 +217,8 @@ function openMessages(doc: Document) {
 }
 const messageData = (note: HTMLElement) => dataOf(note.closest('yt-notification-action-renderer, ytmusic-notification-action-renderer') ?? note);
 
-// A new message answers the only press still waiting for one. With two waiting,
-// it answers neither, because nothing says which one it means.
+// A new message is shown with the only press still waiting for one. It counts as
+// the answer only when the site's own data names the same song or playlist.
 function readMessages(doc: Document) {
   const now = Date.now();
   unanswered = unanswered.filter(item => item.until > now);
@@ -211,8 +229,13 @@ function readMessages(doc: Document) {
     const data = messageData(note);
     const known = notices.get(note);
     if (known && known.text === text && known.data === data) continue;
-    const id = unanswered.length === 1 ? unanswered[0].id : '';
-    notices.set(note, {text, data, id});
+    const waiting = unanswered.length === 1 ? unanswered[0] : undefined;
+    const videos = idsIn(data, ['videoId', 'addedVideoId', 'removedVideoId']);
+    const lists = listsIn(data);
+    const other = waiting && (waiting.video && videos.size && !videos.has(waiting.video) || waiting.target && lists.size && !lists.has(waiting.target));
+    const id = waiting && !other ? waiting.id : '';
+    const tied = !!id && !!waiting?.target && lists.has(waiting.target);
+    notices.set(note, {text, data, id, tied, list: lists.size === 1 ? Array.from(lists)[0] : undefined});
     if (!id) continue;
     unanswered = [];
     if (operation?.id === id) operation.until = 0;
@@ -235,7 +258,7 @@ function popupRows(doc: Document, id: string) {
     if (known.id !== id) continue;
     const button = Array.from(note.querySelectorAll<HTMLElement>('button, a')).find(exposed);
     const row: Choice = {kind: 'notice', title: clean(note.querySelector('#text, .text')) || known.text, detail: button ? labelOf(button) : '',
-      path: button instanceof HTMLAnchorElement ? localPath(button) : undefined};
+      path: button instanceof HTMLAnchorElement ? localPath(button) : undefined, section: known.tied ? 'tied' : '', target: known.list};
     if (!row.title) continue;
     if (button) { row.token = tokenFor(button, pressable); targets.set(row.token, button); }
     rows.push(row);
@@ -256,15 +279,41 @@ function beginOperation(args: Record<string, any>, doc: Document, owner: string)
   if (operation && operation.owner === owner && Date.now() < operation.until) return false;
   // The same words can answer two presses in a row. Without the site's own data they look like one message.
   if (args.quiet === true && Array.from(notices.values()).some(note => note.data === undefined)) return false;
-  let item = '';
-  let list = '';
-  if (typeof args.item === 'string' && args.item.startsWith('/')) {
+  let video = '';
+  let lists = new Set<string>();
+  let from = '';
+  let songs = new Set<string>();
+  if (typeof args.item === 'string' && args.item) {
+    if (!args.item.startsWith('/')) return false;
     const query = new URL(args.item, origin).searchParams;
-    item = query.get('v') ?? '';
-    list = query.get('list') ?? '';
+    video = query.get('v') ?? '';
+    if (video && !videoId.test(video)) return false;
+    if (!video) lists = listsFor(doc, args.item);
+    else from = listOf(query.get('list') ?? '');
+    if (!video && !lists.size) return false;
+  } else if (args.queue === true) {
+    const all = Array.from(doc.querySelectorAll('ytmusic-player-queue-item'), item => queueDetails(item).video);
+    if (all.length && all.every(Boolean)) songs = new Set(all);
   }
-  operation = {id: args.operation, owner, item, list, videos: new Set(item ? [item] : []), before: '', until: Date.now() + 4000};
+  operation = {id: args.operation, owner, video, lists, from, songs, target: '', pressed: '', closed: false, before: '', until: Date.now() + 4000};
   return true;
+}
+
+// An album or artist has no playlist in its address. Its own row names the
+// playlists its menu is about, and that is read before the menu opens.
+function listsFor(doc: Document, path: string) {
+  const address = new URL(path, origin);
+  const list = address.searchParams.get('list');
+  if (list) return new Set([listOf(list)]);
+  const browse = address.pathname.split('/').pop() ?? '';
+  const found = new Set(browse.length > 9 ? [listOf(browse)] : []);
+  for (const item of doc.querySelectorAll(itemSelector)) {
+    const link = itemLink(item);
+    if (link?.origin !== origin || link.pathname + link.search !== path || !item.querySelector(menuSelector)) continue;
+    for (const id of idsIn((dataOf(item) as any)?.menu, ['playlistId'])) found.add(listOf(id));
+    break;
+  }
+  return found;
 }
 
 function popupChoices(doc: Document, asked?: Operation) {
@@ -277,11 +326,15 @@ function popupChoices(doc: Document, asked?: Operation) {
   };
   const all = (selector: string, root: ParentNode = doc) => Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(exposed);
   for (const menu of all('ytmusic-menu-popup-renderer, ytmusic-multi-select-menu-renderer')) {
+    // Rows of one playlist share its ID, so only the song itself says whose menu
+    // this is. A menu that does not name it belongs to something else.
+    const data = dataOf(menu);
+    // An operation about no item, such as a page's sort order, takes only a menu that names none.
     if (asked) {
-      // A menu that names other music belongs to another row.
-      const found = idsIn(dataOf(menu), ['videoId', 'playlistId']);
-      if (asked.item && found.size && !meets(found, [asked.item, asked.list])) continue;
-      for (const id of found) if (asked.videos.size < 40) asked.videos.add(id);
+      const videos = idsIn(data, ['videoId']);
+      const named = asked.video || asked.lists.size;
+      if (named ? !about({videos, lists: listsIn(data)}, asked) : asked.songs.size ? Array.from(videos).some(id => !asked.songs.has(id)) :
+        videos.size || idsIn(data, ['playlistId']).size) continue;
     }
     for (const item of all('ytmusic-menu-navigation-item-renderer, ytmusic-menu-service-item-renderer, ytmusic-toggle-menu-service-item-renderer, ytmusic-multi-select-menu-item-renderer', menu)) {
       const checked = item.getAttribute('aria-checked') ?? item.getAttribute('aria-selected');
@@ -293,35 +346,48 @@ function popupChoices(doc: Document, asked?: Operation) {
       add({kind: 'credit', section: 'rating', title: mark.toLowerCase()});
       for (const button of all('ytmusic-like-button-renderer button', menu)) {
         const word = /^(?:remove )?(dislike|like)\b/i.exec((button.getAttribute('aria-label') ?? '').trim())?.[1].toLowerCase();
-        if (word) add({kind: 'rate', title: word, on: button.getAttribute('aria-pressed') === 'true'}, button);
+        const on = pressedState(button.getAttribute('aria-pressed'));
+        if (word) add({kind: 'rate', title: word, on}, on === undefined ? undefined : button);
       }
     }
   }
   for (const box of all('ytmusic-add-to-playlist-renderer')) {
     const songs = idsIn(dataOf(box), ['addedVideoId', 'removedVideoId']);
-    const same = asked && meets(songs, asked.videos);
-    if (asked?.videos.size && songs.size && !same) continue;
-    for (const item of all('ytmusic-playlist-add-to-option-renderer', box))
+    const wanted = asked?.video ? new Set([asked.video]) : asked?.songs ?? new Set<string>();
+    const same = wanted.size > 0 && songs.size === wanted.size && Array.from(wanted).every(id => songs.has(id));
+    if (asked && (asked.video || asked.lists.size) && (!asked.pressed || songs.size && !same)) continue;
+    for (const item of all('ytmusic-playlist-add-to-option-renderer', box)) {
       // "section" says that the site names the same song. "target" is the playlist itself.
-      add({kind: 'playlist', section: same ? 'same' : '', target: Array.from(idsIn(dataOf(item), ['playlistId']))[0], title: clean(item.querySelector('#title, .title')) || clean(item), detail: clean(item.querySelector('#details, .details, .subtitle, .byline')),
-        on: item.querySelector('[aria-checked=true]') !== null || item.getAttribute('aria-checked') === 'true'}, item.querySelector<HTMLElement>('button') ?? item);
+      // Without both, the row is shown but cannot be pressed here.
+      const option = dataOf(item) as any;
+      const named = Array.from(new Set(Array.from(idsIn(option, ['playlistId']), listOf)));
+      const target = named.length === 1 ? named[0] : undefined;
+      const mark = pressedState(item.getAttribute('aria-checked') ?? item.querySelector('[aria-checked]')?.getAttribute('aria-checked'));
+      const holds = option?.containsSelectedVideos;
+      const on = mark ?? (holds === 'ALL' ? true : holds === 'NONE' ? false : undefined);
+      add({kind: 'playlist', section: same ? 'same' : '', target, title: clean(item.querySelector('#title, .title')) || clean(item), detail: clean(item.querySelector('#details, .details, .subtitle, .byline')),
+        on}, same && target ? item.querySelector<HTMLElement>('button') ?? item : undefined);
+    }
     for (const button of all('.actions button, #actions button, .new-playlist-button button', box))
       if (/^(?:\+ )?new playlist$/i.test(labelOf(button))) add({kind: 'button', title: 'New playlist'}, button);
   }
-  for (const box of all('ytmusic-dismissable-dialog-renderer, ytmusic-dialog'))
+  // An operation about one item sees a question, credits or a form only after its own press.
+  const named = !!asked && (!!asked.video || asked.lists.size > 0);
+  const answered = !named || !!asked?.pressed;
+  if (answered) for (const box of all('ytmusic-dismissable-dialog-renderer, ytmusic-dialog'))
     for (const part of all('ytmusic-dismissable-dialog-content-section-renderer', box))
       add({kind: 'credit', section: clean(part.querySelector('.title, #title')), title: (part.querySelector<HTMLElement>('.subtitle, #subtitle')?.innerText ?? '').replace(/\s*\n\s*/g, '\n').trim().slice(0, 600)});
-  for (const box of all('yt-confirm-dialog-renderer, ytmusic-confirm-dialog-renderer')) {
+  if (answered) for (const box of all('yt-confirm-dialog-renderer, ytmusic-confirm-dialog-renderer')) {
     add({kind: 'dialog', title: clean(box.querySelector('#title, .title')) || clean(box.querySelector('yt-formatted-string')),
       detail: clean(box.querySelector('#scroller, #content, .content'))});
     for (const button of all('button', box)) add({kind: 'button', title: labelOf(button)}, button);
   }
-  for (const form of all('ytmusic-playlist-form')) {
+  if (answered) for (const form of all('ytmusic-playlist-form')) {
     const save = formParts(form);
     if (save) add({kind: 'form', title: save.name.value || 'New playlist', detail: save.about?.value ?? '', section: save.privacy,
       on: !!save.name.value}, save.button);
   }
-  for (const pane of all('ytmusic-settings-page')) {
+  if (!named) for (const pane of all('ytmusic-settings-page')) {
     for (const tab of all('[role=tab], tp-yt-paper-item', pane))
       if (!tab.closest('ytmusic-setting-category-collection-renderer')) add({kind: 'tab', title: clean(tab), on: tab.getAttribute('aria-selected') === 'true' || tab.classList.contains('iron-selected')}, tab);
     for (const item of all('ytmusic-setting-boolean-renderer, ytmusic-setting-single-option-menu-renderer, ytmusic-setting-action-renderer', pane)) {
@@ -380,20 +446,34 @@ function pressPopup(args: Record<string, any>, doc: Document) {
   const own = operation?.id === args.operation && operation?.owner === owner ? operation : undefined;
   if (args.action === 'end' || args.action === 'close') {
     if (!own) return false;
+    own.closed = true;
     if (args.action === 'end') own.until = 0;
     if (popupChoices(doc).rows.length) escapePopup(doc);
+    return true;
+  }
+  if (args.action === 'escape') {
+    if (!own || own.closed) return false;
+    if (popupChoices(doc, own).rows.some(row => row.kind === 'dialog')) escapePopup(doc);
     return true;
   }
   const {rows, targets} = popupRows(doc, args.operation);
   const button = targets.get(args.token);
   const row = rows.find(item => item.token === args.token);
-  if (!args.token || !button || !row || row.title !== args.title) return false;
+  if (!args.token || !button || !row || row.title !== args.title || row.kind !== 'notice' && (!own || own.closed)) return false;
   const wait = () => {
-    unanswered = [...unanswered.filter(item => item.id !== args.operation), {id: args.operation, until: Date.now() + 10000}];
-    if (own) { own.before = outline(rows.filter(item => item.kind !== 'notice')); own.until = Date.now() + 4000; }
+    if (own && row.kind === 'playlist') own.target = row.target ?? '';
+    const target = own?.target || (own && /playlist/i.test(row.title) ? own.from : '');
+    unanswered = [...unanswered.filter(item => item.id !== args.operation), {id: args.operation, until: Date.now() + 10000, video: own?.video ?? '', target}];
+    if (own) {
+      own.pressed = row.title;
+      own.before = outline(rows.filter(item => item.kind !== 'notice'));
+      own.until = Date.now() + 4000;
+    }
   };
   if (args.action === 'press' && row.kind !== 'form') {
-    if (row.kind === 'playlist' && args.target && row.target !== args.target) return false;
+    // The same playlist, in the same state the person saw.
+    if (row.kind === 'playlist' && (row.section !== 'same' || !row.target || row.target !== args.target)) return false;
+    if (['playlist', 'setting', 'rate'].includes(row.kind) && row.on !== args.on) return false;
     pressable.delete(button);
     if (!/^(?:cancel|close|no)$/i.test(row.title) && !['setting', 'option', 'tab'].includes(row.kind)) wait();
     button.click();
@@ -1185,7 +1265,30 @@ function queueDetails(item: Element) {
   const artist = clean(item.querySelector('.byline'));
   const duration = clean(item.querySelector('.duration'));
   const target = item.querySelector<HTMLAnchorElement>('a[href*="watch"]')?.href;
-  return {title, artist, duration, target};
+  return {title, artist, duration, target, video: queueVideo(item, target)};
+}
+
+// The song this row stands for, or nothing when the site does not say or contradicts itself.
+function queueVideo(item: Element, target?: string) {
+  const own = (dataOf(item) as any)?.videoId;
+  const linked = target ? new URL(target, origin).searchParams.get('v') : undefined;
+  const id = own ?? linked;
+  return typeof id === 'string' && videoId.test(id) && (!linked || linked === id) ? id : '';
+}
+
+// The whole queue, whichever page of it is loaded. It stays the same while songs
+// only join at the end, so an edited order can continue on the next page.
+type QueueOrder = { id: string; owner: string; media: Element; size: number; positions: WeakMap<Element, number> };
+let queueOrder: QueueOrder | undefined;
+function orderOf(items: NodeListOf<Element>, owner: string, media: Element, kept: boolean) {
+  const known = queueOrder;
+  let same = kept && !!known && known.owner === owner && known.media === media && known.size <= items.length;
+  for (let i = 0; same && i < known!.size; i++) same = known!.positions.get(items[i]) === i;
+  const order: QueueOrder = same ? known! : {id: crypto.randomUUID(), owner, media, size: 0, positions: new WeakMap()};
+  for (let i = order.size; i < items.length; i++) order.positions.set(items[i], i);
+  order.size = items.length;
+  queueOrder = order;
+  return order.id;
 }
 
 function queuePage(items: NodeListOf<Element>, start: number) {
@@ -1220,11 +1323,11 @@ function queueTarget(doc: Document, id: string, index: number, revision: string,
 }
 
 function queueEntry(item: Element, index: number, details = queueDetails(item)) {
-  const {title, artist, duration, target} = details;
+  const {title, artist, duration, target, video} = details;
   const selected = item.hasAttribute('selected');
   const play = queueControl(item, 'ytmusic-play-button-renderer[role=button]');
   const menu = queueControl(item, 'ytmusic-menu-renderer button');
-  const signature = JSON.stringify([index, title, artist, duration, selected, target]);
+  const signature = JSON.stringify([index, title, artist, duration, selected, target, video]);
   const prior = entries.get(item);
   const token = prior?.signature === signature && prior.play === play && prior.menu === menu
     ? prior.token : crypto.randomUUID();
@@ -1234,7 +1337,7 @@ function queueEntry(item: Element, index: number, details = queueDetails(item)) 
   const cover = item.querySelector<HTMLImageElement>('yt-img-shadow img,img.image');
   const src = cover?.currentSrc || cover?.src || '';
   const image = src.startsWith('https://') && src.length <= 1024 ? src : '';
-  return { index, title, artist, duration, selected, token, playable, options, image };
+  return { index, title, artist, duration, selected, token, playable, options, image, video };
 }
 
 startAgent(definePageModule({
@@ -1356,7 +1459,10 @@ startAgent(definePageModule({
           typeof args.token !== 'string' || !args.token) return false;
       if (args.path === route && location.pathname === '/playlist') {
         const launcher = playlistMenu(doc);
-        return openMenu(launcher, args.token);
+        const opened = openMenu(launcher, args.token);
+        // The button gets a new token, so the same page can be read again after a change.
+        if (opened) scheduleCatalog();
+        return opened;
       }
       for (const button of doc.querySelectorAll<HTMLButtonElement>(menuSelector)) {
         if (menuButtons.get(button) !== args.token || !visibleControl(button)) continue;
