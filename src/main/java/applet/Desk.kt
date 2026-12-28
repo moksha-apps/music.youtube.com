@@ -544,9 +544,15 @@ import org.json.JSONObject
     fun now(): Now {
         val live = transport
         val track = live?.track
+        if (track == null) app.resting?.let { return Now(resting(it)) }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
             track != null && live.sleepAtEnd == track.id, track == null, stage.video)
     }
+    /** A song that waits without a player. It has a Play button and nothing that would need one. */
+    private fun resting(spot: Spot) = Track(spot.id, spot.title.ifEmpty { "Your last song" }, spot.artist.ifEmpty { "Paused at ${timestamp(spot.second)}" }, false, spot.second, spot.length, false, false,
+        emptySet(), "resting", emptyList(), 0, false, "", "", spot.image, 1f, 0, 0, null, false, "", "")
+    /** Opens the full player. A song that waits has none yet. */
+    fun expand() { if (transport?.track != null) stage.lift.open() else if (app.resting != null) said.show("Press play to go on with this song.") }
     fun stopMusic() = app.stopAll()
     val still get() = transport?.still.orEmpty()
     fun goOn(token: String) { transport?.command("still", press = token, onRefused = { said.show("The music didn’t go on. Press play.") }) }
@@ -558,6 +564,7 @@ import org.json.JSONObject
     }
     val deck = object : Deck {
         override fun send(action: String) {
+            if (action == "play") app.resting?.let { return app.goOn(it) }
             val live = transport ?: return
             when (action) {
                 "next" -> next()

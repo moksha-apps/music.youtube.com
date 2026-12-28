@@ -85,6 +85,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
     val stage = desk.stage
     val live = transport
     val listening = playing || starting
+    val bottom = listening || resting != null
     var bar by remember { mutableStateOf(Rect.Zero) }
     var cover by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(listening) { if (!listening) { stage.closePlayer(); placeVideo(null) } }
@@ -101,7 +102,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
                 LocalPages(desk)
                 MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter))
             }
-            AnimatedVisibility(listening, enter = expandVertically(Motion.page()) + fadeIn(Motion.quick()), exit = shrinkVertically(Motion.leave()) + fadeOut(Motion.quick())) {
+            AnimatedVisibility(bottom, enter = expandVertically(Motion.page()) + fadeIn(Motion.quick()), exit = shrinkVertically(Motion.leave()) + fadeOut(Motion.quick())) {
                 Mini(desk, now, Modifier.onGloballyPositioned { bar = it.boundsInRoot() }) { cover = it }
             }
             AnimatedVisibility(place.path != "#typing" && stage.pages.none { it is Local.Edit || it is Local.Add },
@@ -114,7 +115,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
                     }
                 }
             }
-            if (place.path == "#typing" && listening) Spacer(Modifier.navigationBarsPadding())
+            if (place.path == "#typing" && bottom) Spacer(Modifier.navigationBarsPadding())
         }
         PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { Mini(desk, now) }) { name -> Panel(desk, name) }
         if (stage.lift.up) MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
@@ -124,7 +125,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
 @Composable private fun MainActivity.Mini(desk: Desk, now: Now, modifier: Modifier = Modifier, found: (Rect) -> Unit = {}) =
     MiniPlayer(now.track, now.checking, now.notice, false, { space ->
         Cover(now.track?.image.orEmpty(), space.onGloballyPositioned { found(it.boundsInRoot()) })
-    }, { if (now.track != null) desk.stage.lift.open() }, { if (it == "next") desk.deck.next() else desk.deck.send(it) }, desk::cast, { stopAll() }, modifier)
+    }, { desk.expand() }, { if (it == "next") desk.deck.next() else desk.deck.send(it) }, desk::cast, { stopAll() }, modifier)
 
 @Composable private fun MainActivity.Panel(desk: Desk, name: String) {
     val live = transport ?: return

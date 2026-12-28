@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Android can end this app while its own screen for speech is open.
         speechOwner = savedInstanceState?.getString("listening")
+        if (Kept.spot == null) Kept.spot = Spot.of(savedInstanceState?.getStringArray("spot"))
+        scope.launch { snapshotFlow { transport?.track }.collect(::mark) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val choices = ProfileChoices(prefs.all)
         classic = choices.classic
@@ -185,6 +187,8 @@ class MainActivity : ComponentActivity() {
                             }
                             if (event.context == "player") {
                                 if (visiting) {
+                                    // The person can choose another song or position there, and that one counts.
+                                    wandered = true
                                     transport?.setSleepTimer(0)
                                     verifyPlayerReturn = true
                                     placeVideo(null)
@@ -415,6 +419,8 @@ class MainActivity : ComponentActivity() {
     /** [keep] is for a song that takes over from the one before. The player stays open and the sleep timer runs on. */
     private fun stopPlayer(keep: Boolean = false, arranged: Boolean = false) {
         desk?.playerLost()
+        returning?.cancel()
+        returning = null
         if (!keep) {
             transport?.setSleepTimer(0)
             stage?.closePlayer()
@@ -621,7 +627,54 @@ class MainActivity : ComponentActivity() {
         applyAppearance()
     }
 
-    internal fun stopAll() { transport?.forgetWaiting(); request?.cancel(); stopPlayer() }
+    internal fun stopAll() { Kept.spot = null; transport?.forgetWaiting(); request?.cancel(); stopPlayer() }
+
+    /** The song to come back to while no player is open. It waits, paused, and only Play starts it. */
+    internal val resting get() = if (playing || starting || visiting) null else Kept.spot?.takeIf { it.owner == owner }
+    /** Set while the player goes back to a spot. Until it is there, what it shows does not replace that spot. */
+    private var returning: Job? = null
+    private var wandered = false
+
+    /** Notes the song and position the player shows. Ads and unread songs change nothing. */
+    private fun mark(track: Track?) {
+        val who = owner ?: return
+        if (track == null || track.pauseOnly || !playing || visiting || returning?.isActive == true) return
+        wandered = false
+        val before = Kept.spot?.takeIf { it.owner == who }
+        // The next song of the same playlist keeps that playlist.
+        val list = before?.path?.let { android.net.Uri.parse(it).getQueryParameter("list") }.orEmpty()
+        val path = if (before?.id == track.id) before.path else "/watch?v=" + track.id + if (list.isEmpty()) "" else "&list=" + android.net.Uri.encode(list)
+        Kept.spot = Spot(who, track.id, path, track.position, track.duration, track.title, track.artist, track.image)
+    }
+
+    /** Brings the player to [spot]. A [paused] player with another song in it is closed, and the spot waits for Play instead. */
+    private fun returnTo(spot: Spot, paused: Boolean) {
+        returning?.cancel()
+        returning = scope.launch {
+            // An ad can come first.
+            val there = withTimeoutOrNull(120_000) { snapshotFlow { transport?.track }.first { it != null && !it.pauseOnly && (it.id != spot.id || it.duration > 0) } }
+            fun near(second: Long?) = second != null && kotlin.math.abs(second - spot.second) <= 4
+            if (there == null) return@launch
+            if (there.id != spot.id) { if (paused) stopPlayer(); return@launch }
+            if (near(there.position)) return@launch
+            transport?.command("seek", seconds = spot.second)
+            val back = withTimeoutOrNull(4_000) { snapshotFlow { transport?.track }.first { it != null && (it.id != spot.id || near(it.position)) } }
+            // Another song or position by now was chosen by the person, or the account is being checked again.
+            val now = transport?.track
+            if (back != null || now?.id != spot.id || kotlin.math.abs(now.position - there.position) > 8) return@launch
+            // The old position is worth more than a wrong one, so a paused player gives way to it.
+            if (paused) stopPlayer() else stage?.messages?.show("YouTube Music didn’t go back to ${timestamp(spot.second)}.")
+        }
+    }
+
+    /** Opens the player again for the song that waits, at its position. */
+    internal fun goOn(spot: Spot) {
+        if (spot != resting) return
+        if (play(spot.path)) {
+            Kept.spot = spot
+            if (spot.second > 0) returnTo(spot, false)
+        }
+    }
 
     /** Shows the site's own picture in [spot], above the page. Touches still go to the controls under it. */
     internal fun placeVideo(spot: androidx.compose.ui.geometry.Rect?) {
@@ -738,6 +791,7 @@ class MainActivity : ComponentActivity() {
                     }
                     stopPlayer()
                     pausedOwner = null
+                    Kept.spot = null
                     transport?.forgetWaiting()
                     catalogMemory = CatalogMemory()
                     history.clear()
@@ -797,6 +851,8 @@ class MainActivity : ComponentActivity() {
                             runCatching { session.place("player", PagePlace.PICTURE) }.getOrDefault(false)) {
                             ensureActive()
                             playing = true
+                            val spot = Kept.spot?.takeIf { it.owner == key }
+                            if (spot != null && !wandered) returnTo(spot, true)
                         }
                     }
                     restorePaused = false
@@ -1015,6 +1071,9 @@ class MainActivity : ComponentActivity() {
         if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return false
         transport?.otherChosen()
         stopPlayer(keep)
+        // From here on this is the song to come back to, even if the app is left before it starts.
+        Kept.spot = Spot(expected, id, destination)
+        wandered = false
         starting = true
         request = scope.launch {
             var opened = false
@@ -1235,17 +1294,12 @@ class MainActivity : ComponentActivity() {
         if (visiting) recoverVisit() else if (returnToCatalog) resumeCatalog() else checkOwner()
     }
 
-    override fun onPause() {
-        pausedOwner = if (playing && playerReady && !visiting && request?.isActive != true) owner ?: movingOwner else null
-        super.onPause()
-    }
-
     override fun onStop() {
         soundDialog?.dismiss()
         if (visibleSite == "player") {
             interruptedPlayer = true
             pausedOwner = lastOwner
-        }
+        } else pausedOwner = if (playing && playerReady && !visiting && request?.isActive != true) owner ?: movingOwner else null
         val retain = pausedOwner != null && playerReady && (interruptedPlayer || !visiting)
         foreground = false
         catalogMemory = CatalogMemory()
@@ -1261,6 +1315,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         speechOwner?.let { outState.putString("listening", it) }
+        Kept.spot?.let { outState.putStringArray("spot", it.saved()) }
     }
 
     override fun onDestroy() {

@@ -106,7 +106,10 @@ internal enum class Tab(val title: String, val path: String, val symbol: Symbol)
         }
         if (casting) Tool(Symbol.Cast, "Play on another device", tint = Cream, press = cast)
         if (track == null || checking) Tool(Symbol.Close, "Stop", tint = Cream, press = stop)
-        else {
+        else if (track.mode == "resting") {
+            PlayPause(false, Cream, 22) { press("play") }
+            Tool(Symbol.Close, "Remove this song", tint = Cream, press = stop)
+        } else {
             val go = if (track.playing) "pause" else "play"
             PlayPause(track.playing, Cream, 22, !track.pauseOnly || track.playing) { press(go) }
             if (!track.episode) Tool(Symbol.Next, "Next", tint = Cream, enabled = "next" in track.controls && !track.pauseOnly) { press("next") }
