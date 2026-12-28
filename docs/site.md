@@ -8,6 +8,14 @@ Spirit animal: 🐧 Penguin
 
 Observed in the signed-in T3 website at narrow width. Inventory labels describe available choices. A menu item alone proves neither permission nor success. Treat region, subscription, language, rollout and channel status as variables. Never commit a captured response or use a personal recommendation as a fixture.
 
+## Playback and proof
+
+Only music.youtube.com supplies applet data. A named browser slot identifies a local profile. Verify the active Google owner and channel separately. Require matching catalog and player scopes, the current document and a playable row before enabling native transport. A new document blocks playback until a deliberate site gesture or a native request for the verified item. Cancel that request on exit.
+
+During navigation, hide private metadata and keep Pause available. Require another player match within 4.5 seconds of the last one. Stop immediately on a confirmed mismatch. Refresh the public document before retrying an inconclusive player check. Allow 21 seconds for document replacement plus 4.5 seconds for proof. The first private row has its own deadline. A slow row cannot extend the account deadline. Reuse the fresh document key within the same navigation.
+
+A main website visit can change the account, so stop playback before opening it. Keep focus loss, browser mute and observed pause distinct. Recheck both contexts before restoring private browsing and controls.
+
 ## Find something to play
 
 * Home starts with a horizontal strip. Podcasts sits beside activity and mood filters including commute, sleep, workout and focus. Song mixes has Play all. Rows can show several linked artists, play counts and a second release link. A title, its artist and its overflow are separate targets. Carousels mix watch and playlist links. Section captions change. Use the current heading and preserve the source order, including repeated tracks in different shelves.
@@ -43,12 +51,6 @@ Save to playlist opened an empty collection with New playlist. That opened a sec
 ## Identity and navigation probes
 
 Switch account displayed selectable rows, Add account and Sign out. History reached /history. An improbable search still returned rows. Use an explicit empty message. The signed-in page exposed LOGGED_IN and a DATASYNC_ID matching two numeric components separated by a double pipe with an optional second value. Cross-channel stability remains unproven.
-
-## Still to verify on Android
-
-* Check the selected Google account and channel after a switch, a cancelled switch and a cold restart. Exercise empty and populated library filters, liked tracks, subscriptions, history, uploaded tracks and playlist edit, reorder and remove on synthetic entries only.
-* Verify a music track, video, mix and radio separately. Inspect the current tab set for Lyrics, unavailable lyrics and Related. Compare seeking, shuffle, repeat, volume, autoplay, queue reorder, sharing and transition state against the site. The podcast tabs do not establish music behavior.
-* Verify an empty search, denied playback, ads, authentication interruption, network recovery, background eligibility and external controls. No paid entitlement, background support, device behavior or successful write follows from this desktop inventory.
 
 ## Episode and queue follow-up
 

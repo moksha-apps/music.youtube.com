@@ -114,3 +114,12 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Choose a visible entry for voice and hum search.
 - [ ] Confirm playlist collaboration, automatic lists, offline rights, ads, remote devices and error handling against the service.
 - [ ] Verify background audio, screen-off behavior, interruptions and media notification controls in a build before claiming support.
+
+## Remaining verification
+
+- [ ] Switch between two authenticated accounts and channels, cancel a switch and restart. Check warm return, slow proof and a mismatch during playback against the [account deadlines](docs/site.md#playback-and-proof).
+- [ ] Compare repeated searches, empty results and final pages with delayed documents. Verify Back restores the selected shelf and an old page cannot replace a newer result.
+- [ ] Check music, video, mixes, radio, ads and denial separately. Confirm audible output across automatic advances, focus loss, Bluetooth changes, delayed headset commands and background return.
+- [ ] Exercise queue duplicates across pages, unavailable items, reorder, shuffle, repeat and autoplay. Confirm the selected occurrence and compare the visible queue with the site.
+- [ ] Check missing lyrics, Related and return to the current queue on a music track. Verify playlist changes on authorized fixtures and inspect sharing without sending.
+- [ ] Repeat [queue and panel measurements](docs/verification.md) with the same warmup and distinguish app reopen time from panel latency.

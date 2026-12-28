@@ -9,4 +9,10 @@ node "$cli" applet check .
 node "$cli" applet build .
 ```
 
-Use the default Dev applet. Sign in on the visible website. Playback and catalog controls depend on verified website state. See [coverage and phone observations](docs/coverage.md) for known limits.
+Use the default Dev applet. Sign in on the visible website. Playback and catalog controls depend on verified website state. See [verification](docs/verification.md) for known limits.
+
+## Find the code
+
+[The adapter](page.ts) reads the catalog and the separate player declared in [the manifest](moksha.json). [Kotlin screens](src/main/java/applet/) render browsing, the mini-player and Up next. A website player visit supplies moving video. Follow the [account and playback rules](docs/site.md#playback-and-proof) when returning to native controls.
+
+See the [spec](SPEC.md), [tasks](TODO.md), [contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md).
