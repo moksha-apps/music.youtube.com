@@ -8,6 +8,8 @@ The sections follow the [product specification](SPEC.md). Each section describes
 - [x] ✅ At `0faced5`, Android Layoutlib rendered the welcome, guest and Search screens with sample data in Moksha theme. The welcome banner clips to its bounds. All nine labels across the two browse grids exceeded 4.5:1 contrast in those renders.
 - [x] ✅ Earlier Samsung checks opened guest website results with the query intact, switched WebView to GeckoView and back in signed-out Moksha Settings, and retained Classic dark after relaunch.
 - [x] ✅ The signed default Dev APK at `0faced5`, version code 0, installed in place on a Samsung SM-M307F. One cold `am start -W` reached the protected activity in the foreground with TotalTime 2361 ms. Android classified 17 of 38 frames as janky in the first 10 seconds. This was a debuggable build on a variable network. Android stopped the UI reader. This run establishes neither signed-in screen behavior nor playback.
+- [x] ✅ At `975cdac`, the standard Search render on the host matched the previous image byte for byte. At 200% text size the New releases label wrapped and its tile grew to fit. The lowest contrast among the five visible labels was 8.63:1.
+- [x] ✅ The Samsung SM-M307F accepted the Dev update at `975cdac` in place with the same signer and version code 0. The first cold launch after the update took 2354 ms to first display. Android classified 26 of 37 frames as janky in the first 10 seconds. This debuggable run on a variable network confirmed only that the protected activity reached the foreground. It did not verify playback.
 
 See [earlier device results](docs/verification.md) for the specific revisions tested. A moving timer or selected queue entry cannot establish audible output.
 
@@ -105,7 +107,7 @@ Moksha theme is the default. Classic dark is optional. The expanded player stays
 
 - [x] ✅ Both font licenses ship with the applet. About and help includes the version or development label, independence notice and guidance for reporting problems without private details. Its Moksha Settings button opens the panel that lists the offline licenses.
 - [ ] Open Moksha Settings from About and help and read both font notices to the end under Licenses while offline. Verify the website routes to support, terms and privacy. The standalone SDK exposes no applet update check.
-- [ ] Check large text, mixed scripts and contrast in both themes on a phone. Repeat the sample contrast and wrapping checks after the tile sizing change, switch themes during playback and restore Moksha theme.
+- [ ] Check large text, mixed scripts and contrast in both themes on a phone. Check tile wrapping on the phone, switch themes during playback and restore Moksha theme.
 - [ ] Check unavailable browser fallback and authenticated website return in WebView and shared GeckoView. Verify Android shortcuts and missing handlers.
 - [ ] Check website account and Settings entry, channel management, Premium, Family Center, language, chart location and Google data. Verify fresh account checks on return.
 
