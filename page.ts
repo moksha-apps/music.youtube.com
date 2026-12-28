@@ -5,7 +5,7 @@ const documentKey = crypto.randomUUID();
 let blocked = true;
 // Keep a refresh bounded even when a radio station loads dozens of entries.
 const queueSize = 25;
-let refreshQueue: ((pageIndex: number) => void) | undefined;
+let refreshQueue: ((pageIndex: number, held?: string) => boolean) | undefined;
 const origin = 'https://music.youtube.com';
 type Config = { ytcfg?: { get(key: string): unknown } };
 let pending: string | undefined;
@@ -1354,7 +1354,6 @@ type QueueWindow = {
 let queueWindow: QueueWindow | undefined;
 
 function retireQueue() {
-  queueOrder = undefined;
   if (!queueWindow) return;
   queueWindow = undefined;
   entries = new WeakMap();
@@ -1387,18 +1386,20 @@ function queueVideo(item: Element, target?: string) {
 }
 
 // The whole queue, whichever page of it is loaded. It stays the same while songs
-// only join at the end, so an edited order can continue on the next page.
-type QueueOrder = { id: string; owner: string; media: Element; size: number; positions: WeakMap<Element, number> };
+// only join at the end, so an edited order can continue on the next page. The songs
+// themselves decide that, because the site reuses its rows and builds them again.
+type QueueOrder = { id: string; owner: string; media: Element; songs: string[] };
 let queueOrder: QueueOrder | undefined;
-function orderOf(items: NodeListOf<Element>, owner: string, media: Element, kept: boolean) {
+function orderOf(items: NodeListOf<Element>, owner: string, media: Element) {
   const known = queueOrder;
-  let same = kept && !!known && known.owner === owner && known.media === media && known.size <= items.length;
-  for (let i = 0; same && i < known!.size; i++) same = known!.positions.get(items[i]) === i;
-  const order: QueueOrder = same ? known! : {id: crypto.randomUUID(), owner, media, size: 0, positions: new WeakMap()};
-  for (let i = order.size; i < items.length; i++) order.positions.set(items[i], i);
-  order.size = items.length;
-  queueOrder = order;
-  return order.id;
+  const songs = Array.from(items, item => {
+    const {video, title, artist, duration} = queueDetails(item);
+    return video || JSON.stringify([title, artist, duration]);
+  });
+  const same = !!known && known.owner === owner && known.media === media &&
+    known.songs.length > 0 && known.songs.length <= songs.length && known.songs.every((song, i) => song === songs[i]);
+  queueOrder = {id: same ? known.id : crypto.randomUUID(), owner, media, songs};
+  return queueOrder.id;
 }
 
 function queuePage(items: NodeListOf<Element>, start: number) {
@@ -1706,8 +1707,7 @@ startAgent(definePageModule({
         }
         case 'refreshQueue':
           if (!Number.isSafeInteger(args.page) || args.page < -1) return false;
-          refreshQueue?.(args.page);
-          break;
+          return !!refreshQueue?.(args.page, args.held);
         case 'queuePlay':
         case 'queueMenu': {
           const target = queueTarget(doc, id, args.index, args.revision, args.token);
@@ -1765,12 +1765,14 @@ startAgent(definePageModule({
     const doc = page.document;
     let lastState = '';
     let coverId = '', oldCover = '', lastCover = '';
-    let lastQueue = '';
-    refreshQueue = requested => {
+    let lastQueue = '', queueStamp = '';
+    // True when the app already holds these very lines. [held] is the mark of the ones it has. When
+    // they are older, the lines are sent again, because an update can get lost on its way.
+    refreshQueue = (requested, held) => {
       const id = activeItem(doc);
       const owner = principal();
       const media = doc.querySelector('video,audio');
-      if (!id || !owner || !media) return;
+      if (!id || !owner || !media) return false;
       const items = doc.querySelectorAll('ytmusic-player-queue-item');
       // -1 follows the active entry. A plan can also pin a loaded page.
       const current = queueSelection(items);
@@ -1780,12 +1782,11 @@ startAgent(definePageModule({
       const details = queuePage(items, start);
       const content = JSON.stringify(details);
       const previous = queueWindow;
-      // Other songs in the same place are another queue, even if the site kept its rows. Songs that join at the end are not.
-      const kept = !previous || previous.start !== start || previous.content === content ||
-        previous.size < items.length && content.startsWith(previous.content.slice(0, -1));
-      const queue = orderOf(items, owner, media, kept);
+      const queue = orderOf(items, owner, media);
       const same = previous && previous.owner === owner && previous.media === media && previous.start === start &&
-        previous.content === content && previous.queue === queue;
+        previous.content === content && previous.queue === queue && previous.size <= items.length &&
+        // A swap between identical songs keeps the queue, but no button from before it.
+        Array.from(items).slice(0, previous.size).every((item, i) => previous.positions.get(item) === i);
       const revision = same ? previous.revision : crypto.randomUUID();
       const positions = same ? previous.positions : new WeakMap<Element, number>();
       if (!same || previous.size !== items.length) items.forEach((item, i) => positions.set(item, i));
@@ -1805,9 +1806,12 @@ startAgent(definePageModule({
         rows.push({key: 'empty', value: {id, requested, empty: true, summary}});
       }
       const next = JSON.stringify(rows);
-      if (next === lastQueue) return;
+      if (next === lastQueue && (held === undefined || held === queueStamp)) return true;
+      queueStamp = rows.length ? crypto.randomUUID() : '';
+      if (rows.length) Object.assign(rows[0].value, {stamp: queueStamp});
       page.feed('queue').publish(rows, { complete: false, truncated: items.length > queueSize });
       lastQueue = next;
+      return held === undefined || held === queueStamp;
     };
     const state = () => {
       const media = doc.querySelector<HTMLMediaElement>('video,audio');

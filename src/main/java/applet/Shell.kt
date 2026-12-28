@@ -164,7 +164,7 @@ private val Unanswered = setOf("slow", "failed")
         repeatOnLifecycle(Lifecycle.State.STARTED) {
             for (pause in listOf(4L, 6, 10, 15, 30, 30, 60, 60, 0)) {
                 val found = withContext(Dispatchers.IO) { runCatching { InetAddress.getByName("music.youtube.com") }.isSuccess }
-                if (found) { if (cut) { cut = false; again() }; break }
+                if (found) { if (cut) { cut = false; again(); transport?.wake() }; break }
                 cut = true
                 delay(pause * 1_000)
             }

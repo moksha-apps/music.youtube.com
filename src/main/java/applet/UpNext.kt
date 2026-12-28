@@ -62,7 +62,7 @@ internal fun Transport.queueView(): QueueView {
         listOf(row.optString("artist"), row.optString("duration")).filter { it.isNotBlank() }.joinToString(" · "), row.optString("image"),
         row.optInt("index"), row.optBoolean("selected"), row.optBoolean("playable"), row.optBoolean("options"), path = row.optString("video").let { if (it.isEmpty()) "" else "/watch?v=$it" })
     val current = feed.current
-    val plan = queuePlan?.takeIf { it.revision == feed.revision && it.page == feed.page }
+    val plan = planned
     val site = when {
         plan != null -> plan.order.dropWhile { current in plan.order && it != current }.filter { it != current }.mapNotNull(feed::row).map(::line)
         current / 25 == feed.page && current >= 0 -> feed.rows.filter { it.optInt("index") > current }.map(::line)

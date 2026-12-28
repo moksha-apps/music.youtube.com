@@ -61,6 +61,8 @@ class Transport(private val context: Context, private val browser: Session,
         if (queuePlan == null) planQueue = queue.order
         queuePlan = plan
     }
+    /** The chosen order while its own page of the same songs is loaded. */
+    internal val planned get() = queuePlan?.takeIf { it.page == queue.page && queue.order == planQueue }
     internal var queueRequest by mutableStateOf<QueueRequest?>(null)
         private set
     private var queueDeadline: Job? = null
@@ -77,6 +79,10 @@ class Transport(private val context: Context, private val browser: Session,
     private var queueJob: Job? = null
     private var queueKey: String? = null
     private var queueShown = false
+    // The page that is being looked for to go on. It stays the goal when the site moves to another song meanwhile.
+    private var aim: Int? = null
+    // A queue that gave up is read again by itself only once, until it has worked.
+    private var revived = false
     // Each song may hand over to the next one only once.
     private var handed = ""
     // The song the listener chose to leave, so leaving it doesn't count as its end.
@@ -119,6 +125,13 @@ class Transport(private val context: Context, private val browser: Session,
     /** Reads the queue again after it gave up. */
     internal fun retryQueue() { queueJob?.cancel(); queueKey = null; followQueue() }
 
+    /** The connection or the player is back. A queue that gave up gets one more try. */
+    internal fun wake() {
+        if (!queue.stuck || revived) return
+        revived = true
+        retryQueue()
+    }
+
     internal fun showQueue(shown: Boolean) { queueShown = shown; followQueue() }
 
     // The site's queue is read only while it is on screen, or when a changed order must decide what plays next.
@@ -129,8 +142,9 @@ class Transport(private val context: Context, private val browser: Session,
         if (key == queueKey) return
         queueJob?.cancel()
         queueKey = key
-        if (key == null) queue.reset()
-        else queueJob = scope.launch { queue.follow(key) }
+        // The lines of the song before are gone at once, so nothing can act on them.
+        queue.reset(if (key == null) -1 else aim ?: queuePlan?.page ?: -1)
+        if (key != null) queueJob = scope.launch { queue.follow(key) }
     }
 
     /** Skips to what this screen says comes next. */
@@ -157,6 +171,8 @@ class Transport(private val context: Context, private val browser: Session,
         val at = playedAt?.takeIf { it.first == done.id }?.second
         // The site's own next song is the right one, so it goes on without a gap.
         if (at != null && plan.next(at) == at + 1) return
+        // The same holds from the last place of this page to the first of the next.
+        if (at != null && plan.next(at) == null && plan.leads(at) && !plan.closed && (at + 1) / 25 > plan.page) { queuePlan = null; return }
         guide(plan, at, true)
     }
 
@@ -166,8 +182,9 @@ class Transport(private val context: Context, private val browser: Session,
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (ended) { halt(); pauseRequest?.join() }
-                followQueue()
                 var page = plan.page
+                aim = page
+                followQueue()
                 if (queue.requested != page) queue.turn(page)
                 if (!settled(plan, page)) return@launch astray()
                 // Without the place of the song that ended, the site's current one may already be the next.
@@ -176,9 +193,11 @@ class Transport(private val context: Context, private val browser: Session,
                 var target = plan.next(at)
                 if (target == null && !plan.closed && queue.last > page) {
                     page += 1
+                    aim = page
                     queue.turn(page)
                     if (!settled(plan, page)) return@launch astray()
-                    target = queue.rows.firstOrNull { it.optBoolean("playable") }?.optInt("index")
+                    // The site may have moved there by itself. The song it selected has no button to start it, but it is the one.
+                    target = queue.rows.firstOrNull { it.optBoolean("playable") || it.optBoolean("selected") }?.optInt("index")
                 }
                 if (target == null) {
                     say("That was the last song in your queue.", "Play on") { queuePlan = null; command("next") }
@@ -186,6 +205,7 @@ class Transport(private val context: Context, private val browser: Session,
                 }
                 repeat(2) {
                     if (queue.current == target) {
+                        if (!plays(target)) return@launch astray()
                         if (page != plan.page) queuePlan = null
                         if (track?.playing == false) command("play")
                         return@launch
@@ -194,20 +214,34 @@ class Transport(private val context: Context, private val browser: Session,
                     withTimeoutOrNull(6_000) { while (queueRequest != null) delay(80) }
                     if (!settled(plan, page)) return@launch astray()
                 }
-                if (queue.current != target) astray() else if (page != plan.page) queuePlan = null
+                if (queue.current != target || !plays(target)) astray() else if (page != plan.page) queuePlan = null
             } finally {
-                if (guide === coroutineContext[Job]) { guide = null; followQueue() }
+                if (guide === coroutineContext[Job]) { guide = null; aim = null; followQueue() }
             }
         }
         guide = job
         job.start()
     }
 
-    /** Waits for a page of the very queue [plan] was made for. */
-    private suspend fun settled(plan: QueuePlan, page: Int) = withTimeoutOrNull(6_000) {
-        while (!queue.ready || queue.page != page || queue.order != planQueue || page == plan.page && queue.revision != plan.revision) delay(80)
-        true
-    } == true
+    /** Waits for something, but not while an ad holds everything up. */
+    private suspend fun within(limit: Long, ready: () -> Boolean): Boolean {
+        var left = limit
+        while (!ready()) {
+            if (left <= 0) return false
+            delay(80)
+            if (track?.ad != true) left -= 80
+        }
+        return true
+    }
+
+    /** Waits for a page of the very songs [plan] was made for. */
+    private suspend fun settled(plan: QueuePlan, page: Int) = within(8_000) { queue.ready && queue.page == page && queue.order == planQueue }
+
+    /** Waits until the player itself names the song in this place of the queue. */
+    private suspend fun plays(index: Int) = within(4_000) {
+        val song = queue.row(index)?.optString("video").orEmpty()
+        queue.current == index && song.isNotEmpty() && song == track?.id
+    }
 
     private fun astray() {
         queuePlan = null
@@ -238,10 +272,11 @@ class Transport(private val context: Context, private val browser: Session,
     internal fun checkQueue(revision: String, current: Int) {
         val request = queueRequest
         val id = queueKey
-        if (current >= 0 && id != null) playedAt = id to current
-        val plan = queuePlan
-        // Another page has a revision of its own. It still belongs to the plan while the queue is the same.
-        if (plan != null && (current == -2 || queue.order != planQueue || queue.page == plan.page && plan.revision != revision)) {
+        revived = false
+        // The site can select the next song while the player still names this one.
+        if (current >= 0 && id != null && (playedAt?.first != id || queue.row(current)?.optString("video") == id)) playedAt = id to current
+        // A page can be built again with new revisions. The order holds as long as the songs are the same.
+        if (queuePlan != null && (current == -2 && guide?.isActive != true || queue.order != planQueue)) {
             guide?.cancel()
             endRequest()
             astray()
@@ -327,6 +362,7 @@ class Transport(private val context: Context, private val browser: Session,
         error = ""
         guide?.cancel()
         guide = null
+        aim = null
         playedAt = null
         starting?.cancel()
         starting = null
@@ -360,7 +396,7 @@ class Transport(private val context: Context, private val browser: Session,
         // metadata-free session in succession. Keep Stop available between them.
         if (owner == null && watch == null && track == null && media != null) return
         // Only opaque queue positions may survive this proof check. A fresh
-        // private feed must supply the same revision and new live controls.
+        // private feed must name the same queue and supply new live controls.
         resetPlayback()
         val token = generation
         media = MediaSession(context, "Music").apply {
@@ -549,6 +585,7 @@ class Transport(private val context: Context, private val browser: Session,
         track = next
         if (next.playing && !next.pauseOnly) launching?.let { waiting = waiting - it; launching = null }
         followQueue()
+        if (before != null && before.buffering && !next.buffering || next.playing && before?.playing != true) wake()
         val session = media ?: MediaSession(context, "Music").also { created ->
             media = created
         }
