@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import computer.nirvana.moksha.runtime.MokshaSettings
 
 @Composable
 internal fun DevicePreferences(activity: Activity) {
@@ -44,6 +45,8 @@ internal fun DevicePreferences(activity: Activity) {
         }
         Label("Independent YouTube Music applet. This app is not affiliated with Google or YouTube.")
         Label(version?.let { "Version $it" } ?: "Development build", color = muted)
+        Label("Find the Zen Maru Gothic and IBM Plex Mono notices under Licenses.", color = muted)
+        Action("Open Moksha Settings", Modifier.fillMaxWidth()) { MokshaSettings.show(activity) }
         Label("For account help, terms and privacy, open Help or Settings in the website profile menu. For applet problems, report the screen and the action that failed. Leave out account details and listening history.")
     }
 }

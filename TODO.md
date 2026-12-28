@@ -7,7 +7,7 @@ The sections follow the [product specification](SPEC.md). Each section describes
 - [x] ✅ At `c13700d`, TypeScript, 34 [adapter checks](tests/page.test.mjs) and three [JVM checks](tests/host.sh) passed. The default Dev build included the matching reader and browser policy. Run `node --test tests/page.test.mjs` and, after the Dev build, `sh tests/host.sh`.
 - [x] ✅ Android Layoutlib rendered the welcome, guest and Search screens with sample data in Moksha theme. The welcome banner clips to its bounds. All nine labels across the two browse grids exceeded 4.5:1 contrast in those renders.
 - [x] ✅ Earlier Samsung checks opened guest website results with the query intact, switched WebView to GeckoView and back in signed-out Moksha Settings, and retained Classic dark after relaunch.
-- [x] ✅ On Samsung the default Dev build at `0faced5` reached the foreground on a cold launch. Android reported 2361 ms TotalTime. Android stopped the UI reader, so this measures launch only. Signed-in screens and audible output remain unverified on this build.
+- [x] ✅ The signed default Dev APK at `0faced5`, version code 0, installed in place on a Samsung SM-M307F. One cold `am start -W` reached the protected activity in the foreground with TotalTime 2361 ms. Android classified 17 of 38 frames as janky in the first 10 seconds. This was a debuggable build on a variable network. Android stopped the UI reader. This run establishes neither signed-in screen behavior nor playback.
 
 See [earlier device results](docs/verification.md) for the specific revisions tested. A moving timer or selected queue entry cannot establish audible output.
 
@@ -101,8 +101,8 @@ The applet stores collection, sort order and list or grid choice per profile and
 
 Moksha theme is the default. Classic dark is optional. The expanded player stays dark in both. Both themes use Zen Maru Gothic for text and IBM Plex Mono for counts and times. Moksha Settings is available before sign-in. Android handles alarm, timer, notification, sound and app storage shortcuts.
 
-- [x] ✅ Both font licenses ship with the applet. About and help includes the version or development label, independence notice and guidance for reporting problems without private details.
-- [ ] Make the bundled licenses readable in About and help. Provide an update check and verify the route to support, terms and privacy.
+- [x] ✅ Both font licenses ship with the applet. About and help includes the version or development label, independence notice and guidance for reporting problems without private details. Its Moksha Settings button opens the panel that lists the offline licenses.
+- [ ] Open Moksha Settings from About and help and read both font notices to the end under Licenses while offline. Verify the website routes to support, terms and privacy. The standalone SDK exposes no applet update check.
 - [ ] Check large text, mixed scripts and contrast in both themes on a phone. Check wrapped tile labels, switch themes during playback and restore Moksha theme.
 - [ ] Check unavailable browser fallback and authenticated website return in WebView and shared GeckoView. Verify Android shortcuts and missing handlers.
 - [ ] Check website account and Settings entry, channel management, Premium, Family Center, language, chart location and Google data. Verify fresh account checks on return.
