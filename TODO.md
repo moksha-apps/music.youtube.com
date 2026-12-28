@@ -54,10 +54,13 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Verify horizontal artwork swipes with available previous and next controls. Swipe down to collapse without restarting playback.
 - [ ] Watch the video.
 - [ ] Verify podcast speed, time left and 15-second jumps on an episode with seekable duration. Check that advertisements disable these controls.
-- [ ] Check reorder and removal in the visible website queue, including identical songs. Native controls currently play an entry or open its menu.
+- [x] ✅ Up next offers a session plan for playable entries on one loaded page. Move, remove, clear and undo affect that plan only. Play first and Play next each request one website occurrence on a tap.
+- [x] ✅ Synthetic checks distinguish duplicate songs, reject changed order and stale controls, and require the requested occurrence for selection feedback.
+- [ ] Verify plan playback, closing and reopening Up next, changed queues and unconfirmed selection on a phone. Check audible output separately from selection.
+- [ ] Check reorder and removal on the website. Native edits to the service queue still need an exact target and independent confirmation.
 - [ ] Verify the queue source, selected filter and autoplay when visible in Up next. Change tuning and autoplay in the website player.
 - [ ] Verify the Save queue handoff opens a dialog for the selected queue and leaves submission on the website. Check stale entries and missing controls.
-- [ ] Clear the queue.
+- [ ] Verify clearing the service queue on the website. Clearing a session plan leaves that queue intact.
 - [ ] Verify active lyric highlighting, scroll to stop following, resume and share a line without sending. Static lyrics have no time data.
 - [ ] ⚠️ Check reading comments in the native player. Verify sorting, writing and replies on the visible site using synthetic content.
 - [ ] Verify the sleep timer expires during playback, persists across catalog navigation and cancels on Stop or website handoff.

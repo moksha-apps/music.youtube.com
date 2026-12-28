@@ -2,6 +2,12 @@ package applet
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,7 +30,7 @@ import org.json.JSONObject
 
 @Composable
 fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, close: () -> Unit, openPlayer: () -> Unit) {
-    var requested by remember(session, id) { mutableIntStateOf(-1) }
+    var requested by remember(session, id) { mutableIntStateOf(player.queuePlan?.page ?: -1) }
     var fresh by remember(session, id, requested) { mutableStateOf(false) }
     var empty by remember(session, id, requested) { mutableStateOf(false) }
     var summary by remember(session, id, requested) { mutableStateOf<JSONObject?>(null) }
@@ -39,6 +45,14 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
             row.optString("title").contains(needle, ignoreCase = true) ||
                 row.optString("artist").contains(needle, ignoreCase = true)
         }
+    }
+    val first = rows.firstOrNull()
+    val revision = first?.optString("revision").orEmpty()
+    val selectedIndex = first?.optInt("current", -1) ?: -1
+    val plan = player.queuePlan
+    val ready = fresh && selectedIndex != -2 && player.queueRequest == null
+    LaunchedEffect(fresh, revision, selectedIndex, empty) {
+        if (fresh && (revision.isNotEmpty() || empty)) player.checkQueue(revision, selectedIndex)
     }
     val current = rows.indices.singleOrNull { rows[it].optBoolean("selected") }
     var initialScroll by remember(session, id, requested) { mutableStateOf(true) }
@@ -98,7 +112,26 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
                 }
             }
         }
-        if (!fresh && rows.isNotEmpty()) Label("Checking queue…", size = 13, color = muted)
+        if (player.queueNotice.isNotBlank()) Label(player.queueNotice,
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, size = 13, color = accent)
+        if (plan != null) {
+            if (fresh && plan.revision == revision) {
+                PlanEditor(plan, rows, player, selectedIndex, ready)
+            } else {
+                var waiting by remember { mutableStateOf(true) }
+                LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(4500)
+                    waiting = false
+                }
+                Label(if (waiting) "Checking your plan against the queue…" else "Could not confirm the queue. Open the player or end the plan.",
+                    Modifier.weight(1f), color = muted)
+                if (!waiting) Action("Website player", Modifier.fillMaxWidth(), action = openPlayer)
+                Action("End plan", Modifier.fillMaxWidth()) { player.queuePlan = null }
+            }
+            return@Column
+        }
+        if (selectedIndex == -2) Label("Multiple current items. Check the website player.", size = 13, color = muted)
+        else if (!fresh && rows.isNotEmpty()) Label("Checking queue…", size = 13, color = muted)
         if (fresh) summary?.let { info ->
             val source = info.optString("source")
             val tuning = info.optString("tuning")
@@ -110,18 +143,17 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
             val detail = listOf(source, tuning, autoplay).filter { it.isNotBlank() }.joinToString(" · ")
             if (detail.isNotBlank()) Label(detail, size = 13, color = muted, lines = 2)
         }
-        val first = rows.firstOrNull()
         if (first != null) {
             val page = first.getInt("page")
             val last = first.getInt("last")
             if (last > 0) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Action("Previous", Modifier.semantics { contentDescription = "Previous queue page" }, tone = Tone.PLAIN, enabled = page > 0) {
+                    Action("Previous", Modifier.semantics { contentDescription = "Previous queue page" }, tone = Tone.PLAIN, enabled = ready && page > 0) {
                         focus.clearFocus(force = true)
                         requested = page - 1
                     }
                     Label("${page + 1} / ${last + 1}", Modifier.weight(1f), size = 13)
-                    Action("Next", Modifier.semantics { contentDescription = "Next queue page" }, tone = Tone.PLAIN, enabled = page < last) {
+                    Action("Next", Modifier.semantics { contentDescription = "Next queue page" }, tone = Tone.PLAIN, enabled = ready && page < last) {
                         focus.clearFocus(force = true)
                         requested = page + 1
                     }
@@ -140,13 +172,22 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
                     focus.clearFocus(force = true)
                     term = ""
                     list.requestScrollToItem(current ?: 0)
-                } else if (first.optInt("current", -1) >= 0) Action("Current item", tone = Tone.PLAIN) {
+                } else if (selectedIndex >= 0) Action("Current item", tone = Tone.PLAIN, enabled = ready) {
                     focus.clearFocus(force = true)
                     if (current == null) requested = -1
                     else scope.launch { list.scrollToItem(current) }
                 }
             }
-            Label("Showing " + shown.size + " of " + rows.size + " entries on this page", size = 13, color = muted)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Label("${shown.size} of ${rows.size} on this page", Modifier.weight(1f), size = 13, color = muted)
+                if (term.isBlank() && rows.any { it.optBoolean("playable") }) {
+                    Action("Plan order", tone = Tone.PLAIN, enabled = ready) {
+                        focus.clearFocus(force = true)
+                        player.queuePlan = QueuePlan.start(revision, page,
+                            rows.filter { it.optBoolean("playable") }.map { it.getInt("index") })
+                    }
+                }
+            }
             if (last > 0 && term.isNotEmpty()) {
                 Label("Use Previous and Next to search other pages.", size = 13, color = muted)
             }
@@ -162,8 +203,8 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
             items(shown, key = { it.getString("token") }) { row ->
                 val index = row.getInt("index")
                 val selected = row.optBoolean("selected")
-                val tap = if (fresh && row.optBoolean("playable")) Modifier.clickable(onClickLabel = "Play this entry") {
-                    player.command("queuePlay", entry = row)
+                val tap = if (ready && row.optBoolean("playable")) Modifier.clickable(role = Role.Button, onClickLabel = "Play this entry") {
+                    player.playEntry(row)
                 } else Modifier
                 Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).then(tap).heightIn(min=52.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
@@ -174,14 +215,14 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
                             Label(listOf(row.optString("artist"),row.optString("duration")).filter { it.isNotBlank() }.joinToString(" · "),size=13,color=muted,lines=1)
                         }
                     }
-                    if (fresh && row.optBoolean("options")) Tool(Symbol.More,"Options for item ${index+1} on website") {
+                    if (ready && row.optBoolean("options")) Tool(Symbol.More,"Options for item ${index+1} on website") {
                         player.command("queueMenu", entry = row, onAccepted = openPlayer)
                     }
                 }
             }
         }
         val save = summary?.optString("save").orEmpty()
-        if (fresh && first != null && save.isNotBlank()) {
+        if (ready && first != null && save.isNotBlank()) {
             Action("Save queue to playlist on website", Modifier.fillMaxWidth()) {
                 player.command("saveQueueMenu", entry = first, menu = save, onAccepted = openPlayer)
             }
@@ -192,5 +233,66 @@ fun UpNext(artwork: Artwork, session: Session, id: String, player: Transport, cl
                 player.command("tab", tab = "Up next", onAccepted = openPlayer)
             }
         } else Action("Website player", Modifier.fillMaxWidth(), tone = Tone.PLAIN, action = openPlayer)
+    }
+}
+
+@Composable
+private fun ColumnScope.PlanEditor(plan: QueuePlan, rows: List<JSONObject>, player: Transport, current: Int, ready: Boolean) {
+    val byIndex = remember(rows) { rows.associateBy { it.getInt("index") } }
+    val next = plan.next(current)?.let(byIndex::get)
+    val list = remember(plan.revision) { LazyListState() }
+    fun change(updated: QueuePlan?) {
+        if (player.queuePlan === plan && player.queueRequest == null) player.queuePlan = updated
+    }
+    fun play(row: JSONObject) {
+        if (player.queuePlan === plan && row.optString("revision") == plan.revision) player.playEntry(row)
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Label("Session plan", Modifier.weight(1f), 18, weight = FontWeight.Bold)
+        Action("End plan", tone = Tone.PLAIN, enabled = ready) { change(null) }
+    }
+    LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Label("Arrange playable items on this page. Tap to play each one. YouTube Music keeps its own order and autoplay.",
+                color = muted, size = 13)
+        }
+        if (plan.order.isEmpty()) item { Label("This plan is empty.") }
+        itemsIndexed(plan.order, key = { _, source -> source }) { position, source ->
+            val row = byIndex[source] ?: return@itemsIndexed
+            val selected = source == current
+            Group {
+                Row(Modifier.fillMaxWidth().padding(start = 10.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Label("${position + 1} · Queue item ${source + 1}", size = 12, color = muted, mono = true)
+                        Label(row.optString("title"), weight = FontWeight.SemiBold, lines = 2)
+                        if (row.optString("artist").isNotBlank()) Label(row.optString("artist"), color = muted, size = 13, lines = 1)
+                    }
+                    when {
+                        selected -> Label("Current", Modifier.padding(8.dp), color = accent, size = 13)
+                        !row.optBoolean("playable") -> Label("Unavailable", Modifier.padding(8.dp), color = muted, size = 13)
+                        ready -> Tool(Symbol.Play, "Play queue item ${source + 1}") { play(row) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    Action("Up", Modifier.semantics { contentDescription = "Move item ${source + 1} up" },
+                        Tone.PLAIN, ready && position > 0) { change(plan.move(source, position - 1)) }
+                    Action("Down", Modifier.semantics { contentDescription = "Move item ${source + 1} down" },
+                        Tone.PLAIN, ready && position < plan.order.lastIndex) { change(plan.move(source, position + 1)) }
+                    Action("Remove", Modifier.semantics { contentDescription = "Remove item ${source + 1} from plan" },
+                        Tone.PLAIN, ready) { change(plan.remove(source)) }
+                }
+            }
+        }
+    }
+    if (plan.notice.isNotBlank()) Label(plan.notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = accent, size = 13)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        if (next != null) {
+            val label = if (current in plan.order) "Play next" else "Play first"
+            Action(label, tone = Tone.MAIN, enabled = ready && next.optBoolean("playable")) { play(next) }
+        }
+        if (plan.canUndo) Action("Undo", tone = Tone.PLAIN, enabled = ready) { change(plan.undo()) }
+        if (plan.order.isNotEmpty()) Action("Clear plan", tone = Tone.PLAIN, enabled = ready) { change(plan.clear()) }
     }
 }

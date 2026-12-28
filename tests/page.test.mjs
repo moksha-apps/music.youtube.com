@@ -401,10 +401,17 @@ function queueFixture(page, items) {
 
 function queueRow() {
   const item = {
-    clicks: 0, hasAttribute: () => false, menus: [],
-    querySelector: name => name === '.song-title' ? {textContent:'Repeated title'} : null,
-    querySelectorAll: name => name.includes('menu') ? item.menus : [],
+    clicks: 0, plays: 0, selected: false, title: 'Repeated title', menus: [], buttons: [],
+    hasAttribute: key => key === 'selected' && item.selected,
+    querySelector: name => name === '.song-title' ? {textContent:item.title} : null,
+    querySelectorAll: name => name.includes('menu') ? item.menus :
+      name.startsWith('ytmusic-play-button') ? item.buttons : [],
   };
+  item.buttons.push({
+    getClientRects: () => [1],
+    closest: selector => selector === 'ytmusic-player-queue-item' ? item : null,
+    click() { item.plays++; },
+  });
   item.menus.push({
     getClientRects: () => [1],
     closest: selector => selector === 'ytmusic-player-queue-item' ? item : null,
@@ -412,6 +419,67 @@ function queueRow() {
   });
   return item;
 }
+
+test('queue play requires the original order even for swaps elsewhere and across pages', async () => {
+  const page = await fixture(playerPath);
+  const items = Array.from({length:28}, () => queueRow());
+  const refresh = queueFixture(page, items);
+  const act = row => page.act('transport', {...row, action:'queuePlay'});
+  const first = (await refresh())[1].value;
+  assert.ok(first.revision);
+  [items[26], items[27]] = [items[27], items[26]];
+  assert.equal(await act(first), false);
+  const second = (await refresh())[1].value;
+  assert.notEqual(first.revision, second.revision);
+  items[0].title = 'Changed neighbor';
+  assert.equal(await act(second), false);
+  const fresh = (await refresh())[1].value;
+  assert.equal(await act({...fresh, revision:first.revision}), false);
+  assert.equal(await act({...fresh, index:2}), false);
+  assert.equal(await act(fresh), true);
+  assert.equal(await act(fresh), false);
+  assert.deepEqual(items.slice(0,3).map(item => item.plays), [0,1,0]);
+});
+
+test('queue selection moves within a plan but retires prior gestures', async () => {
+  const page = await fixture(playerPath);
+  const items = [queueRow(), queueRow(), queueRow()];
+  items[0].selected = true;
+  const refresh = queueFixture(page, items);
+  const play = row => page.act('transport', {...row, action:'queuePlay'});
+  const previous = await refresh();
+  assert.equal(await play(previous[0].value), false);
+  assert.equal(await play(previous[1].value), true);
+  items[0].selected = false;
+  items[1].selected = true;
+  const next = await refresh();
+  assert.equal(next[2].value.revision, previous[2].value.revision);
+  assert.equal(next[2].value.current, 1);
+  assert.equal(await play(previous[2].value), false);
+  items[0].selected = true;
+  assert.equal(await play(next[2].value), false);
+  const ambiguous = await refresh();
+  assert.ok(ambiguous.every(row => !row.value.playable && !row.value.options));
+  assert.equal(await play(ambiguous[2].value), false);
+  assert.deepEqual(items.map(item => item.plays), [0,1,0]);
+});
+
+test('queue playback refuses expired owners, replaced buttons and media changes', async () => {
+  const page = await fixture(playerPath);
+  const items = [queueRow(), queueRow()];
+  const refresh = queueFixture(page, items);
+  const play = row => page.act('transport', {...row, action:'queuePlay'});
+  const first = (await refresh())[0].value;
+  items[0].buttons[0] = {...items[0].buttons[0]};
+  assert.equal(await play(first), false);
+  const second = (await refresh())[0].value;
+  page.doc.media = {paused:false};
+  assert.equal(await play(second), false);
+  const third = (await refresh())[0].value;
+  page.config.LOGGED_IN = false;
+  assert.equal(await play(third), false);
+  assert.equal(items[0].plays, 0);
+});
 
 test('queue menus bind to one visible occurrence and reject button replacement', async () => {
   const page = await fixture(playerPath);

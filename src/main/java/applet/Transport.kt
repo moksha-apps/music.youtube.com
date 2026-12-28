@@ -43,6 +43,56 @@ class Transport(private val context: Context, private val browser: Session,
         private set
     private var media: MediaSession? = null
     private val notice = PlaybackNotice(context)
+    private var queueOwner: String? = null
+    internal var queuePlan by mutableStateOf<QueuePlan?>(null)
+    internal var queueRequest by mutableStateOf<QueueRequest?>(null)
+        private set
+    internal var queueNotice by mutableStateOf("")
+        private set
+    private var queueDeadline: Job? = null
+
+    internal fun playEntry(row: JSONObject) {
+        val live = track ?: return
+        if (owner == null || owner != currentOwner() || live.pauseOnly || row.optString("id") != live.id || !row.optBoolean("playable") ||
+            row.optBoolean("selected") || queueRequest != null) return
+        if (starting?.isActive == true || pauseRequest?.isActive == true) {
+            finishQueueRequest("Wait for the player to finish the previous request.")
+            return
+        }
+        val request = QueueRequest(row.getString("revision"), row.getInt("index"), row.getString("token"))
+        queueDeadline?.cancel()
+        queueRequest = request
+        queueNotice = "Checking selection of item ${request.index + 1}…"
+        queueDeadline = scope.launch {
+            delay(5500)
+            if (queueRequest === request) finishQueueRequest("Selection unconfirmed. Check the website queue.")
+        }
+        command("queuePlay", entry = row)
+    }
+
+    internal fun checkQueue(revision: String, current: Int) {
+        val request = queueRequest
+        if (queuePlan != null && (queuePlan?.revision != revision || current == -2)) {
+            queuePlan = null
+            finishQueueRequest("The queue changed. The local plan was discarded.")
+        } else if (request != null && request.revision != revision) {
+            finishQueueRequest("The queue changed. Selection unconfirmed.")
+        } else if (request?.confirmedBy(revision, current) == true) {
+            finishQueueRequest("Item ${current + 1} selected on YouTube Music.")
+        }
+    }
+
+    private fun finishQueueRequest(message: String) {
+        queueDeadline?.cancel()
+        queueDeadline = null
+        queueRequest = null
+        queueNotice = message
+        if (message.isNotEmpty()) queueDeadline = scope.launch {
+            delay(4500)
+            queueNotice = ""
+        }
+    }
+
     private var watch: Job? = null
     // A queue selection or skip can start audio, even while the current item is paused.
     private var starting: Job? = null
@@ -76,6 +126,13 @@ class Transport(private val context: Context, private val browser: Session,
     }
 
     fun clear() {
+        queueOwner = null
+        queuePlan = null
+        finishQueueRequest("")
+        resetPlayback()
+    }
+
+    private fun resetPlayback() {
         generation++
         error = ""
         starting?.cancel()
@@ -104,7 +161,9 @@ class Transport(private val context: Context, private val browser: Session,
         // Navigation, owner verification and feed binding can request the same
         // metadata-free session in succession. Keep Stop available between them.
         if (owner == null && watch == null && track == null && media != null) return
-        clear()
+        // Only opaque queue positions may survive this proof check. A fresh
+        // private feed must supply the same revision and new live controls.
+        resetPlayback()
         val token = generation
         media = MediaSession(context, "Music").apply {
             setCallback(object : MediaSession.Callback() {
@@ -120,6 +179,11 @@ class Transport(private val context: Context, private val browser: Session,
 
     fun observe(expected: String, bound: () -> Unit) {
         pauseOnly()
+        if (queueOwner != expected) {
+            queuePlan = null
+            finishQueueRequest("")
+        }
+        queueOwner = expected
         val token = generation
         owner = expected
         watch = scope.launch {
@@ -175,6 +239,7 @@ class Transport(private val context: Context, private val browser: Session,
                 tab: String? = null, entry: JSONObject? = null, rate: Float? = null, menu: String? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             cancelStart()
+            if (queueRequest != null) finishQueueRequest("Pause requested. Check the current item.")
             starting?.cancel()
             startCheck?.cancel()
             val token = generation
@@ -199,9 +264,12 @@ class Transport(private val context: Context, private val browser: Session,
         if (action == "play" && item.playing) return
         if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
         if (startsPlayback) startCheck?.cancel()
+        val selection = if (action == "queuePlay") queueRequest ?: return else null
+        if (selection != null && selection.token != entry?.optString("token")) return
         val operation = scope.launch {
             try {
                 fun current() = token == generation && currentOwner() == expected &&
+                    (selection == null || queueRequest === selection) &&
                     track?.id == item.id && track?.pauseOnly == item.pauseOnly
                 if (browser.accountScope("main") != expected || !current() ||
                     browser.accountScope("player") != expected || !current()) return@launch
@@ -219,6 +287,7 @@ class Transport(private val context: Context, private val browser: Session,
                 if (entry != null) {
                     if (entry.optString("id") != item.id) return@launch
                     args.put("token", entry.getString("token")).put("index", entry.getInt("index"))
+                        .put("revision", entry.getString("revision"))
                 }
                 if (startsPlayback) {
                     if (!restoreSound()) { error = "Could not restore sound. Check the player."; return@launch }
@@ -227,6 +296,10 @@ class Transport(private val context: Context, private val browser: Session,
                 ensureActive()
                 val accepted = browser.control("player", "transport", args, Arguments) { it == "true" }
                 if (!current()) return@launch
+                if (selection != null && !accepted) {
+                    finishQueueRequest("Item unavailable or changed. Check Up next.")
+                    return@launch
+                }
                 error = if (accepted) "" else "Use the site player for this control."
                 if (accepted) onAccepted?.invoke()
                 if (action == "play" && accepted) startCheck = scope.launch {
@@ -253,6 +326,8 @@ class Transport(private val context: Context, private val browser: Session,
         }
         val buttons = next.mediaButtons()
         if (buttons == null) {
+            queuePlan = null
+            finishQueueRequest("")
             notice.clear()
             session.setMetadata(null)
             session.setCallback(object : MediaSession.Callback() {

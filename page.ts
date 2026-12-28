@@ -17,11 +17,13 @@ function principal() {
   const signed = config?.get?.('LOGGED_IN');
   const id = config?.get?.('DATASYNC_ID');
   if (signed !== true || typeof id !== 'string' || !/^\d{5,40}\|\|\d{0,40}$/.test(id)) {
+    if (pending) retireQueue();
     pending = undefined;
     digest = null;
     return signed === false ? false : null;
   }
   if (pending !== id) {
+    retireQueue();
     digest = null;
     pending = id;
     crypto.subtle.digest('SHA-256', new TextEncoder().encode(id)).then(bytes => {
@@ -529,7 +531,7 @@ function panelEntries(panel: Element, name: string, id: string): PanelEntry[] {
   return result;
 }
 
-const entries = new WeakMap<Element, {
+let entries = new WeakMap<Element, {
   signature: string; token: string; play?: HTMLElement; menu?: HTMLElement;
 }>();
 
@@ -622,19 +624,80 @@ function queueSummary(doc: Document) {
 
 function queueControl(item: Element, selector: string) {
   const visible = Array.from(item.querySelectorAll<HTMLElement>(selector)).filter(button =>
-    visibleControl(button) && !button.closest('[aria-hidden=true],[inert]') &&
+    visibleControl(button) && !button.closest('[aria-hidden=true],[inert],form,[type=submit]') &&
     button.closest('ytmusic-player-queue-item') === item);
   return visible.length === 1 ? visible[0] : undefined;
 }
 
-function queueEntry(item: Element, index: number) {
+// A plan can survive moving the playhead within the same loaded page.
+// A gesture cannot. Keep the page revision separate from single-use buttons.
+type QueueWindow = {
+  owner: string; revision: string; media: Element; id: string; current: number;
+  requested: number; start: number; size: number; positions: WeakMap<Element, number>;
+  content: string;
+};
+let queueWindow: QueueWindow | undefined;
+
+function retireQueue() {
+  if (!queueWindow) return;
+  queueWindow = undefined;
+  entries = new WeakMap();
+}
+
+function queueSelection(items: NodeListOf<Element>) {
+  let current = -1;
+  for (let i = 0; i < items.length; i++) {
+    if (!items[i].hasAttribute('selected')) continue;
+    if (current !== -1) return -2;
+    current = i;
+  }
+  return current;
+}
+
+function queueDetails(item: Element) {
   const title = clean(item.querySelector('.song-title'));
   const artist = clean(item.querySelector('.byline'));
   const duration = clean(item.querySelector('.duration'));
+  const target = item.querySelector<HTMLAnchorElement>('a[href*="watch"]')?.href;
+  return {title, artist, duration, target};
+}
+
+function queuePage(items: NodeListOf<Element>, start: number) {
+  const details = [];
+  for (let i = start; i < Math.min(items.length, start + queueSize); i++) details.push(queueDetails(items[i]));
+  return details;
+}
+
+function sameQueue(view: QueueWindow, items: NodeListOf<Element>, content: string) {
+  if (view.size !== items.length || view.content !== content) return false;
+  // A swap elsewhere, even between identical songs, invalidates the order.
+  for (let i = 0; i < items.length; i++) if (view.positions.get(items[i]) !== i) return false;
+  return true;
+}
+
+function queueTarget(doc: Document, id: string, index: number, revision: string, token: string) {
+  const view = queueWindow;
+  if (doc.hidden || !view || view.revision !== revision || view.owner !== principal() || view.id !== id ||
+      view.media !== doc.querySelector('video,audio') || !Number.isSafeInteger(index) ||
+      index < view.start || index >= view.start + queueSize || view.current === -2) return;
+  const items = doc.querySelectorAll('ytmusic-player-queue-item');
+  const item = items[index];
+  if (!item || !entries.has(item)) return;
+  if (queueSelection(items) !== view.current ||
+      !sameQueue(view, items, JSON.stringify(queuePage(items, view.start)))) {
+    retireQueue();
+    return;
+  }
+  const entry = queueEntry(item, index);
+  if (entry.token !== token) return;
+  return {item, entry};
+}
+
+function queueEntry(item: Element, index: number, details = queueDetails(item)) {
+  const {title, artist, duration, target} = details;
   const selected = item.hasAttribute('selected');
   const play = queueControl(item, 'ytmusic-play-button-renderer[role=button]');
   const menu = queueControl(item, 'ytmusic-menu-renderer button');
-  const target = item.querySelector<HTMLAnchorElement>('a[href*="watch"]')?.href;
   const signature = JSON.stringify([index, title, artist, duration, selected, target]);
   const prior = entries.get(item);
   const token = prior?.signature === signature && prior.play === play && prior.menu === menu
@@ -825,9 +888,7 @@ startAgent(definePageModule({
           return !doc.hidden && openMenu(songMenu(doc), args.menu);
         case 'saveQueueMenu': {
           const panel = selectedPanel(doc, 'Up next');
-          if (!panel || doc.hidden || !Number.isSafeInteger(args.index) || args.index < 0) return false;
-          const item = doc.querySelectorAll('ytmusic-player-queue-item')[args.index];
-          if (!item || !entries.has(item) || queueEntry(item, args.index).token !== args.token) return false;
+          if (!panel || !queueTarget(doc, id, args.index, args.revision, args.token)) return false;
           return openMenu(saveQueueMenu(panel), args.menu);
         }
         case 'refreshQueue':
@@ -836,13 +897,11 @@ startAgent(definePageModule({
           break;
         case 'queuePlay':
         case 'queueMenu': {
-          if (!Number.isSafeInteger(args.index) || args.index < 0) return false;
-          const item = doc.querySelectorAll('ytmusic-player-queue-item')[args.index];
-          if (!item) return false;
-          if (!entries.has(item)) return false;
-          const entry = queueEntry(item, args.index);
+          const target = queueTarget(doc, id, args.index, args.revision, args.token);
+          if (!target) return false;
+          const {item, entry} = target;
           const play = args.action === 'queuePlay';
-          if (entry.token !== args.token || !(play ? entry.playable : entry.options)) return false;
+          if (!(play ? entry.playable : entry.options)) return false;
           const button = play ? entries.get(item)?.play : entries.get(item)?.menu;
           if (!button || doc.hidden) return false;
           entries.delete(item);
@@ -896,18 +955,32 @@ startAgent(definePageModule({
     let lastQueue = '';
     refreshQueue = requested => {
       const id = activeItem(doc);
-      if (!id || !principal()) return;
+      const owner = principal();
+      const media = doc.querySelector('video,audio');
+      if (!id || !owner || !media) return;
       const items = doc.querySelectorAll('ytmusic-player-queue-item');
-      // -1 follows the active entry. A different playing item starts a new window.
-      const selected = doc.querySelector('ytmusic-player-queue-item[selected]');
-      const current = selected ? Array.prototype.indexOf.call(items, selected) as number : -1;
+      // -1 follows the active entry. A plan can also pin a loaded page.
+      const current = queueSelection(items);
       const last = Math.max(0, Math.ceil(items.length / queueSize) - 1);
       const index = requested < 0 ? Math.floor(Math.max(0, current) / queueSize) : Math.min(requested, last);
       const start = index * queueSize;
+      const details = queuePage(items, start);
+      const content = JSON.stringify(details);
+      const previous = queueWindow;
+      const same = previous && previous.owner === owner && previous.media === media &&
+        previous.start === start && sameQueue(previous, items, content);
+      const revision = same ? previous.revision : crypto.randomUUID();
+      const positions = same ? previous.positions : new WeakMap<Element, number>();
+      if (!same) items.forEach((item, i) => positions.set(item, i));
+      if (!same || previous.current !== current || previous.id !== id || previous.requested !== requested)
+        entries = new WeakMap();
+      queueWindow = {owner, revision, media, id, current, requested, start, size: items.length, positions, content};
       const rows = [];
-      for (let i = start; i < Math.min(items.length, start + queueSize); i++) {
-        const entry = queueEntry(items[i], i);
-        rows.push({ key: entry.token, value: { id, ...entry, requested, page: index, last, current } });
+      for (const [offset, detail] of details.entries()) {
+        const i = start + offset;
+        const entry = queueEntry(items[i], i, detail);
+        if (current === -2) entry.playable = entry.options = false;
+        rows.push({ key: entry.token, value: { id, ...entry, requested, page: index, last, current, revision } });
       }
       const summary = queueSummary(doc);
       if (rows.length && summary) Object.assign(rows[0].value, {summary});
@@ -922,7 +995,10 @@ startAgent(definePageModule({
     const state = () => {
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = activeItem(doc);
-      if (!media || !principal()) {
+      const owner = principal();
+      const ad = doc.querySelector('.ad-showing');
+      if (!media || !owner || !id || media.error || ad) retireQueue();
+      if (!media || !owner) {
         skipTarget = undefined;
         if (lastState) {
           lastState = '';
@@ -956,7 +1032,6 @@ startAgent(definePageModule({
         }
         return;
       }
-      const ad = doc.querySelector('.ad-showing');
       if (ad) {
         const promo = ad.contains(media) ? advertisement(ad).info : undefined;
         const info = {id, ad: true, playing: !media.paused && !media.ended, promo};
@@ -1047,7 +1122,13 @@ startAgent(definePageModule({
       attributeFilter: ['src','href','hidden','aria-hidden','aria-pressed','aria-label','disabled','selected'] });
     schedule();
     window.setTimeout(schedule, 1500);
-    page.onDocument(() => { entriesByRow = new WeakMap(); lastQueue = ''; state(); schedule(); });
+    page.onDocument(() => {
+      entriesByRow = new WeakMap();
+      entries = new WeakMap();
+      lastQueue = '';
+      state();
+      schedule();
+    });
     const userPlayback = (e: Event) => {
       if (e.isTrusted && !doc.hidden) blocked = false;
     };

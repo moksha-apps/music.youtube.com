@@ -9,6 +9,6 @@ cache="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/org.jetbrai
 [ -n "$version" ] && [ -d "$classes" ] || { echo "Build the default Dev APK first." >&2; exit 1; }
 runtime=$(find "$cache/$version" -name "kotlin-stdlib-$version.jar" -print -quit)
 [ -n "$runtime" ] || { echo "Missing Kotlin runtime for the Dev build." >&2; exit 1; }
-for check in tests/PreferenceChecks.java tests/MediaChecks.java; do
+for check in tests/PreferenceChecks.java tests/MediaChecks.java tests/QueueChecks.java; do
     "${JAVA_HOME:?Set JAVA_HOME to JDK 17}/bin/java" -cp "$classes:$runtime" "$check"
 done
