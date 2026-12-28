@@ -484,7 +484,9 @@ class MainActivity : ComponentActivity() {
         mounted = false
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
-                prefs.edit().putString("order", (displayOrder - handle).joinToString(","))
+                val edit = prefs.edit()
+                prefs.all.keys.filter { it.startsWith("library.$handle.") }.forEach { edit.remove(it) }
+                edit.putString("order", (displayOrder - handle).joinToString(","))
                     .putStringSet("deleting", blocked).putStringSet("pending", waiting)
                     .putString("slots", remaining.joinToString(",")).putInt("selected", 0).commit()
             }
@@ -643,6 +645,7 @@ class MainActivity : ComponentActivity() {
                     checking = false
                     pageFailed = false
                     endBrowseGuard()
+                    catalogMemory.restoreLibrary(prefs, slots[selected], key)
                     owner = key
                     presentSpeech()
                     if (playing && playerReady) {

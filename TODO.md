@@ -22,7 +22,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Pin to Listen again.
 - [ ] Verify that long press and overflow open the selected occurrence’s website menu. Check stale rows, hidden controls and the playback warning.
 - [ ] Save a song to a playlist.
-- [ ] Share.
+- [ ] Check the share preview for songs, channels, episodes, mixes and playlists. Exclude tracking data and avoid sending.
 - [ ] Find something you played before.
 - [ ] Remove one song from history.
 - [ ] Pause or clear history.
@@ -39,7 +39,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 4. Finding music
 
 - [ ] Search for music.
-- [ ] ⚠️ Search all library pages. The current search covers only loaded entries on the selected library page.
+- [ ] ⚠️ Search all library pages. Verify that a query opened from Search follows collection and page changes. Matching covers the current page only.
 - [ ] Verify Android speech recognition, cancellation and unavailable recognition. Confirm the result appears for review after renewed profile proof.
 - [ ] Verify deleting a single recent search and clearing this session. Website history stays separate.
 
@@ -69,10 +69,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 7. Library and offline listening
 
-- [ ] Verify collection changes, grid, list and page order when switching tabs. Check isolation on profile change.
-- [ ] Create a playlist.
+- [ ] Verify collection, grid and page sort order after relaunch. Check isolation between channels and removal of display preferences when forgetting a profile.
+- [ ] Check the New playlist website dialog. Verify privacy, channel eligibility, cancellation and the resulting list using a synthetic account.
 - [ ] Add songs to a playlist.
-- [ ] Edit a playlist.
+- [ ] Verify the Edit playlist website dialog only for eligible playlists. Check stale buttons and automatic lists.
 - [ ] Remove or move one song.
 - [ ] Verify title sorting and search within the loaded playlist page. Exclude suggestions from search and leave the saved order intact.
 - [ ] Work on a playlist together.
@@ -117,7 +117,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## Recovery and decisions
 
 - [ ] Keep controls reachable while buffering.
-- [ ] Distinguish empty history, library, queue and downloads from network failure.
+- [ ] Check explicit empty history and library notices on the device. Distinguish empty queues and downloads from network failure.
 - [ ] Offer permitted downloads during outages, regional restrictions or session expiry and show retry, reconnect or update as appropriate.
 - [ ] Choose a visible entry for voice and hum search.
 - [ ] Confirm playlist collaboration, automatic lists, offline rights, ads, remote devices and error handling against the service.

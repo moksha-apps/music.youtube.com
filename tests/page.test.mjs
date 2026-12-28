@@ -247,3 +247,57 @@ test('release header preserves the supplied playlist context and rejects unrelat
   assert.equal(detail.actions.length, 1);
   assert.equal(detail.actions[0].path, target);
 });
+
+test('library emptiness requires a matching collection and an explicit empty notice', async () => {
+  for (const [path, message] of [
+    ['/library', 'Your library is empty'], ['/library/albums', 'No albums in your library'],
+    ['/library/podcast_channels', 'No podcast channels yet'], ['/library/songs', 'No songs saved yet'],
+  ]) {
+    const page = await fixture(path);
+    const marker = page.doc.message = {getClientRects:() => [1], closest:() => null};
+    for (const text of ['No songs available offline', 'No playlists yet', 'Offline', message]) {
+      marker.textContent = text;
+      const rows = page.refresh();
+      if (text === message) assert.equal(rows[0].value.title, message);
+      else assert.equal(rows.length, 0);
+    }
+  }
+});
+
+test('playlist launchers open one current dialog and never edit automatic lists', async () => {
+  for (const [route, label] of [
+    ['/library/playlists', 'New playlist'],
+    ['/playlist?list=PLabcdefghijk', 'Edit playlist'],
+    ['/playlist?list=LM', null], ['/playlist?list=RDabcdefghijk', null],
+  ]) {
+    const page = await fixture(route, [row('Example')]);
+    let clicks = 0;
+    const button = {
+      getClientRects: () => [1], closest: () => null, getAttribute: () => null,
+      textContent: label || 'Edit playlist', click() { clicks++; },
+    };
+    const all = page.doc.querySelectorAll.bind(page.doc);
+    let buttons = [button];
+    page.doc.querySelectorAll = selector => selector.startsWith('ytmusic-browse-response button') ||
+      selector.startsWith('ytmusic-responsive-header-renderer button') ? buttons : all(selector);
+    const dialog = page.refresh()[0].value.playlistDialog;
+    if (!label) {
+      assert.equal(dialog, undefined);
+      continue;
+    }
+    const request = { ...dialog, route, document:page.documentKey };
+    assert.equal(dialog.label, label);
+    const act = overrides => page.act('openPlaylistDialog', {...request, ...overrides});
+    assert.equal(act({document:'stale'}), false);
+    assert.equal(act({route:'/'}), false);
+    button.form = {};
+    assert.equal(act(), false);
+    button.form = null;
+    buttons.push(button);
+    assert.equal(act(), false);
+    buttons = [button];
+    assert.equal(act(), true);
+    assert.equal(act(), false);
+    assert.equal(clicks, 1);
+  }
+});

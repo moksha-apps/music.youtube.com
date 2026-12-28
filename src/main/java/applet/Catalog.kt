@@ -38,6 +38,11 @@ private fun shareAddress(target: String): String? {
             if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return null
             "/watch?v=$id"
         }
+        path == "/playlist" -> {
+            val id = uri.getQueryParameters("list").singleOrNull() ?: return null
+            if (!id.matches(Regex("(?:PL|OLAK5uy_|RD)[A-Za-z0-9_-]{8,100}"))) return null
+            "/playlist?list=$id"
+        }
         path.matches(Regex("/(?:channel/UC[A-Za-z0-9_-]{22}|podcast/[A-Za-z0-9_-]{11})")) -> path
         else -> return null
     }
@@ -66,14 +71,46 @@ class CatalogMemory {
     var phrase by mutableStateOf("")
     var recent by mutableStateOf(emptyList<String>())
     var order by mutableStateOf("Site order")
+        private set
     var grid by mutableStateOf(false)
+        private set
     var collection by mutableStateOf("/library")
+        private set
 
-    private val positions = LinkedHashMap<String, Pair<Int, Int>>()
+    private var preferences: android.content.SharedPreferences? = null
+    private var libraryKey: String? = null
+
+    // Save only fixed display choices. Search terms and row contents stay
+    // in this foreground catalog and are discarded when its owner changes.
+    fun restoreLibrary(prefs: android.content.SharedPreferences, profile: String, scope: String) {
+        val key = "library.$profile.$scope"
+        if (key == libraryKey) return
+        preferences = prefs
+        libraryKey = key
+        val saved = prefs.getString(key, null)?.split('|').orEmpty()
+        collection = saved.getOrNull(0)?.takeIf { it in collections } ?: "/library"
+        order = saved.getOrNull(1)?.takeIf { it == "A to Z" || it == "Z to A" } ?: "Site order"
+        grid = saved.getOrNull(2) == "grid"
+    }
+
+    fun display(route: String = collection, sort: String = order, asGrid: Boolean = grid) {
+        if (route == collection && sort == order && asGrid == grid) return
+        if (route != "/library" && route !in collections) return
+        collection = route
+        order = sort
+        grid = asGrid
+        val key = libraryKey ?: return
+        preferences?.edit()?.putString(key, "$route|$sort|" + if (asGrid) "grid" else "list")?.apply()
+    }
+
+    val libraryFilter = mutableStateOf("")
+    private val positions = LinkedHashMap<String, Pair<String, Int>>()
     fun position(path: String) = positions[path]
-    fun rememberPosition(path: String, index: Int, offset: Int) {
+    fun rememberPosition(path: String, list: LazyListState) {
+        val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }
+        val key = anchor?.key as? String ?: return
         positions.remove(path)
-        positions[path] = index to offset
+        positions[path] = key to list.firstVisibleItemScrollOffset
         if (positions.size > 24) positions.remove(positions.keys.first())
     }
 }
@@ -81,9 +118,10 @@ class CatalogMemory {
 @Composable fun Catalog(session: Session, canShare: (String?) -> Boolean, memory: CatalogMemory, path: String, document: String, problem: String, navigate: (String) -> Unit, mood: (String, String) -> Unit, play: (String) -> Unit,
                         visit: () -> Unit, accounts: () -> Unit, transport: Transport?, playing: Boolean, starting: Boolean, playerUi: PlayerUi, cancelStart: () -> Unit, expand: () -> Unit) {
     val artwork = memory.artwork
-    var filter by remember(path, document) { mutableStateOf("") }
-    var filtering by remember(path, document) { mutableStateOf(false) }
     val library = path == "/library" || path in collections
+    val pageFilter = remember(path, document) { mutableStateOf("") }
+    var filter by if (library) memory.libraryFilter else pageFilter
+    var filtering by remember(path, document) { mutableStateOf(filter.isNotBlank()) }
     val heading = collections[path] ?: when (path) {
         "/library" -> "Library"
         "/" -> "Home"
@@ -105,7 +143,7 @@ class CatalogMemory {
     var section by remember(path, document) { mutableStateOf("") }
     var sort by remember(path, document) { mutableStateOf("Site order") }
     val order = if (library) memory.order else sort
-    if (library) SideEffect { memory.collection = path }
+    if (library) SideEffect { memory.display(route = path) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val list = rememberLazyListState()
     // Keep the original scroll anchor untouched when indices refer to filtered rows.
@@ -116,20 +154,6 @@ class CatalogMemory {
     var paging by remember(document) { mutableStateOf(false) }
     var pageNotice by remember(document) { mutableStateOf("") }
     val ready = first != null
-    LaunchedEffect(memory, path, batch, ready) {
-        if (!ready) return@LaunchedEffect
-        val restored = if (batch == 0) memory.position(path) else null
-        val index = restored?.first ?: 0
-        if (index < list.layoutInfo.totalItemsCount || index < rows.size) {
-            list.scrollToItem(index, restored?.second ?: 0)
-        } else list.scrollToItem(0)
-    }
-    DisposableEffect(memory, path, batch, ready) {
-        onDispose {
-            if (ready && batch == 0)
-                memory.rememberPosition(path, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
-        }
-    }
     fun turn(direction: String) {
         if (paging || first == null) return
         val args = JSONObject().put("document", document).put("route", first.optString("route"))
@@ -165,6 +189,7 @@ class CatalogMemory {
         if (term.isNotBlank()) {
             val query = term.trim()
             memory.recent = (listOf(query) + memory.recent.filterNot { it.equals(query, true) }).take(12)
+            term = ""
             focus.clearFocus()
             searching = false
             navigate("/search?q=" + Uri.encode(query))
@@ -231,7 +256,9 @@ class CatalogMemory {
             matching.map { if (sortable(it)) ordered.next() else it }
         }
     }
-    LaunchedEffect(filter, batch) { if (filter.isNotBlank()) filteredList.scrollToItem(0) }
+    LaunchedEffect(filter, section, batch) {
+        if (filter.isNotBlank() || section.isNotBlank()) filteredList.scrollToItem(0)
+    }
     // Preserve occurrences. Only the first contiguous service group becomes a shelf.
     val picks = remember(shown, path, batch) {
         if (path !in setOf("/", "/explore", "/new_releases", "/podcasts") || batch != 0) emptyList()
@@ -246,6 +273,26 @@ class CatalogMemory {
         derivedStateOf { transport?.track?.takeUnless { it.pauseOnly }?.let { Selection(it.id, it.playing) } }
     }
     val rest = remember(shown, picks) { shown.drop(picks.size) }
+    val grid = library && memory.grid && rest.all { it.value.optString("path").startsWith("/") }
+    val filtered = filter.isNotBlank() || section.isNotBlank()
+    LaunchedEffect(memory, path, batch, ready) {
+        if (!ready) return@LaunchedEffect
+        val saved = if (batch == 0) memory.position(path) else null
+        val keys = buildList {
+            if (path == "/library") add("history")
+            if (first?.has("playlistDialog") == true) add("playlistDialog")
+            if (picks.isNotEmpty()) add("featured")
+            if (grid) rest.chunked(2).forEach { add("grid:" + it.first().id) }
+            else rest.forEach { add(it.id) }
+        }
+        val index = saved?.let { keys.indexOf(it.first) } ?: -1
+        if (index >= 0) list.scrollToItem(index, saved?.second ?: 0) else list.scrollToItem(0)
+    }
+    DisposableEffect(memory, path, batch, ready) {
+        onDispose {
+            if (ready && batch == 0) memory.rememberPosition(path, list)
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         MusicHeader(if (searching) "Search" else heading, accounts) {
             filter = ""
@@ -258,8 +305,9 @@ class CatalogMemory {
                 navigate(destination)
             }, {
                 searching = false
-                filtering = true
-                filter = it
+                memory.libraryFilter.value = it
+                term = ""
+                if (library) filtering = true else navigate(memory.collection)
             }, library) { (activity as? MainActivity)?.voiceSearch() }
             PlayerStrip(artwork, session, transport, problem, starting, playing, playerUi, cancelStart, expand, play)
             return@Column
@@ -291,9 +339,9 @@ class CatalogMemory {
                 }
                 Category(order, order != "Site order") {
                     val next = when (order) { "Site order" -> "A to Z"; "A to Z" -> "Z to A"; else -> "Site order" }
-                    if (library) memory.order = next else sort = next
+                    if (library) memory.display(sort = next) else sort = next
                 }
-                if (library) Category(if (memory.grid) "List view" else "Grid view") { memory.grid = !memory.grid }
+                if (library) Category(if (memory.grid) "List view" else "Grid view") { memory.display(asGrid = !memory.grid) }
                 if (playlist || path == "/history") Action("Manage on website", tone = Tone.PLAIN, action = visit)
             }
         }
@@ -319,7 +367,7 @@ class CatalogMemory {
                 decorationBox = { field -> if (filter.isEmpty()) Label("Filter this page by title or artist", color = muted); field() })
         }
         val refresh = rememberPullRefresh(path) { navigate(path) }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().then(refresh), state = if (filter.isBlank()) list else filteredList,
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().then(refresh), state = if (filtered) filteredList else list,
             contentPadding = if (picks.isEmpty()) PaddingValues(14.dp) else PaddingValues(vertical = 14.dp)) {
             if (batch > 0) item(key = "previous") {
                 Action("Previous page", Modifier.fillMaxWidth(), enabled = !paging) { turn("back") }
@@ -332,6 +380,9 @@ class CatalogMemory {
                     Action("Retry", Modifier.fillMaxWidth(), tone = Tone.MAIN) { navigate(path) }
                     Action("Open on website", Modifier.fillMaxWidth(), tone = Tone.PLAIN, action = visit)
                 }
+            }
+            if (first?.has("playlistDialog") == true && !filtered) item(key = "playlistDialog") {
+                SiteMenu(first, session, canShare, visit, playing, playlistDialog = true)
             }
             if (rows.isNotEmpty() && shown.isEmpty()) item {
                 Label("No matches on this page", Modifier.padding(vertical = 16.dp), color = muted)
@@ -359,7 +410,7 @@ class CatalogMemory {
                     }
                 }
             }
-            if (library && memory.grid && rest.all { it.value.optString("path").startsWith("/") }) {
+            if (grid) {
                 items(rest.chunked(2), key = { "grid:" + it.first().id }) { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         pair.forEach { entry ->
@@ -472,7 +523,8 @@ class CatalogMemory {
 @Composable internal fun MusicTabs(path: String, navigate: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().background(paper).padding(vertical = 4.dp)) {
         for ((icon, route) in listOf(Symbol.Home to "/", Symbol.Explore to "/explore", Symbol.Search to "search", Symbol.Library to "/library")) {
-            val active = route == path || route == "/library" && path.startsWith("/library/")
+            val active = route == path || route == "/library" && path.startsWith("/library/") ||
+                route == "search" && path.startsWith("/search?")
             val color = if (active) ink else muted
             Column(Modifier.weight(1f).semantics { selected = active }
                 .clickable(role = Role.Tab) { if (path != route) navigate(route) }
@@ -565,13 +617,16 @@ class PlayerUi {
     }
 }
 
-@Composable private fun SiteMenu(item: JSONObject, session: Session, current: (String?) -> Boolean, visit: () -> Unit, playing: Boolean) {
-    val token = item.optString("menu").takeIf { it.isNotBlank() } ?: return
+@Composable private fun SiteMenu(item: JSONObject, session: Session, current: (String?) -> Boolean, visit: () -> Unit, playing: Boolean, playlistDialog: Boolean = false) {
+    val dialog = if (playlistDialog) item.optJSONObject("playlistDialog") else null
+    val token = (dialog?.optString("token") ?: item.optString("menu")).takeIf { it.isNotBlank() } ?: return
     val scope = rememberCoroutineScope()
     var busy by remember(token) { mutableStateOf(false) }
     var failed by remember(token) { mutableStateOf(false) }
     if (playing) Label("Opening the website stops playback.", color = muted, size = 13)
-    Action("Open item menu on website", Modifier.fillMaxWidth(), enabled = !busy) {
+    val label = dialog?.optString("label")
+    if (dialog != null) Label("Review privacy and collaboration before saving.", size = 13, color = muted)
+    Action(if (label == null) "Open item menu on website" else "$label on website", Modifier.fillMaxWidth(), enabled = !busy) {
         busy = true
         scope.launch {
             try {
@@ -579,7 +634,9 @@ class PlayerUi {
                 if (!current(owner)) return@launch
                 val args = JSONObject().put("document", item.getString("documentKey")).put("route", item.getString("route"))
                     .put("path", item.getString("path")).put("title", item.getString("title")).put("token", token)
-                val accepted = session.control("main", "openRowMenu", args, Arguments) { it == "true" }
+                if (label != null) args.put("label", label)
+                val action = if (dialog == null) "openRowMenu" else "openPlaylistDialog"
+                val accepted = session.control("main", action, args, Arguments) { it == "true" }
                 if (accepted && current(owner)) visit() else failed = true
             } catch (_: ClientFailure) {
                 failed = true
@@ -593,6 +650,9 @@ class PlayerUi {
     val scope = rememberCoroutineScope()
     var notice by remember(address) { mutableStateOf("") }
     var checking by remember(address) { mutableStateOf(false) }
+    if (address.contains("/playlist?list=PL")) {
+        Label("Anyone with the link can open an unlisted playlist.", Modifier.padding(horizontal = Gutter), size = 13, color = muted)
+    }
     Action("Share link…", Modifier.fillMaxWidth(), enabled = !checking) {
         notice = ""
         checking = true

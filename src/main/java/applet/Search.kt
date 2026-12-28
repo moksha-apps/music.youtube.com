@@ -46,15 +46,16 @@ internal fun ColumnScope.SearchPanel(
         Action("Go", tone = Tone.MAIN, enabled = query.isNotEmpty(), action = submit)
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(Gutter)) {
-        if (library && query.isNotEmpty()) item {
-            Action("Search this library page", Modifier.fillMaxWidth()) { filter(query) }
+        if (query.isNotEmpty()) item {
+            val label = if (library) "Search this library page" else "Search my last library page"
+            Action(label, Modifier.fillMaxWidth()) { filter(query) }
         }
         if (memory.voiceNotice.isNotBlank()) item { Label(memory.voiceNotice, color = accent) }
         if (memory.recent.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label("Recent in this session", Modifier.weight(1f), weight = FontWeight.Bold)
-                    Action("Clear", tone = Tone.PLAIN) { memory.recent = emptyList() }
+                    Action("Clear", tone = Tone.PLAIN) { memory.recent = emptyList(); memory.phrase = "" }
                 }
             }
             items(memory.recent.filter { it.contains(query, true) }, key = { it }) { phrase ->
@@ -63,7 +64,10 @@ internal fun ColumnScope.SearchPanel(
                         memory.phrase = phrase
                         submit()
                     }.heightIn(min = 48.dp).padding(vertical = 12.dp))
-                    Tool(Symbol.Close, "Forget $phrase") { memory.recent = memory.recent - phrase }
+                    Tool(Symbol.Close, "Forget $phrase") {
+                        memory.recent = memory.recent - phrase
+                        if (query.equals(phrase, true)) memory.phrase = ""
+                    }
                 }
             }
         }

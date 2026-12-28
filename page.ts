@@ -43,7 +43,7 @@ type Credit = { title: string; path: string };
 type Row = {
   key: string;
   value: {
-    filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string;
+    playlistDialog?: {label: string; token: string}; filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string;
     credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean;
     title: string; subtitle: string; path: string; image: string; section: string; route: string; documentKey: string;
   };
@@ -91,6 +91,31 @@ function homeFilters(doc: Document) {
     if (list.length === 24) break;
   }
   return list;
+}
+
+// The site owns all playlist edits, including the privacy and collaboration
+// controls. Only open a live dialog launcher, never a form or submit button.
+const dialogLaunchers = new WeakMap<Element, string>();
+function playlistDialog(doc: Document) {
+  const create = location.pathname === '/library/playlists';
+  if (!create) {
+    if (location.pathname !== '/playlist') return;
+    const ids = new URL(location.href).searchParams.getAll('list');
+    if (ids.length !== 1 || !/^PL[A-Za-z0-9_-]{8,100}$/.test(ids[0])) return;
+  }
+  const label = create ? 'New playlist' : 'Edit playlist';
+  const selector = create ? 'ytmusic-browse-response button, ytmusic-library-page button'
+    : 'ytmusic-responsive-header-renderer button, ytmusic-immersive-header-renderer button';
+  const buttons = Array.from(doc.querySelectorAll<HTMLButtonElement>(selector)).filter(button =>
+    (button.getAttribute('aria-label') || clean(button)).trim().toLowerCase() === label.toLowerCase() &&
+    !button.form && !button.disabled && button.getAttribute('type') !== 'submit' &&
+    !button.closest('form, [role="dialog"], [inert], [aria-hidden=true], ytmusic-player-page, ytmusic-player-bar') &&
+    visibleControl(button));
+  if (buttons.length !== 1) return;
+  const button = buttons[0];
+  const token = dialogLaunchers.get(button) ?? crypto.randomUUID();
+  dialogLaunchers.set(button, token);
+  return {button, label, token};
 }
 
 function playbackLinks(root: Element) {
@@ -266,12 +291,17 @@ function catalog(doc: Document) {
     const empty = location.pathname === '/search' && /^No results\b/i.test(text) ? 'No results for this search'
       : location.pathname === '/history' && /^(?:No (?:watch |listening )?history|Your history is empty)\b/i.test(text)
         ? 'Nothing in your listening history yet' : '';
-    if (empty) rows.push({key:'empty', value: {title:empty, subtitle:'', path:'', image:'', section:'', route, documentKey}});
+    const collections = /^(?:\/library(?:\/(playlists|albums|artists|profiles|subscriptions|podcasts|podcast_channels))?)$/.exec(location.pathname);
+    const label = collections?.[1]?.replace('_', ' ');
+    const libraryEmpty = label ? new RegExp('^No ' + label + '(?:$| yet[.!]?$| (?:in|added to) your library[.!]?$)', 'i').test(text)
+      : location.pathname === '/library' && /^Your library is empty[.!]?$/i.test(text);
+    const title = empty || (libraryEmpty ? text : '');
+    if (title) rows.push({key:'empty', value: {title, subtitle:'', path:'', image:'', section:'', route, documentKey}});
   }
   if (!rows.length && !batch && location.pathname === '/library/songs') {
     const notice = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer, h2, h3'))
       .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]') &&
-        /^No songs\b/i.test(clean(node)));
+        /^No songs(?:$| (?:saved )?yet[.!]?$| (?:in|added to) your library[.!]?$)/i.test(clean(node)));
     if (notice) rows.push({ key: 'empty-songs', value: { title: 'No songs saved yet', subtitle: '', path: '',
       image: '', section: '', route, documentKey } });
   }
@@ -281,6 +311,8 @@ function catalog(doc: Document) {
   }
   if (rows.length) {
     if (location.pathname === '/' && !batch) rows[0].value.filters = homeFilters(doc);
+    const dialog = !batch && playlistDialog(doc);
+    if (dialog) rows[0].value.playlistDialog = {label: dialog.label, token: dialog.token};
     const more = rows.length > batchSize + fixed;
     if (more) rows.pop();
     Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc)});
@@ -475,6 +507,16 @@ startAgent(definePageModule({
   },
   controls: {
     guest: args => args.document === documentKey && principal() === false,
+    openPlaylistDialog: (args, doc) => {
+      const owner = principal();
+      const route = location.pathname + location.search;
+      if (!owner || args.document !== documentKey || args.route !== route || batchScope !== owner + ':' + route || batch) return false;
+      const target = playlistDialog(doc);
+      if (!target || target.label !== args.label || target.token !== args.token) return false;
+      dialogLaunchers.delete(target.button);
+      target.button.click();
+      return true;
+    },
     openRowMenu: (args, doc) => {
       const route = location.pathname + location.search;
       const owner = principal();
