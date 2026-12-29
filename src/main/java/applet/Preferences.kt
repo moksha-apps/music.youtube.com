@@ -37,7 +37,9 @@ internal enum class Start { OPEN, FIRST, CHOOSE, UNREADABLE }
  *
  * A profile named by the order, the pending set or a sign-in must also be in the list or among the removed ones. Otherwise the list
  * lost it, and that name may be the last trace of an account. A name of another shape, or a sign-in with more or fewer parts than
- * any build has written, can't be told from such a trace either. Then nothing is opened and nothing is written.
+ * any build has written, can't be told from such a trace either. Such records are damaged. The sound profiles beside them still
+ * open, at the places they had, and the damaged ones stay stored exactly as they are: until they are read again, no record of any
+ * profile is written, converted or tidied. When nobody can tell which profiles were removed, none is offered.
  */
 internal object Records {
     const val SIGN_IN = "signin.2"
@@ -48,14 +50,18 @@ internal object Records {
     /** The parts of a stored sign-in. Every build that kept one wrote four. */
     private const val PARTS = 4
 
-    /** [changes] has to be stored before anything of [choices] is used. Null takes a name away. */
-    class Found(val start: Start, val choices: ProfileChoices, val changes: Map<String, Any?> = emptyMap())
+    /**
+     * [changes] has to be stored before anything of [choices] is used. Null takes a name away. With [damaged] there are no changes, and
+     * nothing may be written either. [places] is the list as it was numbered on screen, with the entries that can't be read.
+     */
+    class Found(val start: Start, val choices: ProfileChoices, val changes: Map<String, Any?> = emptyMap(), val damaged: Boolean = false,
+                val places: List<String> = emptyList())
 
     fun read(stored: Map<String, *>): Found {
         val values = stored.filterValues { it != null }
         val list = values["slots"]
         val sets = (earlier + REMOVED).filter { it in values }.map { values[it] as? Set<*> }
-        val unreadable = Found(Start.UNREADABLE, ProfileChoices(emptyMap<String, Any>()))
+        val unreadable = Found(Start.UNREADABLE, ProfileChoices(emptyMap<String, Any>()), damaged = true)
         // Without this record nobody can tell which profiles were removed.
         if (sets.any { it == null || !it.all(::handled) }) return unreadable
         if (list == null) {
@@ -63,12 +69,10 @@ internal object Records {
             return if (used) unreadable else Found(Start.FIRST, ProfileChoices(emptyMap<String, Any>()))
         }
         val entries = (list as? String ?: return unreadable).split(',').filter(String::isNotEmpty)
-        if (!entries.all(::handled)) return unreadable
-
         val removed = sets.flatMap { it.orEmpty() }.filterIsInstance<String>().toSet()
-        if (!explained(values, entries, removed)) return unreadable
+        val known = entries.filter(::handled).toSet() + removed
         val changes = HashMap<String, Any?>()
-        var sign = values[SIGN_IN] as? String
+        var sign = values[SIGN_IN]
         if ("attempt" in values) {
             // Nobody wrote down whether the site was shown there, so it counts as shown.
             val old = (values["attempt"] as? String).orEmpty().split(',')
@@ -76,7 +80,12 @@ internal object Records {
             changes["attempt"] = null
             changes[SIGN_IN] = sign
         }
-        val choices = ProfileChoices(values + mapOf("deleting" to removed, "attempt" to sign))
+        val choices = ProfileChoices(values + mapOf("deleting" to removed, "attempt" to sign?.takeIf { signs(it, known) }))
+        if (!entries.all(::handled) || !explained(values, known)) return Found(when {
+            choices.slots.isEmpty() -> Start.UNREADABLE
+            choices.chosen == null -> Start.CHOOSE
+            else -> Start.OPEN
+        }, choices, damaged = true, places = entries.filter { it !in removed }.distinct())
         if (earlier.any { it in values }) {
             changes[REMOVED] = removed
             changes["slots"] = choices.slots.joinToString(",")
@@ -92,21 +101,18 @@ internal object Records {
         }, choices, changes)
     }
 
-    /** Whether the other records have their own type and name only profiles that [entries] or [removed] know. A missing record names none. */
-    private fun explained(values: Map<String, *>, entries: List<String>, removed: Set<String>): Boolean {
-        val names = ArrayList<String>()
-        for (key in listOf("order", "attempt", SIGN_IN)) {
-            val text = (values[key] ?: continue) as? String ?: return false
-            if (text.isEmpty()) continue
-            val parts = text.split(',')
-            if (key == "order") names += parts.filter(String::isNotEmpty)
-            // A sign-in names the profile it is for and the one it was begun from, and then two words this app writes itself.
-            else if (parts.size != PARTS || parts[2] !in setOf("new", "old") || parts[3] !in setOf("opened", "")) return false
-            else names += parts.take(2)
-        }
-        val pending = values["pending"]
-        if (pending != null) (pending as? Set<*> ?: return false).forEach { names += it as? String ?: return false }
-        return names.all { it in entries || it in removed }
+    /** Whether the other records have their own type and name only profiles that are [known]. A missing record names none. */
+    private fun explained(values: Map<String, *>, known: Set<String>): Boolean {
+        val order = values["order"] ?: ""
+        val pending = values["pending"] ?: emptySet<String>()
+        return order is String && order.split(',').all { it.isEmpty() || it in known } && pending is Set<*> && pending.all { it in known } &&
+            listOf("attempt", SIGN_IN).all { signs(values[it] ?: "", known) }
+    }
+
+    /** A sign-in names the profile it is for and the one it was begun from, and then two words this app writes itself. An empty one names none. */
+    private fun signs(text: Any, known: Set<String>): Boolean {
+        val parts = (text as? String ?: return false).ifEmpty { return true }.split(',')
+        return parts.size == PARTS && parts[0] in known && parts[1] in known && parts[2] in setOf("new", "old") && parts[3] in setOf("opened", "")
     }
 
     private fun handled(name: Any?) = name is String && handle.matches(name)

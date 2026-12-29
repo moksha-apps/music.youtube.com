@@ -18,29 +18,31 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 
 /** One sign-in on this phone. Names stay on the site, so each account goes by its number here. */
-@Immutable internal data class Account(val handle: String, val slot: Int, val current: Boolean, val waiting: Boolean) {
-    val name get() = "Account ${slot + 1}"
+@Immutable internal data class Account(val handle: String, val slot: Int, val current: Boolean, val waiting: Boolean, val number: Int = slot + 1) {
+    val name get() = "Account $number"
     val state get() = when { waiting -> "Not signed in yet"; current -> "In use"; else -> "Signed in on this phone" }
 }
 
 /** Why no account is open: nobody knows which one was in use, the list can't be read, or the phone didn't store it. */
 internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
 
+private const val DAMAGED = "Some account records on this phone are damaged. They stay as they are. The accounts listed here still work, but none can be added, moved or removed, and a switch lasts only until the app closes."
+
 /** Stands in for the whole app until an account is chosen. Nothing was opened or changed before it. */
-@Composable internal fun HoldPage(hold: Hold, accounts: List<Account>, open: (Account) -> Unit, add: () -> Unit, retry: () -> Unit, info: () -> Unit) =
+@Composable internal fun HoldPage(hold: Hold, accounts: List<Account>, open: (Account) -> Unit, add: () -> Unit, retry: () -> Unit, damaged: Boolean = false, info: () -> Unit) =
     Column(Modifier.fillMaxSize().background(paper).statusBarsPadding()) {
         if (hold == Hold.CHOOSE) LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             item("top") {
                 SheetTitle("Choose an account", "The app can’t tell which one was in use. None is open yet.")
             }
             items(accounts, { it.handle }) { account -> AccountRow(account, account.state, { }) { open(account) } }
-            item("add") { SheetRow("Add another account", Symbol.Plus, press = add) }
+            item("add") { if (damaged) SheetNote(DAMAGED) else SheetRow("Add another account", Symbol.Plus, press = add) }
         }
         else Blank(if (hold == Hold.UNREADABLE) "Your accounts can’t be read" else "Your accounts could not be saved",
-            if (hold == Hold.UNREADABLE) "The list of accounts on this phone is damaged. Nothing was opened, changed or erased. Clearing this app’s storage in Android’s settings starts over and signs out every account here."
+            if (hold == Hold.UNREADABLE) "The list of accounts on this phone is damaged, and the app can’t tell which accounts are safe to open. Nothing was opened, changed or erased, and the sign-ins are still stored. Please don’t clear the app’s storage: that would sign out every account here. A later version may be able to read the list."
             else "The phone did not store a change to the list of accounts. Nothing was opened or erased. Free some storage and try again.", Art.Hills) {
             Action("Try again", tone = Tone.MAIN, action = retry)
-            Action("Android settings", action = info)
+            if (hold == Hold.UNSAVED) Action("Android settings", action = info)
         }
     }
 
@@ -48,7 +50,7 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = press).heightIn(min = 60.dp).padding(start = Gutter, end = 8.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).background(fog, CircleShape).border(1.dp, line, CircleShape), Alignment.Center) {
-            Label("${account.slot + 1}", size = 14, weight = FontWeight.Bold, color = if (account.current) accent else soft)
+            Label("${account.number}", size = 14, weight = FontWeight.Bold, color = if (account.current) accent else soft)
         }
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             Label(account.name, weight = FontWeight.Medium, lines = 1)
@@ -60,20 +62,20 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
 }
 
 /** The quick switcher behind the picture in every top bar. */
-@Composable internal fun SwitcherSheet(accounts: List<Account>, signedIn: Boolean, pick: (Account) -> Unit, add: () -> Unit, manage: () -> Unit, channels: () -> Unit, settings: () -> Unit) {
+@Composable internal fun SwitcherSheet(accounts: List<Account>, signedIn: Boolean, pick: (Account) -> Unit, add: () -> Unit, manage: () -> Unit, channels: () -> Unit, damaged: Boolean = false, settings: () -> Unit) {
     SheetTitle("Accounts")
     accounts.forEach { account ->
         AccountRow(account, account.state, { if (account.current) Box(Modifier.size(44.dp), Alignment.Center) { Mark(Symbol.Check, accent, 20) } }) { pick(account) }
     }
-    SheetRow("Add another account", Symbol.Plus, press = add)
+    if (!damaged) SheetRow("Add another account", Symbol.Plus, press = add)
     if (signedIn) SheetRow("Switch channel", Symbol.Switch, value = "Opens page", press = channels)
     SheetRow("Manage accounts", Symbol.People, press = manage)
     SheetRow("Settings", Symbol.Settings, press = settings)
-    SheetNote("Each account keeps its own sign-in and settings inside the YouTube Music applet.")
+    SheetNote(if (damaged) DAMAGED else "Each account keeps its own sign-in and settings inside the YouTube Music applet.")
 }
 
 /** Everything about the accounts on this phone, in the order the switcher lists them. */
-@Composable internal fun AccountsPage(accounts: List<Account>, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, reorder: (Account, Int) -> Unit) {
+@Composable internal fun AccountsPage(accounts: List<Account>, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, damaged: Boolean = false, reorder: (Account, Int) -> Unit) {
     val list = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     // The order under the finger, saved when the finger lifts.
@@ -114,14 +116,14 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
                 val fall = landing?.takeIf { it.key == account.handle }
                 val place = if (lifted || fall != null) Modifier.zIndex(1f).graphicsLayer { translationY = if (lifted) offset else fall?.left?.value ?: 0f }.background(card) else Modifier.animateItem()
                 Box(place.semantics {
-                    customActions = buildList {
+                    if (!damaged) customActions = buildList {
                         if (index > 0) add(CustomAccessibilityAction("Move up") { reorder(account, index - 1); true })
                         if (index < order.lastIndex) add(CustomAccessibilityAction("Move down") { reorder(account, index + 1); true })
                     }
                 }) {
                     AccountRow(account, account.state, {
                         Row {
-                            if (order.size > 1) Box(Modifier.pointerInput(account.handle) {
+                            if (order.size > 1 && !damaged) Box(Modifier.pointerInput(account.handle) {
                                 detectDragGestures({ held = account.handle; offset = landing?.takeIf { it.key == account.handle }?.left?.value ?: 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
                                     change.consume()
                                     move(account.handle, by.y)
@@ -132,19 +134,20 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
                     }) { options(account) }
                 }
             }
-            item("add") { SheetRow("Add another account", Symbol.Plus, press = add) }
-            item("foot") { SheetNote("Each account keeps its own Google sign-in. Removing one here never changes the account itself.") }
+            if (!damaged) item("add") { SheetRow("Add another account", Symbol.Plus, press = add) }
+            item("foot") { SheetNote(if (damaged) DAMAGED else "Each account keeps its own Google sign-in. Removing one here never changes the account itself.") }
         }
     }
 }
 
-@Composable internal fun AccountSheet(account: Account, proven: Boolean, use: () -> Unit, google: () -> Unit, remove: () -> Unit) {
+@Composable internal fun AccountSheet(account: Account, proven: Boolean, use: () -> Unit, google: () -> Unit, damaged: Boolean = false, remove: () -> Unit) {
     SheetTitle(account.name, account.state)
     if (!account.current) SheetRow(if (account.waiting) "Continue signing in" else "Use this account", Symbol.Switch, press = use)
     else if (account.waiting) SheetRow("Finish sign-in", Symbol.Person, value = "Opens page", press = google)
     else SheetRow("Google account and channels", Symbol.Site, value = "Opens page", press = google)
     // Only the account that is signed in right now can be asked about.
-    if (account.current && proven) SheetRow("Remove from this phone", Symbol.Trash, danger = true, press = remove)
+    if (damaged) SheetNote("Accounts can’t be removed while some account records on this phone are damaged.")
+    else if (account.current && proven) SheetRow("Remove from this phone", Symbol.Trash, danger = true, press = remove)
     else if (account.current) SheetNote("This account can be removed here once it is signed in and checked.")
     else SheetNote("Switch to this account to remove it from this phone.")
 }

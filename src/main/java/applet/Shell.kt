@@ -54,7 +54,7 @@ private fun MainActivity.appInfo() =
     }
     hold?.let { why ->
         Box(Modifier.fillMaxSize()) {
-            HoldPage(why, accountList(), { pick(it.handle) }, { pick(null) }, { recreate() }) { appInfo() }
+            HoldPage(why, accountList(), { pick(it.handle) }, { pick(null) }, { recreate() }, damaged) { appInfo() }
             MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
         key(stage.cut) { Confirm(stage.question) { stage.question = null } }
@@ -85,7 +85,7 @@ private fun MainActivity.appInfo() =
 private object Idle : Host
 
 @Composable private fun MainActivity.Accounts(stage: Stage, back: () -> Unit) = AccountsPage(accountList(), back,
-    { stage.sheet = Local.AccountMenu(it.handle) }, { switchAccount(null) }) { account, to -> reorder(account.handle, to) }
+    { stage.sheet = Local.AccountMenu(it.handle) }, { switchAccount(null) }, damaged) { account, to -> reorder(account.handle, to) }
 
 /** True while something of an account may be on screen: its proof is live, or the guest looks around and there is none. */
 private val MainActivity.open get() = owner != null || touring && lastOwner == null
@@ -348,9 +348,9 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         val work = last
         when (sheet) {
             Local.Switcher -> SwitcherSheet(accountList(), owner != null, { stage.sheet = null; if (!it.current) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
-                { stage.sheet = null; if (desk == null) stage.pages.add(Local.Accounts) else desk.local(Local.Accounts) }, { stage.close(); visit() }) { desk?.local(Local.Settings) }
+                { stage.sheet = null; if (desk == null) stage.pages.add(Local.Accounts) else desk.local(Local.Accounts) }, { stage.close(); visit() }, damaged) { desk?.local(Local.Settings) }
             is Local.AccountMenu -> accountList().firstOrNull { it.handle == sheet.handle }?.let { account ->
-                AccountSheet(account, owner != null, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }) {
+                AccountSheet(account, owner != null, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }, damaged) {
                     stage.sheet = null
                     val asked = asker()
                     stage.question = Question("Remove ${account.name}?", "It leaves this app now, with its sign-in and site data. The Google account and its playlists stay on YouTube.", "Remove", danger = true) { remove(account.handle, asked) }

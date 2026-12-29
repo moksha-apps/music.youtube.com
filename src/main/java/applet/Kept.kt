@@ -23,6 +23,8 @@ internal object Kept {
     val used = mutableSetOf<String>()
     /** Whether the removal just now erased everything, to say once the screen is back. Null when there was none. */
     var erased: Boolean? = null
+    /** The account chosen while damaged records keep every choice from being stored, with the sign-in that led to it. */
+    var aside: Pair<String, SignIn?>? = null
     /** The search phrase as it was before the phone listened. */
     var phrase = ""
     fun forget(handle: String) {

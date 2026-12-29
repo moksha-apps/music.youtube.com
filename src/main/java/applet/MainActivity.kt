@@ -64,7 +64,11 @@ class MainActivity : ComponentActivity() {
     /** Why no browser was opened. Null in ordinary use. */
     internal var hold by mutableStateOf<Hold?>(null)
         private set
-    /** Entries of the stored list that can't be read. They are written back as they were. */
+    /** Part of the account records can't be read. The sound accounts work, and no record of any account is written until all can be read. */
+    internal var damaged by mutableStateOf(false)
+        private set
+    /** The numbers the accounts had before that. */
+    private var places = emptyList<String>()
     /** The browser profile in use. Empty while [hold] is set. */
     internal val current get() = slots.getOrNull(selected).orEmpty()
     internal var signedOut by mutableStateOf(false)
@@ -111,8 +115,13 @@ class MainActivity : ComponentActivity() {
         pending = choices.pending
         displayOrder = choices.order
         selected = choices.chosen ?: 0
+        damaged = found.damaged
+        places = found.places
+        val aside = Kept.aside?.takeIf { damaged && it.first in slots }
+        if (aside != null) selected = slots.indexOf(aside.first)
         hold = when {
             found.start == Start.UNREADABLE || lostFile() -> Hold.UNREADABLE
+            aside != null -> null
             // One write replaces the old records. Nothing is opened until they are really stored.
             !store(found) -> Hold.UNSAVED
             found.start == Start.CHOOSE -> Hold.CHOOSE
@@ -120,7 +129,7 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
         if (hold != null) selected = -1
-        attempt = choices.attempt?.takeIf { it.handle == current }
+        attempt = (if (aside != null) aside.second else choices.attempt)?.takeIf { it.handle == current }
         val gesture = object : androidx.activity.OnBackPressedCallback(false) {
             override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) { stage?.grab() }
             override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) { stage?.drag(backEvent.progress) }
@@ -519,6 +528,7 @@ class MainActivity : ComponentActivity() {
 
     /** Stores what an earlier build left in today's form. A write that failed before is tried again as well. */
     private fun store(found: Records.Found): Boolean {
+        if (found.damaged) return true
         if (found.changes.isEmpty() && prefs.all.isEmpty()) return true
         return prefs.edit().apply {
             found.changes.forEach { (name, value) ->
@@ -541,6 +551,7 @@ class MainActivity : ComponentActivity() {
 
     /** Makes a new, empty browser profile. Null when it could not be stored. */
     private fun addSlot(): String? {
+        if (damaged) return null
         val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val handle = bytes.joinToString("") { "%02x".format(it) }
         if (!prefs.edit().profiles(slots + handle, displayOrder + handle, pending + handle).commit()) {
@@ -556,10 +567,11 @@ class MainActivity : ComponentActivity() {
 
     /** Opens the account that was chosen while none was in use. Null makes a new one. */
     internal fun pick(handle: String?) {
-        if (hold != Hold.CHOOSE || changingProfile) return
+        if (hold != Hold.CHOOSE || changingProfile || damaged && handle !in slots) return
         val index = slots.indexOf(handle ?: addSlot() ?: return problemSaving())
         if (index < 0) return
-        if (!prefs.edit().profiles(selected = index).commit()) { prefs.edit().profiles(selected = -1).apply(); return problemSaving() }
+        if (damaged) Kept.aside = slots[index] to null
+        else if (!prefs.edit().profiles(selected = index).commit()) { prefs.edit().profiles(selected = -1).apply(); return problemSaving() }
         changingProfile = true
         recreate()
     }
@@ -569,14 +581,14 @@ class MainActivity : ComponentActivity() {
 
     private fun note(next: SignIn?) {
         attempt = next
-        prefs.edit().putString(Records.SIGN_IN, next?.stored()).apply()
+        if (!damaged) prefs.edit().putString(Records.SIGN_IN, next?.stored()).apply()
     }
     /** Writes down that a person is about to use this browser profile. False when that could not be stored, and then no page is shown. */
     private fun expose(): Boolean {
         Kept.used += current
         val open = unfinished?.takeIf { !it.opened } ?: return true
         val next = SignIn(open.handle, open.from, open.created, true)
-        if (!prefs.edit().putString(Records.SIGN_IN, next.stored()).commit()) return false
+        if (!damaged && !prefs.edit().putString(Records.SIGN_IN, next.stored()).commit()) return false
         attempt = next
         return true
     }
@@ -585,7 +597,7 @@ class MainActivity : ComponentActivity() {
     private fun abandon(sign: SignIn, handle: String = sign.from) {
         if (changingProfile || !mounted) return
         // Only a profile made for this attempt, in this run of the app, that nobody has used may be erased. Any other one stays in the list.
-        val unused = sign.created && !sign.opened && owner == null && sign.handle in Kept.made && sign.handle !in Kept.used
+        val unused = !damaged && sign.created && !sign.opened && owner == null && sign.handle in Kept.made && sign.handle !in Kept.used
         note(null)
         if (unused) forgetCurrent(handle) else switchTo(slots.indexOf(handle))
     }
@@ -614,6 +626,7 @@ class MainActivity : ComponentActivity() {
     /** Takes the browser profile in use out of every list and goes on with [next]. Without one, the person chooses among those left.
      * [asked] says that a person removed an account and is told how it ended. */
     private fun forgetCurrent(next: String? = null, asked: Boolean = false) {
+        if (damaged) return
         val handle = current
         val remaining = slots - handle
         request?.cancel()
@@ -676,9 +689,10 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun accountList() = (displayOrder.filter { it in slots } + slots.filter { it !in displayOrder })
-        .map { Account(it, slots.indexOf(it), slots.indexOf(it) == selected, it in pending) }
+        .map { Account(it, slots.indexOf(it), slots.indexOf(it) == selected, it in pending, (places.indexOf(it).takeIf { at -> at >= 0 } ?: slots.indexOf(it)) + 1) }
 
     internal fun reorder(handle: String, to: Int) {
+        if (damaged) return
         val order = accountList().map { it.handle }.toMutableList()
         if (!order.remove(handle)) return
         order.add(to.coerceIn(0, order.size), handle)
@@ -688,7 +702,7 @@ class MainActivity : ComponentActivity() {
 
     /** Null adds an account. */
     internal fun switchAccount(slot: Int?) {
-        if (changingProfile) return
+        if (changingProfile || damaged && slot == null) return
         val open = unfinished
         val target = slot?.let { slots.getOrNull(it) ?: return }
         // The slot in use is still free, so signing in goes on there.
@@ -834,7 +848,8 @@ class MainActivity : ComponentActivity() {
                 changingProfile = false
                 return@launch
             }
-            val saved = withContext(Dispatchers.IO) {
+            if (damaged) Kept.aside = slots.getOrNull(index)?.let { it to attempt }
+            val saved = damaged || withContext(Dispatchers.IO) {
                 val ok = prefs.edit().profiles(selected = index).commit()
                 if (!ok) prefs.edit().profiles().apply()
                 ok
@@ -996,7 +1011,7 @@ class MainActivity : ComponentActivity() {
                     ensureActive()
                     if (flushed && current in pending) {
                         pending = pending - current
-                        prefs.edit().putStringSet("pending", pending).apply()
+                        if (!damaged) prefs.edit().putStringSet("pending", pending).apply()
                         note(null)
                     }
                     status = if (flushed) "Signed in" else "Signed in for this session"
