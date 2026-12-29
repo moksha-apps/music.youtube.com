@@ -127,7 +127,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
             }
             if (place.path == "#typing" && bottom) Spacer(Modifier.navigationBarsPadding())
         }
-        PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { Mini(desk, now) }) { name -> Panel(desk, name) }
+        PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { stage.pull(Grip.PANEL) }, { Mini(desk, now) }) { name -> Panel(desk, name) }
         if (stage.lift.up) MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
 }
@@ -220,7 +220,7 @@ private val Unanswered = setOf("slow", "failed")
     // A new proof starts with a new transition. Pages keep where they were scrolled to, and nothing else.
     val proofs = desk.stage.proofs
     key(proofs) { AnimatedContent(screen, Modifier.fillMaxSize().graphicsLayer {
-        val part = if (desk.stage.pages.isEmpty() && !desk.stage.lift.up) desk.stage.pulled.value else 0f
+        val part = desk.stage.pull(Grip.PAGE)
         translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
     }, transitionSpec = {
         when { way > 0 -> Motion.push(far); way < 0 -> Motion.pop(far); else -> Motion.swap(if (tabOf(targetState.place.path).rank() >= tabOf(initialState.place.path).rank()) near else -near) }
@@ -298,8 +298,9 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val deeper = stage.pages.size >= before
     val far = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.roundToPx() }
     AnimatedContent(open, Modifier.fillMaxSize().graphicsLayer {
-        val part = if (stage.lift.up) 0f else stage.pulled.value
-        if (stage.pages.isNotEmpty()) { translationX = part * 48.dp.toPx(); alpha = 1f - part * .15f }
+        val part = stage.pull(Grip.LOCAL)
+        translationX = part * 24.dp.toPx()
+        alpha = 1f - part * .15f
     }, transitionSpec = { if (deeper) Motion.push(far) else Motion.pop(far) }, label = "local") { local ->
         val born = remember { stage.proofs }
         // One that is sliding out does not come back with the next proof.

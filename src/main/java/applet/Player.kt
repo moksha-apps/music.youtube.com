@@ -86,11 +86,13 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
  * small header above Up next, Lyrics, Comments and Related.
  */
 @Composable internal fun PlayerLayer(now: Now, deck: Deck, lift: Lift, mini: () -> Rect, bar: () -> Rect, panel: String?, open: (String?) -> Unit,
-                                     frame: (Rect?) -> Unit = {}, miniature: @Composable () -> Unit = {}, body: @Composable (String) -> Unit) {
+                                     frame: (Rect?) -> Unit = {}, pulled: () -> Float = { 0f }, miniature: @Composable () -> Unit = {}, body: @Composable (String) -> Unit) {
     val shown by remember { derivedStateOf { lift.far.value > .001f } }
     if (!shown && !lift.up) return
     val spots = remember { Spots() }
-    val tucked = animateFloatAsState(if (panel != null) 1f else 0f, if (panel != null) Motion.page() else Motion.leave(), label = "panel")
+    val tuck = animateFloatAsState(if (panel != null) 1f else 0f, if (panel != null) Motion.page() else Motion.leave(), label = "panel")
+    // A Back gesture draws the panel a little way down before it closes.
+    val tucked = remember { derivedStateOf { tuck.value * (1f - .12f * pulled()) } }
     val folding by remember { derivedStateOf { tucked.value > 0f } }
     val folded by remember { derivedStateOf { tucked.value >= 1f } }
     val swipe = remember { Animatable(0f) }

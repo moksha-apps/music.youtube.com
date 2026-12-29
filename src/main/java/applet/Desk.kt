@@ -9,6 +9,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
+/** What a Back gesture can move. */
+internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
+
 /** What is open above the current page. */
 @Stable internal class Stage(private val scope: CoroutineScope) {
     private var open by mutableStateOf<Local?>(null)
@@ -33,8 +36,11 @@ import org.json.JSONObject
     var full by mutableStateOf(false)
     var video by mutableStateOf(false)
     val held: SnapshotStateList<() -> Unit> = mutableStateListOf()
-    /** How far a Back gesture has pulled the top page, from 0 to 1. */
+    /** How far a Back gesture has pulled what it would close, from 0 to 1. */
     val pulled = Animatable(0f)
+    /** What the gesture took hold of. It stays the same while that leaves, so nothing else moves with it. */
+    var grip by mutableStateOf(Grip.PAGE)
+        private set
 
     val busy get() = full || held.isNotEmpty() || panel != null || lift.up || pages.isNotEmpty()
 
@@ -51,10 +57,22 @@ import org.json.JSONObject
         gesture = false
         scope.launch { pulled.snapTo(0f); if (lift.up) lift.far.snapTo(1f) }
     }
-    fun grab() { gesture = true; drag(0f) }
+    fun grab() {
+        gesture = true
+        grip = when {
+            full || held.isNotEmpty() -> Grip.NONE
+            panel != null -> Grip.PANEL
+            lift.up -> Grip.PLAYER
+            pages.isNotEmpty() -> Grip.LOCAL
+            else -> Grip.PAGE
+        }
+        drag(0f)
+    }
+    /** How far [part] is pulled. */
+    fun pull(part: Grip) = if (grip == part) pulled.value else 0f
     /** False when the gesture had lost its page, so letting go does nothing. */
     fun letGo(): Boolean = (gesture != false).also { gesture = null }
-    fun drag(part: Float) { if (gesture == true) scope.launch { if (gesture != true) return@launch; if (lift.up && panel == null && held.isEmpty()) lift.far.snapTo(1f - part * .12f) else pulled.snapTo(part) } }
+    fun drag(part: Float) { if (gesture == true) scope.launch { if (gesture != true) return@launch; if (grip == Grip.PLAYER) lift.far.snapTo(1f - part * .12f) else pulled.snapTo(part) } }
     fun rest() { gesture = null; scope.launch { if (lift.up) lift.far.animateTo(1f, Motion.settle()) }; scope.launch { pulled.animateTo(0f, Motion.settle()) } }
 
     /** Takes away the menus and sheets of what is playing. An open panel stays, empty until the player proves itself again. */
