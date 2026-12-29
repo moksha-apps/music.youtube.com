@@ -35,7 +35,9 @@ import org.json.JSONObject
                                     /** False while the page shown can't change the order, for example because the current song is on another one. */
                                     val here: Boolean = true,
                                     /** The site stopped answering for the queue. */
-                                    val stuck: Boolean = false)
+                                    val stuck: Boolean = false,
+                                    /** What this was made from, to tell later whether it is still the same queue. */
+                                    val basis: Any? = null)
 
 internal interface QueueDeck {
     fun play(row: QueueRow) {}
@@ -46,7 +48,8 @@ internal interface QueueDeck {
     /** Opens the site's player, where songs can be saved to a playlist. */
     fun save() {}
     fun shuffle() {}
-    fun clear() {}
+    /** Clears the queue that [shown] shows, if that is still the queue. */
+    fun clear(shown: QueueView) {}
     fun restore() {}
     fun tune(chip: HeaderButton) {}
     /** Autoplay is a setting of the site's own player. */
@@ -56,6 +59,9 @@ internal interface QueueDeck {
     fun retry() {}
     fun visit() {}
 }
+
+/** Names the queue, the place and song it has reached, the order chosen here and the songs added here. */
+internal fun Transport.basis(): List<Any?> = listOf(queue.revision, queue.order, queue.page, queue.current, track?.id, queuePlan, waiting.map { it.key })
 
 /** Joins the site's page of the queue with the songs added here and any order chosen here. */
 internal fun Transport.queueView(): QueueView {
@@ -81,13 +87,14 @@ internal fun Transport.queueView(): QueueView {
         info?.optString("source").orEmpty(),
         if (chips == null) emptyList() else (0 until chips.length()).mapNotNull { chips.optJSONObject(it) }.map { HeaderButton(it.optString("title"), it.optString("token"), it.optBoolean("on")) },
         when (info?.optString("autoplay")) { "true" -> true; "false" -> false; else -> null },
-        info?.optString("save").orEmpty().isNotEmpty(), feed.ready, feed.rows.isEmpty() && !feed.empty && !feed.stuck, feed.page, feed.last, plan != null, open != null, feed.stuck)
+        info?.optString("save").orEmpty().isNotEmpty(), feed.ready, feed.rows.isEmpty() && !feed.empty && !feed.stuck, feed.page, feed.last, plan != null, open != null, feed.stuck, basis())
 }
 
 @Composable internal fun UpNextPage(view: QueueView, deck: QueueDeck, moving: Boolean, list: LazyListState = rememberLazyListState()) {
     var picked by remember { mutableStateOf<Set<String>?>(null) }
     var options by remember { mutableStateOf(false) }
-    var asking by remember { mutableStateOf(false) }
+    // The queue as it was when the question opened.
+    var asking by remember { mutableStateOf<QueueView?>(null) }
     val head = view.rows.firstOrNull { it.current }
     val rest = view.rows.filter { !it.current }
     // The order under the finger. It returns to the real one as soon as that changes.
@@ -223,9 +230,9 @@ internal fun Transport.queueView(): QueueView {
         if (view.save && mixed) SheetNote("YouTube Music saves its own order, without the changes made here.")
         SheetRow("Shuffle what’s next", Symbol.Shuffle, enabled = open && rest.size > 1) { options = false; deck.shuffle() }
         SheetRow("Select songs", Symbol.Check, enabled = rest.any { it.movable }) { options = false; picked = emptySet() }
-        SheetRow("Clear queue", Symbol.Close, danger = true, enabled = open && rest.isNotEmpty()) { options = false; asking = true }
+        SheetRow("Clear queue", Symbol.Close, danger = true, enabled = open && rest.isNotEmpty()) { options = false; asking = view }
     }
-    Confirm(if (asking) Question("Clear the queue?", "The current song keeps playing.", "Clear", danger = true) { deck.clear() } else null) { asking = false }
+    Confirm(asking?.let { shown -> Question("Clear the queue?", "The current song keeps playing.", "Clear", danger = true) { deck.clear(shown) } }) { asking = null }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

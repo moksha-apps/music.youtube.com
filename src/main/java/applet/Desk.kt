@@ -473,10 +473,11 @@ import org.json.JSONObject
             if (live.alter { shuffle(live.queue.current) } == null) return stale()
             live.mixWaiting()
         }
-        override fun clear() {
+        override fun clear(shown: QueueView) {
             val live = transport ?: return
             val at = live.queue.current
-            if (live.movable == null) return stale()
+            // The question was about the queue on screen when it opened.
+            if (live.movable == null || shown.basis != live.basis()) return stale()
             undoable("Queue cleared", live, live.take(live.waiting) { end(at) })
         }
         override fun restore() { transport?.arrange(null) }
