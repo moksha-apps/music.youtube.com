@@ -495,8 +495,8 @@ type Operation = {
   /** The last line pressed. Credits can only follow a press. */
   pressed: string; closed: boolean; before: string; until: number;
   /** The page it was asked on, what of it was seen open there with what each held, and how many more things may still open for it. */
-  route: string; seen: Map<HTMLElement, unknown>; due: number;
-  /** The one Escape was sent for it. */
+  route: string; seen: Map<HTMLElement, Held>; due: number;
+  /** Its one cleanup is over, with an Escape or without. */
   spent: boolean;
 };
 const routeNow = () => location.pathname + location.search;
@@ -584,7 +584,9 @@ function ownMenu(data: unknown, asked: Operation) {
   }
   const lists = new Set(Array.from(idsIn(data, ['playlistId', 'browseId']), listOf));
   if (asked.lists.size) return Array.from(asked.lists).some(id => lists.has(id));
-  return !idsIn(data, ['videoId', 'addedVideoId', 'removedVideoId', 'playlistId']).size;
+  // The list of a drop-down holds exactly the choices that its button had, each with the same reload. A menu that says nothing is nobody's.
+  const choices = viewChoices(data);
+  return !!asked.choices?.size && choices.size === asked.choices.size && Array.from(choices).every(([name, aim]) => asked.choices?.get(name) === aim);
 }
 // Only an explicit answer counts. Anything else is unknown, not off.
 const pressedState = (value?: string | null) => value === 'true' ? true : value === 'false' ? false : undefined;
@@ -617,26 +619,42 @@ function popups(doc: Document) {
 function madeFor(popup: HTMLElement, asked: Operation) {
   if (partOf(popup, 'yt-confirm-dialog-renderer, ytmusic-confirm-dialog-renderer, ytmusic-playlist-form, ytmusic-add-to-playlist-renderer')) return false;
   const menu = partOf(popup, 'ytmusic-menu-popup-renderer, ytmusic-multi-select-menu-renderer');
-  if (menu) return (!!asked.video || asked.lists.size > 0 || !!asked.choices) && ownMenu(dataOf(menu), asked);
+  if (menu) return ownMenu(dataOf(menu), asked);
   if (partOf(popup, 'ytmusic-settings-page')) return !!asked.settings;
   return !!asked.pressed && !!partOf(popup, 'ytmusic-dismissable-dialog-content-section-renderer');
 }
-const holds = (popup: HTMLElement) => dataOf(partOf(popup, 'ytmusic-menu-popup-renderer, ytmusic-multi-select-menu-renderer') ?? popup);
-// Notes what opened for [asked], once for each thing it may open. What was gone or holds something else since then is not its own any more.
-function track(doc: Document, asked: Operation) {
-  const open = popups(doc);
-  for (const [popup, held] of asked.seen) if (!open.includes(popup) || holds(popup) !== held) asked.seen.delete(popup);
-  if (asked.route === routeNow()) for (const popup of open)
-    if (asked.due > 0 && !asked.seen.has(popup) && madeFor(popup, asked)) { asked.due--; asked.seen.set(popup, holds(popup)); }
-  return {open, own: open.every(popup => asked.seen.has(popup))};
+type Held = { data: unknown; text: string };
+// What a popup holds: the site's object, and what is in it, because the site can fill the same object with something else.
+function holds(popup: HTMLElement): Held {
+  const data = dataOf(partOf(popup, 'ytmusic-menu-popup-renderer, ytmusic-multi-select-menu-renderer, ytmusic-dismissable-dialog-renderer') ?? popup);
+  try { return {data, text: aimOf(data)}; } catch { return {data, text: ''}; }
 }
-// Closes what is open for [asked], with one Escape at most. The whole page hears it, so nothing else may be open. False when something is
-// open and nobody can tell that it is the same thing.
+// Forgets what was opened for [asked] and is gone or holds something else since then. This never takes anything in.
+function check(doc: Document, asked: Operation) {
+  const open = popups(doc);
+  for (const [popup, held] of asked.seen) {
+    const now = holds(popup);
+    if (!open.includes(popup) || now.data !== held.data || now.text !== held.text) asked.seen.delete(popup);
+  }
+  return open;
+}
+// Notes what opened for [asked] while it is still wanted, once for each thing it may open. What says nothing about itself is not noted.
+function track(doc: Document, asked: Operation) {
+  const open = check(doc, asked);
+  if (asked.closed || asked.route !== routeNow()) return;
+  for (const popup of open) if (asked.due > 0 && !asked.seen.has(popup) && madeFor(popup, asked)) {
+    const held = holds(popup);
+    if (held.text) { asked.due--; asked.seen.set(popup, held); }
+  }
+}
+// Closes what was noted for [asked], once, with one Escape at most. The whole page hears it, so nothing else may be open. False when
+// something is open and nobody can tell that it is the same thing.
 function dismiss(doc: Document, asked: Operation) {
-  const {open, own} = track(doc, asked);
-  if (!open.length || asked.spent) return true;
-  if (!own || asked.route !== routeNow()) return false;
+  const open = check(doc, asked);
+  const spent = asked.spent;
   asked.spent = true;
+  if (!open.length) return true;
+  if (spent || asked.route !== routeNow() || !open.every(popup => asked.seen.has(popup))) return false;
   doc.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, composed: true} as KeyboardEventInit));
   return true;
 }
