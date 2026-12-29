@@ -412,13 +412,15 @@ private val Unanswered = setOf("slow", "failed")
         under?.held = true
     }
     DisposableEffect(shown, current, stage.proofs, stage.steps) { onDispose { rest(false) } }
+    // A covered page builds nothing. What it still needs is built when it comes back.
+    val works by rememberUpdatedState(current && proven)
     LaunchedEffect(shown) {
-        snapshotFlow { shown.still && shown.page != null }.first { it }
+        snapshotFlow { works && shown.seen && shown.still && shown.page != null }.first { it }
         ready = true
         if (shown.local) return@LaunchedEffect
         // Opening another page turns this one into its shapes, in the frame that also builds the new page and starts the slide. So they are
         // built before, while nothing moves.
-        do { delay(SPARE) } while (!shown.still || shown.list.isScrollInProgress || shown.shown?.held == true)
+        do { snapshotFlow { works && shown.seen }.first { it }; delay(SPARE) } while (!works || !shown.seen || !shown.still || shown.list.isScrollInProgress || shown.shown?.held == true)
         spare = true
     }
     // Only the page that Back would close follows the finger, not the one that comes after it.
@@ -473,7 +475,10 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val base = place.path.substringBefore('?')
     // A name or cover from the page before stays through the person's own step from or to a public page. What is the account's own waits for the proof.
     val hint = if (open) place.hint else place.hint?.takeIf { (carrying || bare) && catalogued(place.path) }?.public()
-    if (base == "/library" || base in collections) LaunchedEffect(page, open) { if (open && page != null) memory.keep(base, page.rows) }
+    if (base == "/library" || base in collections) {
+        val seen = LocalSeen.current
+        LaunchedEffect(page, open) { if (open && page != null) { snapshotFlow { seen() }.first { it }; memory.keep(base, page.rows) } }
+    }
     when {
         base == "#search" -> SearchHome(memory, list, "", open, { desk.type() }, desk::search)
         base == "#typing" -> TypingPage(memory, if (open) page?.rows.orEmpty() else emptyList(), open, screen.visit, ::back, desk::search)

@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -104,9 +105,12 @@ class Artwork {
                 CoverSize.FULL -> 360.dp.roundToPx().coerceIn(512, 1024)
             }
         }
+        // A picture of a covered page waits until the page is seen again. One that is here already is drawn at once.
+        val seen = LocalSeen.current
         val bitmap by key(this, address, size) {
             produceState(kept(address, size)) {
                 if (value == null) {
+                    snapshotFlow { seen() }.first { it }
                     try { value = load(address, "$size:$address", edge, size == CoverSize.FULL) } catch (_: java.io.IOException) { }
                 }
             }
@@ -116,7 +120,7 @@ class Artwork {
             if (size == CoverSize.FULL) androidx.compose.animation.Crossfade(bitmap, animationSpec = Motion.quick(), label = "cover") { Picture(it) { 1f } }
             else {
                 val level = remember(address) { Animatable(if (bitmap == null) 0f else 1f) }
-                LaunchedEffect(level, bitmap != null) { if (bitmap != null) level.animateTo(1f, Motion.quick()) }
+                LaunchedEffect(level, bitmap != null) { if (bitmap != null && level.value < 1f) { snapshotFlow { seen() }.first { it }; level.animateTo(1f, Motion.quick()) } }
                 Picture(bitmap) { level.value }
             }
         }
