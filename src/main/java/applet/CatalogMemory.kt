@@ -43,6 +43,9 @@ internal class CatalogMemory {
         private set
     private var preferences: SharedPreferences? = null
     private var libraryKey: String? = null
+    /** True once this account's own choices were read. Until then nobody knows them, so none is shown and none is written. */
+    var restored by mutableStateOf(false)
+        private set
 
     /** What the library pages showed since the app opened, by page. It is never written down, and a page seen again replaces what it said before. */
     private val shelves = mutableStateMapOf<String, List<Entry>>()
@@ -66,15 +69,18 @@ internal class CatalogMemory {
         collection = saved.collection
         order = saved.order
         grid = saved.grid
+        restored = true
     }
 
-    fun display(route: String = collection, sort: String = order, asGrid: Boolean = grid) {
+    /** Stores a choice the person just made. [live] is false when the page it was made on is no longer the proven one in front. */
+    fun display(route: String, sort: String, asGrid: Boolean, live: Boolean) {
+        val key = libraryKey
+        if (key == null || !restored || !live) return
         if (route == collection && sort == order && asGrid == grid) return
         if (route != "/library" && route !in collections) return
         collection = route
         order = sort
         grid = asGrid
-        val key = libraryKey ?: return
         preferences?.edit()?.putString(key, "$route|$sort|" + if (asGrid) "grid" else "list")?.apply()
     }
 }

@@ -471,7 +471,13 @@ private fun Tab?.rank() = this?.ordinal ?: 9
                 page?.scopes?.firstOrNull { it.title == if (own) "Library" else "YouTube Music" }?.let { go(it.path, Entry("", phrase, kind = if (own) "library" else ""), replace = true, way = 0) }
             }, ended, screen.kind.name, screen.kind::choose)
         }
-        base == "/library" || base in collections -> LibraryPage(base, page, trouble, list, if (bare) "Site order" else memory.order, !bare && memory.grid, { order, grid -> memory.display(base, order, grid) }, ended)
+        base == "/library" || base in collections -> {
+            // A choice counts only on the page it was made on, under the proof it was made under.
+            val proof = desk.stage.proofs
+            LibraryPage(base, page, trouble, list, if (bare) "Site order" else memory.order, !bare && memory.grid, { order, grid ->
+                memory.display(base, order, grid, this@Body.open && memory === catalogMemory && proof == desk.stage.proofs && place === this@Body.place && screen.page != null)
+            }, ended, known = open && memory.restored)
+        }
         // The site keeps an artist's discography under a channel address, so this comes before the artist's own page.
         place.hint?.kind == ARTIST_SHELF -> (hint ?: Entry("", "", kind = ARTIST_SHELF)).let {
             if (base == "/playlist") ArtistSongsPage(it, page, trouble, list, ended)

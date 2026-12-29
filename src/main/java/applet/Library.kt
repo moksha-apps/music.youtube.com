@@ -53,9 +53,9 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
     PlaceRow(found ?: Entry("list:$id", name, "Auto playlist", path = "/playlist?list=$id"), menu = false,
         art = if (found?.image.isNullOrEmpty()) if (id == "SE") Art.Orbit else Art.Arcs else null)
 
-/** The library as one list. Its kind, order and layout come back next time. */
+/** The library as one list. Its kind, order and layout come back next time. Until the page is here and its choices are [known], their buttons are only shapes. */
 @Composable internal fun LibraryPage(path: String, page: Page?, trouble: String, list: LazyListState, order: String, grid: Boolean,
-                                     display: (String, Boolean) -> Unit, ended: Boolean = false, face: String = "") {
+                                     display: (String, Boolean) -> Unit, ended: Boolean = false, face: String = "", known: Boolean = true) {
     val host = LocalHost.current
     var sorting by remember { mutableStateOf<String?>(null) }
     val site = page?.choosers?.firstOrNull()
@@ -77,7 +77,8 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
     val pairs = remember(rows, tiles) { if (tiles) rows.chunked(2) else emptyList() }
     val lists = remember(rows, podcasts) { if (podcasts) rows.groupBy(::listIn) else emptyMap() }
     val shows = remember(rows, lists) { if (podcasts) rows.filter { row -> episodeLists.none { (id) -> lists[id].orEmpty().any { it === row } } } else rows }
-    val sort: @Composable () -> Unit = { Chip(site?.title ?: nameOf(order, path), false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting = order } }
+    val sure = known && page != null
+    val sort: @Composable () -> Unit = { if (!sure) Unknown(112) else Chip(site?.title ?: nameOf(order, path), false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting = order } }
     Endless(list, page)
     Column(Modifier.fillMaxSize()) {
         TopBar("Library", face)
@@ -87,7 +88,8 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
         if (mixed && (page == null || rows.isNotEmpty())) Row(Modifier.fillMaxWidth().padding(start = Gutter, top = if (large()) 8.dp else 0.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             sort()
             Spacer(Modifier.weight(1f))
-            Tool(if (grid) Symbol.Rows else Symbol.Grid, if (grid) "Show as a list" else "Show as a grid", tint = muted) { display(order, !grid) }
+            if (!sure) Box(Modifier.size(44.dp), Alignment.Center) { Unknown(22, 22) }
+            else Tool(if (grid) Symbol.Rows else Symbol.Grid, if (grid) "Show as a list" else "Show as a grid", tint = muted) { display(order, !grid) }
         }
         // The site leaves the page empty for a library without shows. The two lists are there all the same.
         val vacant = podcasts && page == null && trouble == "quiet"
@@ -133,13 +135,19 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
             }
         }
     }
-    Sheet(sorting, { sorting = null }) { now ->
+    LaunchedEffect(sure) { if (!sure) sorting = null }
+    if (sure) Sheet(sorting, { sorting = null }) { now ->
         SheetTitle("Sort by")
         fun row(value: String) = nameOf(value, path)
         ChoiceRow(row("Site order"), now == "Site order") { display("Site order", grid); sorting = null }
         if (mixed) siteOrders.forEach { name -> ChoiceRow(name, false, "On YouTube Music") { sorting = null; host.elsewhere("Sort by “$name”?", "Your library opens on YouTube Music, with its own order button.", path) } }
         orders.drop(1).forEach { (value, _) -> ChoiceRow(row(value), value == now) { display(value, grid); sorting = null } }
     }
+}
+
+/** Where a button will be whose value nobody knows yet. It says nothing and takes no press. */
+@Composable private fun Unknown(wide: Int, high: Int = 36) = Box(Modifier.heightIn(min = if (high == 36) 44.dp else high.dp), Alignment.Center) {
+    Spacer(Modifier.size(wide.dp, high.dp).background(card, Square))
 }
 
 @Composable private fun NewPlaylist(press: () -> Unit) = Column(Modifier.clickable(role = Role.Button, onClick = press)) {
