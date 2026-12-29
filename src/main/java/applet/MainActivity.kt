@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity() {
     private var attempt by mutableStateOf<SignIn?>(null)
     private var changingProfile by mutableStateOf(false)
     internal var deleting by mutableStateOf(setOf<String>())
+    /** Profiles an earlier build was asked to remove and did not finish. */
+    internal var kept by mutableStateOf(setOf<String>())
     internal var signedOut by mutableStateOf(false)
     /** Browsing without an account, or after the site ended the session. */
     internal var touring by mutableStateOf(false)
@@ -91,7 +93,14 @@ class MainActivity : ComponentActivity() {
         if (Kept.spot == null) Kept.spot = Spot.of(savedInstanceState?.getStringArray("spot"))
         scope.launch { snapshotFlow { transport?.track }.collect(::mark) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val choices = ProfileChoices(prefs.all)
+        val upgrade = Records.upgrade(prefs.all)
+        // One write replaces the old records. If it fails, the file keeps them and the next start converts them again.
+        if (upgrade.isNotEmpty()) prefs.edit().apply {
+            upgrade.forEach { (name, value) ->
+                if (value is Set<*>) putStringSet(name, value.filterIsInstance<String>().toSet()) else putString(name, value as String?)
+            }
+        }.commit()
+        val choices = Records.choices(prefs.all)
         classic = choices.classic
         applyAppearance()
         DebugControls.install(this)
@@ -102,6 +111,7 @@ class MainActivity : ComponentActivity() {
         slots = choices.slots
         deleting = choices.deleting
         pending = choices.pending
+        kept = choices.kept
         displayOrder = choices.order
         if (slots.isEmpty()) addSlot()
         selected = choices.selected
@@ -159,7 +169,7 @@ class MainActivity : ComponentActivity() {
                 for (handle in deleting) {
                     if (runCatching { Session.removeProfile(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, handle) }.getOrDefault(false)) {
                         deleting = deleting - handle
-                        prefs.edit().putStringSet("deleting", deleting).apply()
+                        prefs.edit().putStringSet(Records.ERASE, deleting).apply()
                     }
                     ensureActive()
                 }
@@ -501,6 +511,7 @@ class MainActivity : ComponentActivity() {
     private fun addSlot() {
         val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
         slots = slots + bytes.joinToString("") { "%02x".format(it) }
+        Kept.made += slots.last()
         displayOrder = displayOrder + slots.last()
         pending = pending + slots.last()
         prefs.edit().putString("slots", slots.joinToString(",")).putInt("selected", selected)
@@ -511,13 +522,14 @@ class MainActivity : ComponentActivity() {
 
     private fun note(next: SignIn?) {
         attempt = next
-        prefs.edit().putString("attempt", next?.stored()).apply()
+        prefs.edit().putString(Records.SIGN_IN, next?.stored()).apply()
     }
     /** Writes down that a person is about to use this browser profile. False when that could not be stored, and then no page is shown. */
     private fun expose(): Boolean {
+        Kept.used += slots[selected]
         val open = unfinished?.takeIf { !it.opened } ?: return true
         val next = SignIn(open.handle, open.from, open.created, true)
-        if (!prefs.edit().putString("attempt", next.stored()).commit()) return false
+        if (!prefs.edit().putString(Records.SIGN_IN, next.stored()).commit()) return false
         attempt = next
         return true
     }
@@ -525,8 +537,8 @@ class MainActivity : ComponentActivity() {
     /** Leaves an unfinished sign-in for [handle], by default the account it was begun from. A slot made for it goes too, once nothing can be signed in there. */
     private fun abandon(sign: SignIn, handle: String = sign.from) {
         if (changingProfile || !mounted) return
-        // Only a profile made for this attempt that nobody has used may be erased. Any other one stays in the list.
-        val unused = sign.created && !sign.opened && owner == null
+        // Only a profile made for this attempt, in this run of the app, that nobody has used may be erased. Any other one stays in the list.
+        val unused = sign.created && !sign.opened && owner == null && sign.handle in Kept.made && sign.handle !in Kept.used
         note(null)
         if (unused) forgetCurrent(handle) else switchTo(slots.indexOf(handle))
     }
@@ -537,6 +549,7 @@ class MainActivity : ComponentActivity() {
         val remaining = slots - handle
         val blocked = deleting + handle
         val waiting = pending - handle
+        val left = kept - handle
         request?.cancel()
         changingProfile = true
         stopPlayer()
@@ -552,13 +565,13 @@ class MainActivity : ComponentActivity() {
                 library.keys.forEach { edit.remove(it) }
                 edit.remove(Ledger.PREFIX + handle)
                 val ok = edit.putString("order", (displayOrder - handle).joinToString(","))
-                    .putStringSet("deleting", blocked).putStringSet("pending", waiting)
+                    .putStringSet(Records.ERASE, blocked).putStringSet("pending", waiting).putStringSet(Records.KEPT, left)
                     .putString("slots", remaining.joinToString(",")).putInt("selected", remaining.indexOf(next).coerceAtLeast(0)).commit()
                 // A failed commit can still change the in-memory preferences.
                 // Do not let a later Reconnect start an unsaved deletion.
                 if (!ok) {
                     val rollback = prefs.edit().putString("order", displayOrder.joinToString(","))
-                        .putStringSet("deleting", deleting).putStringSet("pending", pending)
+                        .putStringSet(Records.ERASE, deleting).putStringSet("pending", pending).putStringSet(Records.KEPT, kept)
                         .putString("slots", slots.joinToString(",")).putInt("selected", selected)
                     library.forEach { (key, value) -> if (value is String) rollback.putString(key, value) }
                     attempts?.let { rollback.putStringSet(Ledger.PREFIX + handle, it) }
@@ -580,6 +593,45 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Removes an account that is not in use. Its data goes the next time the app opens, so nothing that plays has to stop. */
+    internal fun forgetOther(handle: String) {
+        if (changingProfile || handle == slots[selected] || handle !in slots) return
+        val current = slots[selected]
+        val remaining = slots - handle
+        val order = displayOrder - handle
+        val names = prefs.all.filterKeys { it.startsWith("library.$handle.") || it == Ledger.PREFIX + handle }
+        val edit = prefs.edit()
+        names.keys.forEach { edit.remove(it) }
+        val saved = edit.putString("slots", remaining.joinToString(",")).putString("order", order.joinToString(","))
+            .putInt("selected", remaining.indexOf(current)).putStringSet("pending", pending - handle)
+            .putStringSet(Records.KEPT, kept - handle).putStringSet(Records.ERASE, deleting + handle).commit()
+        if (!saved) {
+            val back = prefs.edit().putString("slots", slots.joinToString(",")).putString("order", displayOrder.joinToString(","))
+                .putInt("selected", selected).putStringSet("pending", pending).putStringSet(Records.KEPT, kept).putStringSet(Records.ERASE, deleting)
+            names.forEach { (name, value) ->
+                if (value is String) back.putString(name, value)
+                else if (value is Set<*>) back.putStringSet(name, value.filterIsInstance<String>().toSet())
+            }
+            back.apply()
+            stage?.messages?.show("Could not save the removal. The account is still here.")
+            return
+        }
+        if (attempt?.handle == handle || attempt?.from == handle) note(null)
+        ledger.forget(handle)
+        displayOrder = order
+        pending = pending - handle
+        kept = kept - handle
+        deleting = deleting + handle
+        slots = remaining
+        selected = remaining.indexOf(current)
+    }
+
+    /** The person wants a profile whose removal was never finished. */
+    internal fun keep(handle: String) {
+        kept = kept - handle
+        prefs.edit().putStringSet(Records.KEPT, kept).apply()
+    }
+
     private fun confirmSwitch(proceed: () -> Unit) {
         if (!playing && !starting) {
             proceed()
@@ -591,7 +643,7 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun accountList() = (displayOrder.filter { it in slots } + slots.filter { it !in displayOrder })
-        .map { Account(it, slots.indexOf(it), slots.indexOf(it) == selected, it in pending) }
+        .map { Account(it, slots.indexOf(it), slots.indexOf(it) == selected, it in pending, it in kept) }
 
     internal fun reorder(handle: String, to: Int) {
         val order = accountList().map { it.handle }.toMutableList()

@@ -17,6 +17,9 @@ import androidx.compose.runtime.*
 internal object Kept {
     /** The one song to come back to. Another song takes its place, and Stop takes it away. */
     var spot by mutableStateOf<Spot?>(null)
+    /** Browser profiles made while this process runs, and the ones that may have been used. No failed write changes this. */
+    val made = mutableSetOf<String>()
+    val used = mutableSetOf<String>()
     /** The search phrase as it was before the phone listened. */
     var phrase = ""
     fun forget(owner: String?) {

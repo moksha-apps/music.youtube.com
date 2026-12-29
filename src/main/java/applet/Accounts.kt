@@ -17,9 +17,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 
 /** One sign-in on this phone. Names stay on the site, so each account goes by its number here. */
-@Immutable internal data class Account(val handle: String, val slot: Int, val current: Boolean, val waiting: Boolean) {
+@Immutable internal data class Account(val handle: String, val slot: Int, val current: Boolean, val waiting: Boolean, val kept: Boolean = false) {
+    /** Something was begun here and waits for a decision. */
+    val unfinished get() = kept || waiting && !current
     val name get() = "Account ${slot + 1}"
-    val state get() = when { waiting -> "Not signed in yet"; current -> "In use"; else -> "Signed in on this phone" }
+    val state get() = when { kept -> "Removal not finished"; waiting -> "Not signed in yet"; current -> "In use"; else -> "Signed in on this phone" }
 }
 
 @Composable private fun AccountRow(account: Account, detail: String, end: @Composable () -> Unit, press: () -> Unit) = Column {
@@ -113,11 +115,15 @@ import androidx.compose.ui.zIndex
     }
 }
 
-@Composable internal fun AccountSheet(account: Account, use: () -> Unit, google: () -> Unit, remove: () -> Unit) {
+@Composable internal fun AccountSheet(account: Account, use: () -> Unit, google: () -> Unit, keep: () -> Unit, remove: () -> Unit) {
     SheetTitle(account.name, account.state)
-    if (!account.current) SheetRow("Use this account", Symbol.Switch, press = use)
+    if (account.kept) {
+        SheetNote("An earlier version was asked to remove this account and did not finish. Nothing is erased until you decide.")
+        SheetRow("Continue with this account", Symbol.Person, press = { keep(); if (!account.current) use() })
+    }
+    else if (!account.current) SheetRow(if (account.waiting) "Continue signing in" else "Use this account", Symbol.Switch, press = use)
     else if (account.waiting) SheetRow("Finish sign-in", Symbol.Person, value = "Opens page", press = google)
     else SheetRow("Google account and channels", Symbol.Site, value = "Opens page", press = google)
-    if (account.current) SheetRow("Remove from this phone", Symbol.Trash, danger = true, press = remove)
+    if (account.current || account.unfinished) SheetRow("Remove from this phone", Symbol.Trash, danger = true, press = remove)
     else SheetNote("Switch to this account to remove it from this phone.")
 }

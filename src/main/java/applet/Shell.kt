@@ -330,12 +330,13 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         if (sheet.private && !open || !playerShown && sheet.player) return@Sheet
         val work = last
         when (sheet) {
-            Local.Switcher -> SwitcherSheet(accountList(), owner != null, { stage.sheet = null; if (!it.current) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
+            Local.Switcher -> SwitcherSheet(accountList(), owner != null, { stage.sheet = if (it.kept) Local.AccountMenu(it.slot) else null; if (!it.current && !it.kept) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
                 { stage.sheet = null; if (desk == null) stage.pages.add(Local.Accounts) else desk.local(Local.Accounts) }, { stage.close(); visit() }) { desk?.local(Local.Settings) }
             is Local.AccountMenu -> accountList().firstOrNull { it.slot == sheet.slot }?.let { account ->
-                AccountSheet(account, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }) {
+                AccountSheet(account, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }, { stage.sheet = null; keep(account.handle) }) {
                     stage.sheet = null
-                    stage.question = Question("Remove ${account.name}?", "Its sign-in and site data leave this phone. The Google account and its playlists stay on YouTube.", "Remove", danger = true, plain = true) { forgetCurrent() }
+                    stage.question = Question("Remove ${account.name}?", (if (account.current) "Its sign-in and site data leave this phone." else "It leaves the list now, and its sign-in and site data are erased the next time the app opens.") +
+                        " The Google account and its playlists stay on YouTube.", "Remove", danger = true, plain = true) { if (account.current) forgetCurrent() else forgetOther(account.handle) }
                 }
             }
             is Local.Share -> ShareSheet(sheet.item, { stage.messages.show(it) }, shut)
