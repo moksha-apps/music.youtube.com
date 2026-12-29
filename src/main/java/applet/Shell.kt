@@ -321,6 +321,7 @@ private val Unanswered = setOf("slow", "failed")
         val known = history.mapTo(HashSet()) { it.serial } + place.serial
         pile.screens.keys.filter { it !in known }.forEach { pile.screens.remove(it); kept.removeState(it) }
         // An album without a song is no page to come back to.
+        mooded = { pile.screens[it]?.page?.filters?.any { mood -> mood.selected } == true }
         keeps = { pile.screens[it]?.run { local || page?.let { rows -> rows.answered || !opensAlbum(place.path) } == true } == true }
     }
 

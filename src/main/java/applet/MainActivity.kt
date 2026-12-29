@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity() {
     private var serial = 0L
     /** Whether the page with this number still has its rows, so that Back needs nothing from the site. */
     internal var keeps: (Long) -> Boolean = { false }
+    /** Whether a mood is chosen on a visited page. */
+    internal var mooded: (Long) -> Boolean = { false }
     /** True while the site opens a page again because the person asked for it. Otherwise its rows never move the ones on screen. */
     internal var renewing = false
         private set
@@ -1260,13 +1262,16 @@ class MainActivity : ComponentActivity() {
         // A page with its rows needs only a proof, also one that is on its way for the page the person just left.
         val kept = !pageFailed && keeps(goal.serial) && (owner != null || signedOut || loading || checking)
         // A mood that never got an address can't be opened again. The list it was chosen from can.
-        val next = if (goal.path.startsWith("#mood") && !kept) Place(MOODS, serial = ++serial) else goal
+        // Coming back to Home clears its mood, and only the site can show Home without it.
+        val mood = goal.path == "/" && goal.serial != place.serial && mooded(goal.serial)
+        val next = if (mood) Place("/", serial = ++serial) else if (goal.path.startsWith("#mood") && !kept) Place(MOODS, serial = ++serial) else goal
         way = direction
         visits++
         place = next
         when (next.path) { "/" -> tab = Tab.HOME; "/explore" -> tab = Tab.EXPLORE; "#search" -> tab = Tab.SEARCH; "/library", catalogMemory.collection -> tab = Tab.LIBRARY }
         // Search has no address of its own, and a page the site is still on needs no reload.
         if (next.path.startsWith("#search") || next.path == "#typing") return
+        if (mood) return load(next.path)
         if (kept) { if (heading != 0L) heading = next.serial; return }
         if (next.path == path && !loading && !pageFailed && (owner != null || signedOut)) return
         load(next.path)
