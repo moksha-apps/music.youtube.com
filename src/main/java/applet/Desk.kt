@@ -417,17 +417,18 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
             track != null && live.sleepAtEnd == track.id, track == null,
             // Without a song that is proven right now there is no picture either.
-            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers, stalled(live), app.starting || live?.coming == true, live?.startable == true && !app.starting)
+            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers, stalled(live), app.starting || live?.coming == true, live?.startable == true && !app.starting,
+            when (live?.stall) { Transport.Stall.OTHER -> "Play this one"; Transport.Stall.SAME -> "Go on with it"; else -> "Start it" })
     }
     /** What the music waits for, in words. Empty while nothing holds it up. */
     private fun stalled(live: Transport?): String {
         val track = live?.track
         return when (live?.stall) {
-            null -> ""
-            Transport.Stall.START -> if (track == null || track.pauseOnly || track.playing) "This song is taking longer than usual." else "This song is ready, but it hasn’t started."
-            Transport.Stall.SAME -> "The song didn’t change."
-            Transport.Stall.OTHER -> "YouTube Music opened a different song."
-            Transport.Stall.AD -> if (track?.playing == true) "This ad is taking longer than usual." else "An ad is waiting. It can only go on in YouTube Music’s own player."
+            null -> if (live?.slow != true) "" else if (track?.ad == true) "This ad is taking longer than usual." else "This song is taking longer than usual."
+            Transport.Stall.START -> "This song didn’t start."
+            Transport.Stall.SAME -> "The song didn’t change, so the music is paused."
+            Transport.Stall.OTHER -> "YouTube Music opened a different song, so it is paused."
+            Transport.Stall.AD -> "An ad is in the way. It can only go on in YouTube Music’s own player."
         }
     }
     /** A song that waits without a player. It has a Play button and nothing that would need one. */
@@ -487,7 +488,6 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         override fun full() { stage.full = true }
         override fun stop() = stopMusic()
         override fun visit() = app.openPlayer()
-        override fun accept() { transport?.accept() }
     }
     fun quality() {
         stage.show(Local.Options("Video quality", player = true), player.start { sent("videoMenu", transport?.track?.videoMenu) })

@@ -30,7 +30,8 @@ function lapse() {
   if (!digest) return;
   digest = null;
   proof = '';
-  blocked = lapsed = true;
+  hold();
+  lapsed = true;
   playAttempt++;
   scheduleCatalog();
 }
@@ -63,6 +64,68 @@ function principal() {
 // The account can change between the app's own check and this moment.
 const sameProof = (args: {proof?: string}) => !!principal() && (args.proof === undefined || args.proof === proof);
 
+// One request for music from the app. The browser stays muted for all of it. It ends once: when the song that was asked for has moved on
+// by a whole second in one piece, or when anything else happens first. Then the player rests, and nothing the request began can follow.
+type Press = {
+  token: string; wanted: string; until: number;
+  /** Whether the song on screen has to give way first, and whether the player has let go of it. */
+  leaves: boolean; back: boolean; turned: boolean;
+  /** One unbroken piece of the song: whose it is, where it began, and the last look at it. */
+  id: string; from: number; at: number; seen: number;
+  heard: string;
+};
+let press: Press | undefined;
+// The request that ended here before it was heard.
+let lost = '';
+const clock = () => globalThis.performance?.now() ?? Date.now();
+
+/** Nothing may play any more, and a request that was under way is over. */
+function hold() {
+  blocked = true;
+  if (press) lost = press.token;
+  press = undefined;
+}
+
+type Asked = {press?: string; left?: number; wanted?: string; action?: string};
+/** Takes over a request. False when it is already too late for it. */
+function begin(doc: Document, media: HTMLMediaElement, args: Asked, leaves: boolean) {
+  press = undefined;
+  lost = '';
+  if (args.press === undefined) return true;
+  if (!args.press || !Number.isFinite(args.left) || args.left! <= 0 || args.left! > 90_000) return false;
+  const mine: Press = press = {token: args.press, wanted: args.wanted ?? '', until: clock() + args.left!, leaves, back: args.action === 'previous',
+    turned: !leaves, id: '', from: 0, at: media.currentTime, seen: clock(), heard: ''};
+  window.setTimeout(() => {
+    if (press !== mine) return;
+    hold();
+    pause(doc);
+  }, args.left!);
+  return true;
+}
+
+/** Follows the song in fractions of a second. A pause, an ad, a wait or a jump begins the second again. */
+function measure(doc: Document, media: HTMLMediaElement) {
+  const turn = press;
+  if (!turn) return;
+  const now = clock(), at = media.currentTime, step = at - turn.at, time = (now - turn.seen) / 1000 * media.playbackRate;
+  turn.at = at;
+  turn.seen = now;
+  // The site plays its next song in the same element, so its clock falls back.
+  if (step < -0.5) turn.turned = true;
+  const id = now < turn.until ? activeItem(doc) : null;
+  if (!id || !principal() || doc.querySelector('.ad-showing') || media.paused || media.ended || media.seeking || media.readyState < 3 ||
+      !turn.turned || turn.wanted && turn.wanted !== id) {
+    turn.id = turn.heard = '';
+    return;
+  }
+  if (turn.id !== id || step < 0 || Math.abs(step - time) > 0.5 * Math.max(1, media.playbackRate)) {
+    turn.id = id;
+    turn.from = at;
+    turn.heard = '';
+  }
+  if (at - turn.from >= 1) turn.heard = id;
+}
+
 // A delayed play promise must not report success after Pause, navigation
 // or a change of owner. Do not let an older promise cancel a newer gesture.
 let playAttempt = 0;
@@ -79,13 +142,13 @@ async function playMedia(doc: Document, media: HTMLMediaElement, id: string) {
     }
     if (blocked || doc.hidden || principal() !== owner || activeItem(doc) !== id ||
         media.error || doc.querySelector('video,audio') !== media) {
-      blocked = true;
+      hold();
       media.pause();
       return false;
     }
     return !media.paused;
   } catch {
-    if (attempt === playAttempt) blocked = true;
+    if (attempt === playAttempt) hold();
     return false;
   }
 }
@@ -1606,15 +1669,18 @@ startAgent(definePageModule({
       }
       return false;
     },
-    pause: (_, doc) => { blocked = true; return pause(doc); },
+    pause: (_, doc) => { hold(); return pause(doc); },
     startItem: async (args, doc) => {
       if (!sameProof(args) || args.document !== documentKey || !args.id || args.id !== activeItem(doc) ||
           doc.hidden || doc.querySelector('.ad-showing')) return false;
       const item = doc.querySelector<HTMLMediaElement>('video,audio');
-      return item ? playMedia(doc, item, args.id) : false;
+      if (!item || item.error || !begin(doc, item, args, false)) return false;
+      // Where the listener was. Before the first sound, so that nothing is heard from another place.
+      if (args.seconds > 0 && Number.isFinite(item.duration) && args.seconds < item.duration) item.currentTime = args.seconds;
+      return playMedia(doc, item, args.id);
     },
     transport: async (args, doc) => {
-      if (args.action === 'pause') { blocked = true; return pause(doc); }
+      if (args.action === 'pause') { hold(); return pause(doc); }
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = activeItem(doc);
       if (!id || !media || media.error || !sameProof(args) || id !== args.id) return false;
@@ -1634,8 +1700,16 @@ startAgent(definePageModule({
         }
         case 'play': {
           if (restAt !== id) restAt = '';
-          if (!media.paused) return true;
+          if (!begin(doc, media, args, false)) return false;
+          if (!media.paused) { blocked = false; return true; }
           return playMedia(doc, media, id);
+        }
+        // The last look before the sound comes on. After it the request is over, and the song simply plays.
+        case 'confirm': {
+          measure(doc, media);
+          if (!press || !args.press || press.token !== args.press || press.heard !== id || blocked || doc.hidden || media.paused) return false;
+          press = undefined;
+          return true;
         }
         case 'checkItem': {
           const links = doc.querySelectorAll<HTMLAnchorElement>('ytmusic-player a.ytp-title-link[href]');
@@ -1654,7 +1728,7 @@ startAgent(definePageModule({
         }
         case 'still': {
           const button = stillThere(doc);
-          if (!button || doc.hidden || !args.token || tokenFor(button) !== args.token) return false;
+          if (!button || doc.hidden || !args.token || tokenFor(button) !== args.token || !begin(doc, media, args, false)) return false;
           switches.delete(button);
           blocked = false;
           button.click();
@@ -1681,6 +1755,7 @@ startAgent(definePageModule({
           if (!(play ? entry.playable : entry.options)) return false;
           const button = play ? entries.get(item)?.play : entries.get(item)?.menu;
           if (!button || doc.hidden || !play && !mayOpen(button, args)) return false;
+          if (play && !begin(doc, media, args, true)) return false;
           entries.delete(item);
           if (play) { blocked = false; restAt = ''; }
           button.click();
@@ -1716,7 +1791,7 @@ startAgent(definePageModule({
             if (!args.label || button.getAttribute('aria-label') !== args.label) return false;
           } else if (button.getAttribute('aria-pressed') === 'true') return false;
           if (args.action === 'next' || args.action === 'previous') {
-            if (doc.hidden) return false;
+            if (doc.hidden || !begin(doc, media, args, true)) return false;
             blocked = false;
             restAt = '';
           }
@@ -1783,6 +1858,7 @@ startAgent(definePageModule({
       const id = activeItem(doc);
       const owner = principal();
       const ad = doc.querySelector('.ad-showing');
+      if (media) measure(doc, media);
       if (lapsed) {
         lapsed = false;
         // A person who pressed Play on the visible site since then, with the account proven again, keeps their choice.
@@ -1811,7 +1887,7 @@ startAgent(definePageModule({
         return;
       }
       if (media.error) {
-        blocked = true;
+        hold();
         skipTarget = undefined;
         const failure = {id, playing: false, failed: true, proof};
         const next = JSON.stringify(failure);
@@ -1825,7 +1901,7 @@ startAgent(definePageModule({
       }
       if (ad) {
         const promo = ad.contains(media) ? advertisement(ad).info : undefined;
-        const info = {id, ad: true, playing: !media.paused && !media.ended, promo, proof};
+        const info = {id, ad: true, playing: !media.paused && !media.ended, promo, proof, ...(lost && {lost})};
         const next = JSON.stringify(info);
         if (next !== lastState) {
           page.feed('playback').publish([{key:'current', value:info}], {complete:true});
@@ -1847,7 +1923,7 @@ startAgent(definePageModule({
       }
       lastCover = image;
       const asked = stillThere(doc);
-      const info = { proof, controls: Array.from(buttons.keys()), mode, ...(asked && {still: tokenFor(asked)}),
+      const info = { proof, ...(press?.heard === id && {heard: press.token}), ...(lost && {lost}), controls: Array.from(buttons.keys()), mode, ...(asked && {still: tokenFor(asked)}),
         videoMenu: videoMenu(doc, media)?.token, songMenu: songMenu(doc)?.token,
         rating: playerRating(doc, id),
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
@@ -1875,13 +1951,30 @@ startAgent(definePageModule({
     const restsNow = (media: HTMLMediaElement) => !!restAt && media === doc.querySelector('video,audio') && !doc.querySelector('.ad-showing') &&
       restAt === activeItem(doc) && Number.isFinite(media.duration) && media.duration - media.currentTime <= 0.4 * Math.max(1, media.playbackRate);
     doc.addEventListener('timeupdate', event => {
-      if (!blocked && restsNow(event.target as HTMLMediaElement)) { blocked = true; pause(doc); }
+      if (!blocked && restsNow(event.target as HTMLMediaElement)) { hold(); pause(doc); }
+      if (press && event.target === doc.querySelector('video,audio')) {
+        const heard = press.heard;
+        measure(doc, event.target as HTMLMediaElement);
+        // The account can turn out to be another one just now, and that ends the request.
+        if (press?.heard !== heard) state();
+      }
       const second = Math.floor((event.target as HTMLMediaElement).currentTime);
       if (lastTick !== second) { lastTick = second; state(); }
     }, true);
-    for (const event of ['volumechange','ratechange','waiting','stalled','emptied','canplay','playing','ended','seeked','loadedmetadata']) doc.addEventListener(event, state, true);
+    // The player lets go of the song from before. Previous can also send that song back to its start.
+    for (const event of ['emptied','loadedmetadata','seeked']) doc.addEventListener(event, e => {
+      const media = e?.target as HTMLMediaElement | undefined;
+      if (press && media && media === doc.querySelector('video,audio') && (event !== 'seeked' || press.back && media.currentTime < 1)) press.turned = true;
+      state();
+    }, true);
+    for (const event of ['volumechange','ratechange','waiting','stalled','canplay','playing','ended']) doc.addEventListener(event, state, true);
     // The site can ask if anyone is still listening just after the music stops.
-    doc.addEventListener('pause', () => { state(); schedule(); }, true);
+    doc.addEventListener('pause', () => {
+      // The song had begun, and nothing here paused it. What starts it again is a new choice.
+      if (press?.id) hold();
+      state();
+      schedule();
+    }, true);
     let timer = 0;
     let last = '';
     let lastGuest = '';
@@ -1961,12 +2054,12 @@ startAgent(definePageModule({
       schedule();
     });
     // The end can come before an update does. What the site starts then is paused by the listener for `play`.
-    doc.addEventListener('ended', event => { if (restsNow(event.target as HTMLMediaElement)) blocked = true; }, true);
+    doc.addEventListener('ended', event => { if (restsNow(event.target as HTMLMediaElement)) hold(); }, true);
     const userPlayback = (e: Event) => {
       // On the visible site the person chooses for themselves.
       if (e.isTrusted) restAt = '';
       // The account has to be certain at this very moment as well.
-      if (e.isTrusted && !doc.hidden && principal()) blocked = false;
+      if (e.isTrusted && !doc.hidden && principal()) { blocked = false; press = undefined; }
     };
     doc.addEventListener('click', e => { if (plainPress(e) && asksToPlay(e.target)) userPlayback(e); }, true);
     doc.addEventListener('keydown', e => {
@@ -1974,11 +2067,11 @@ startAgent(definePageModule({
       if ((e.key === 'MediaPlayPause' || e.key === 'MediaPlay') && !e.repeat && plainPress(e) && resting(doc)) userPlayback(e);
     }, true);
     doc.addEventListener('visibilitychange', () => {
-      if (doc.hidden) { blocked = true; pause(doc); }
+      if (doc.hidden) { hold(); pause(doc); }
     });
     doc.addEventListener('play', () => {
       const id = restAt && activeItem(doc);
-      if (id && id !== restAt) blocked = true;
+      if (id && id !== restAt) hold();
       if (doc.hidden || blocked) pause(doc);
     }, true);
   },
