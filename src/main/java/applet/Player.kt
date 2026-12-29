@@ -41,7 +41,9 @@ import kotlin.math.roundToInt
                               /** What the music waits for. Empty while nothing holds it up. */
                               val stall: String = "",
                               /** Whether a song was asked for and isn't heard yet. Until then every button cancels it. */
-                              val coming: Boolean = false) {
+                              val coming: Boolean = false,
+                              /** Whether the song can be started again. Not while an earlier start could still come through. */
+                              val startable: Boolean = false) {
     /** Whether the buttons offer Pause. */
     val sounds get() = track?.playing == true || coming && track?.failed != true
 }
@@ -69,6 +71,8 @@ internal interface Deck {
     fun full() {}
     fun stop() {}
     fun visit() {}
+    /** Goes on with what plays instead of what was pressed. */
+    fun accept() {}
 }
 
 private val tabs = listOf("Up next", "Lyrics", "Comments", "Related", "Details")
@@ -365,14 +369,16 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
 @Composable private fun Stalled(now: Now, deck: Deck, gone: Boolean) {
     // The row of a paused ad has its own button for the player.
     val opens = now.track?.ad != true || now.sounds
-    val ready = now.track?.let { !it.pauseOnly && !it.playing } == true
+    val ready = now.startable
+    // Something plays, though not what was pressed.
+    val plays = now.track?.let { !it.pauseOnly && it.playing && !it.buffering } == true
     Column(Modifier.departing(gone).fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)) {
         Label(now.stall, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, 15, Cream)
-        if (now.sleepAt > 0 || now.sleepAtEnd) Label("Opening the player turns your sleep timer off.", Modifier.padding(top = 2.dp), 13, Haze)
         FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(4.dp)) {
             if (ready) TextLink("Start it", Modifier.offset(x = (-8).dp), Peach) { deck.send("play") }
-            if (opens) TextLink("Open player", if (ready) Modifier else Modifier.offset(x = (-8).dp), Peach, action = deck::visit)
-            TextLink("Stop", if (ready || opens) Modifier else Modifier.offset(x = (-8).dp), Peach, action = deck::stop)
+            else if (plays) TextLink("Keep playing", Modifier.offset(x = (-8).dp), Peach, action = deck::accept)
+            if (opens) TextLink("Open player", if (ready || plays) Modifier else Modifier.offset(x = (-8).dp), Peach, action = deck::visit)
+            TextLink("Stop", if (ready || plays || opens) Modifier else Modifier.offset(x = (-8).dp), Peach, action = deck::stop)
         }
     }
 }

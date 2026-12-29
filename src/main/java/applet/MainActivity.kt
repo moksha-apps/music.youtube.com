@@ -220,7 +220,7 @@ class MainActivity : ComponentActivity() {
                                     // The person can choose another song or position there, and that one counts.
                                     wandered = true
                                     transport?.dropMove()
-                                    transport?.setSleepTimer(0)
+                                    dropTimer()
                                     verifyPlayerReturn = true
                                     placeVideo(null)
                                     playerRoot.bringToFront()
@@ -228,6 +228,7 @@ class MainActivity : ComponentActivity() {
                             }
                             invalidateOwner()
                             if (!visiting) {
+                                tellTimer()
                                 if (event.context == "player") {
                                     if (!playing && !restorePaused) stopPlayer()
                                     checkOwner()
@@ -455,15 +456,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** [keep] is for a song that takes over from the one before. The player stays open and the sleep timer runs on. */
-    private fun stopPlayer(keep: Boolean = false, arranged: Boolean = false) {
+    /** [keep] is for a song that takes over from the one before, so the player stays open. With [timer] the sleep timer runs on. */
+    private fun stopPlayer(keep: Boolean = false, arranged: Boolean = false, timer: Boolean = keep) {
         desk?.playerLost()
+        after?.cancel()
         returning?.cancel()
         returning = null
-        if (!keep) {
-            transport?.setSleepTimer(0)
-            stage?.closePlayer()
-        }
+        if (!timer) transport?.setSleepTimer(0)
+        if (!keep) stage?.closePlayer()
         endBrowseGuard()
         restorePaused = false
         proofDeadline?.cancel()
@@ -792,7 +792,9 @@ class MainActivity : ComponentActivity() {
         val before = resume.of(current, who)
         // Another song counts once it plays. One that the person left paused on the site was their choice.
         val wished = wish?.takeIf { it.owner == who && it.id == track.id }
-        if ((before?.id != track.id || wished != null) && !track.playing && !wandered) return
+        if ((before?.id != track.id || wished != null) && (!track.playing || track.buffering) && !wandered) return
+        // The site plays something else than the chosen song. That replaces nothing until the person takes it.
+        if (wish != null && wished == null && !wandered && transport?.stall == Transport.Stall.OTHER) return
         if (unreached.let { it != null && it.owner == who && it.id == track.id && track.position < it.second }) return
         unreached = null
         wandered = false
@@ -1235,6 +1237,8 @@ class MainActivity : ComponentActivity() {
     private var playerReady = false
     internal var playing by mutableStateOf(false)
     private var request: Job? = null
+    /** The start that waits for the end of an ad. */
+    private var after: Job? = null
     internal var starting by mutableStateOf(false)
 
     /** False when nothing was started, for example because another start is still under way. */
@@ -1245,7 +1249,8 @@ class MainActivity : ComponentActivity() {
         val id = android.net.Uri.parse(destination).getQueryParameter("v") ?: return false
         if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return false
         transport?.otherChosen()
-        stopPlayer(keep)
+        // Another song is no reason to forget the timer.
+        stopPlayer(keep, timer = true)
         wish = Spot(expected, id, destination)
         unreached = null
         wandered = false
@@ -1253,7 +1258,7 @@ class MainActivity : ComponentActivity() {
         // Pause works from this moment on, also outside the app. It cancels the request below.
         transport?.pauseOnly()
         // From here on it counts how long the song takes.
-        transport?.begin()
+        transport?.begin(id)
         val since = transport?.mark
         fun wanted() = foreground && !visiting && owner == expected && since != null && transport?.goesOn(since) == true
         // A start that was cancelled may still be on its way out.
@@ -1282,6 +1287,13 @@ class MainActivity : ComponentActivity() {
                         problem = ""
                         guardPlayback()
                         bindPlayer(expected)
+                        suspend fun start() {
+                            // The song can take seconds to appear, so both pages prove the account again. The page compares it once more.
+                            if (session.accountScope("main") != expected || session.accountScope("player") != expected) return
+                            if (!playing || !wanted()) return
+                            val args = org.json.JSONObject().put("id", id).put("document", playerDocument).put("proof", transport?.proof.orEmpty())
+                            withTimeoutOrNull(2500) { session.tell("player", "startItem", args) }
+                        }
                         val ready = withTimeoutOrNull(3200) {
                             snapshotFlow { transport?.track }.first {
                                 it?.ad == true || it?.id == id && (it.duration > 0 || it.failed)
@@ -1292,24 +1304,25 @@ class MainActivity : ComponentActivity() {
                             opened = true
                             return@launch
                         }
-                        if (ready != null && !ready.ad && !ready.playing) {
-                            // The song can take seconds to appear, so both pages prove the account again. The page compares it once more.
-                            if (session.accountScope("main") != expected || session.accountScope("player") != expected) return@launch
-                            if (!playing || !wanted()) return@launch
-                            val args = org.json.JSONObject().put("id", id).put("document", playerDocument).put("proof", transport?.proof.orEmpty())
-                            withTimeoutOrNull(2500) {
-                                session.tell("player", "startItem", args)
-                            }
-                        }
+                        if (ready != null && !ready.ad && !ready.playing) start()
                         val running = withTimeoutOrNull(1800) {
                             snapshotFlow { transport?.track }.first { it?.ad == true || it?.id == id && !it.ad && (it.playing || it.failed) }
                         }
                         if (!playing || !wanted()) return@launch
-                        // An ad has its own time, which the player counts from the press.
                         // Neither a slow clock nor an ad is consent to leave the app. The guarded player
                         // stays open, says what it waits for and offers the website or Stop.
                         opened = true
                         if (running == null) transport?.startUnsure()
+                        // An ad has its own time, which the player counts from the press. The song still has to start after it, and that
+                        // belongs to the same press. The player is open, so another song can be chosen meanwhile.
+                        else if (running.ad) {
+                            after?.cancel()
+                            after = scope.launch {
+                                val song = snapshotFlow { transport?.track.takeIf { transport?.coming == true } to (transport?.coming == true) }
+                                    .first { (row, waits) -> !waits || row?.id == id && !row.ad && (row.duration > 0 || row.failed) }.first
+                                if (song != null && !song.failed && !song.playing && playing && wanted()) try { start() } catch (_: ClientFailure) {}
+                            }
+                        }
                         return@launch
                     }
                 }
@@ -1330,9 +1343,30 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    internal fun openPlayer() {
-        val session = client ?: return
-        val expected = owner ?: return
+    // A sleep timer that ended because the site or another app came first. The person hears of it when they are back.
+    private var timerLost = false
+    private fun dropTimer() {
+        if (transport?.timed == true) timerLost = true
+        transport?.setSleepTimer(0)
+    }
+    private fun tellTimer() {
+        if (!timerLost) return
+        timerLost = false
+        stage?.messages?.show("Your sleep timer is off.", plain = true)
+    }
+    internal val timed get() = transport?.timed == true
+    /** Set while something runs that already said what happens to the timer. */
+    private var warned = false
+    internal fun warned(go: () -> Unit) { val before = warned; warned = true; try { go() } finally { warned = before } }
+    /** Asks before a page of the site takes the sleep timer away. Nothing here can stop the music there. */
+    private fun aware(go: () -> Unit) {
+        if (!timed || warned) return go()
+        stage?.question = Question("Turn off the sleep timer?", "It can’t stop the music on YouTube Music’s own page, so it ends when the page opens.", "Open page") { warned(go) }
+    }
+
+    internal fun openPlayer() = aware {
+        val session = client ?: return@aware
+        val expected = owner ?: return@aware
         fun open(restore: Boolean) {
             scope.launch {
                 try {
@@ -1355,16 +1389,16 @@ class MainActivity : ComponentActivity() {
     internal fun visit() = visitDestination(null)
 
     /** Opens the visible site at one playlist, album or artist of this account, for a person to finish something there. */
-    internal fun visitPlace(path: String) {
-        if (path.isEmpty() || path.startsWith("#") || owner == null) return visit()
+    internal fun visitPlace(path: String) = aware {
+        if (path.isEmpty() || path.startsWith("#") || owner == null) return@aware visit()
         if (mutedSite) {
             stage?.question = Question("Restore website sound?", "Something on the site may still be playing.", "Restore and open", "Keep muted",
                 refuse = { openSite(false, null, path) }) { openSite(true, null, path) }
         } else openSite(false, null, path)
     }
 
-    internal fun visitDestination(guestPath: String?) {
-        if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return
+    internal fun visitDestination(guestPath: String?) = aware {
+        if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return@aware
         if (mutedSite) {
             stage?.question = Question("Restore website sound?", "Something on the site may still be playing.", "Restore and open", "Keep muted",
                 refuse = { openSite(false, guestPath) }) { openSite(true, guestPath) }
@@ -1380,6 +1414,7 @@ class MainActivity : ComponentActivity() {
         invalidateOwner()
         scope.launch {
             request?.cancelAndJoin()
+            dropTimer()
             stopPlayer()
             stop?.join()
             if (!foreground || client !== session) return@launch
@@ -1470,6 +1505,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         foreground = true
+        if (!visiting) tellTimer()
         if (visiting) recoverVisit() else if (returnToCatalog) resumeCatalog() else checkOwner()
     }
 
@@ -1486,6 +1522,7 @@ class MainActivity : ComponentActivity() {
         catalogMemory = CatalogMemory()
         invalidateOwner()
         request?.cancel()
+        dropTimer()
         // The site sells playing in the background, so the music pauses here. The song and its order wait for the return.
         stopPlayer(arranged = retain)
         restorePaused = retain

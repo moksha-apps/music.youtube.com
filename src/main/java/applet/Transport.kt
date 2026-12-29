@@ -51,6 +51,8 @@ internal const val MOST = 100
 private const val AD_LIMIT = 90_000L
 /** How long a song may take to be heard without an ad, counted from the press. */
 private const val START_LIMIT = 20_000L
+/** How long the song from before may play on after Next before the person is told. */
+private const val SAME_LIMIT = 8_000L
 /** How long an ad, or the song after it, may stand still. */
 private const val STILL_LIMIT = 3_000L
 
@@ -147,17 +149,34 @@ class Transport(private val context: Context, private val browser: Session,
     /** How often that has happened. Everything that starts by itself keeps the count it began with and ends when it has changed. */
     private var pauses by mutableIntStateOf(0)
     /** What the music waits for when it doesn't start or go on. The person decides what happens then, nothing is tried again. */
-    internal enum class Stall { START, AD }
+    internal enum class Stall { START, AD, /** The song from before plays on. */ SAME, /** Another song than the chosen one plays. */ OTHER }
     internal var stall by mutableStateOf<Stall?>(null)
         private set
 
     /**
      * Music that was asked for, or was playing, and isn't heard yet. It begins with the press, runs on the clock through ads and rows
-     * without a name, and ends when a song plays or fails, or when the person cancels it. [from] is the song that was playing at the
-     * press, because its own rows say nothing about the next one.
+     * without a name, and ends when a song is heard or fails, or when the person cancels it. [from] is the song that was there at the
+     * press, at the second [at], because its own rows say nothing about the next one. [wanted] is the chosen song, if it is known.
      */
-    private class Wait(val from: String) {
+    private class Wait(val from: String, val wanted: String, var at: Long) {
         val since = SystemClock.elapsedRealtime()
+        /** The site moved by itself, or the music only loads. Nobody pressed anything, so a rest needs no words. */
+        var loads = false
+        // The site says "playing" while it still loads. Only a second that has gone by shows that the song is heard.
+        private var id = ""
+        private var second = 0L
+        private var restarted = false
+        fun heard(row: Track): Boolean {
+            if (row.id == from && row.position < at - 1 && row.position <= 5) restarted = true
+            if (!row.playing || row.buffering) return false
+            if (row.id != id || row.position < second) { id = row.id; second = row.position; return false }
+            return row.position > second
+        }
+        /** Whether [row] is still the song that was to be left. */
+        fun stays(row: Track) = from.isNotEmpty() && row.id == from && !restarted
+        fun strays(row: Track) = wanted.isNotEmpty() && row.id != wanted
+        /** A jump inside the song is no proof that it plays. */
+        fun jumped() { id = ""; at = 0 }
         /** An ad came first, so it may take longer. */
         var ad = false
         /** Since when an ad, or the song after it, only waits. */
@@ -168,13 +187,17 @@ class Transport(private val context: Context, private val browser: Session,
     /** Whether music is on its way. Every control offers Pause until then, because the site can start it at any moment. */
     internal val coming get() = wait != null
 
-    private fun expect(from: String = ""): Wait {
+    private fun expect(from: String = "", wanted: String = "", at: Long = 0): Wait {
         patience?.cancel()
         stall = null
-        return Wait(from).also { wait = it; watch(it); present() }
+        cleared = false
+        return Wait(from, wanted, at).also { wait = it; watch(it); present() }
     }
-    /** A song was pressed and its player opens. */
-    internal fun begin() { expect() }
+    /** The song [id] was pressed and its player opens. A timer for the end of the song goes with it. */
+    internal fun begin(id: String) {
+        if (sleepAtEnd.isNotEmpty()) sleepAtEnd = id
+        expect(wanted = id)
+    }
 
     /** Ends the wait. With [only], just that one. */
     private fun settle(only: Wait? = null) {
@@ -182,6 +205,8 @@ class Transport(private val context: Context, private val browser: Session,
         patience?.cancel()
         patience = null
         stall = null
+        cleared = false
+        left = ""
         if (wait == null) return
         wait = null
         present()
@@ -189,7 +214,38 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** The start that was asked for hasn't been confirmed. An ad gets its own time first. */
     internal fun startUnsure() {
-        if (wait != null && track?.ad != true) stall = Stall.START
+        val turn = wait ?: return
+        if (track?.ad == true) return
+        stall = reason(turn, track)
+        calm(turn)
+    }
+
+    // Whether the start that was asked for is certainly over. Until then another one could only add to it.
+    private var cleared by mutableStateOf(false)
+    /** Whether the song on screen can be started now without a second start on its heels. */
+    internal val startable get() = cleared && stall != null && track?.let { !it.pauseOnly && !it.playing } == true
+    /** The person takes what plays now instead of what they pressed. */
+    internal fun accept() { if (stall != null && track?.pauseOnly == false) settle() }
+
+    private fun reason(turn: Wait, live: Track?) = when {
+        live?.ad == true -> Stall.AD
+        live == null || live.pauseOnly -> Stall.START
+        turn.stays(live) -> Stall.SAME
+        turn.strays(live) -> Stall.OTHER
+        else -> Stall.START
+    }
+
+    /** Ends a start that shows no music, so that it can't come through later and a new one is safe. */
+    private fun calm(turn: Wait) {
+        val live = track ?: return
+        if (live.pauseOnly || live.playing) return
+        val token = generation
+        halt()
+        val pause = pauseRequest
+        scope.launch {
+            pause?.join()
+            if (wait === turn && token == generation) cleared = true
+        }
     }
 
     /** Tells the person when the time is up. Every row can change how long that is, but none begins the time again. */
@@ -203,10 +259,10 @@ class Transport(private val context: Context, private val browser: Session,
                 delay(left)
             }
             if (wait !== turn) return@launch
-            val live = track
-            // The song from before plays on, so nothing is held up.
-            if (live != null && live.playing && !live.pauseOnly) settle(turn)
-            else stall = if (live?.ad == true) Stall.AD else Stall.START
+            stall = reason(turn, track)
+            // Whatever ends the song now, it wasn't the press.
+            if (stall == Stall.SAME) left = ""
+            calm(turn)
         }
     }
 
@@ -216,17 +272,23 @@ class Transport(private val context: Context, private val browser: Session,
         val silent = next.ad || next.id.isBlank()
         val turn = wait ?: run {
             // Music that was playing stops for an ad, for a row without a name or for a song that doesn't start.
-            val broken = !stopped && (silent && (before?.playing == true || gap?.playing == true || next.playing) ||
+            val loads = !silent && next.playing && next.buffering
+            val broken = !stopped && (silent && (before?.playing == true || gap?.playing == true || next.playing) || loads ||
                 !silent && !next.playing && before?.playing == true && before.id != next.id)
-            if (broken) expect() else return
+            if (broken) expect().also { it.loads = loads } else return
         }
-        if (!silent && next.playing && next.id != turn.from) return settle()
+        if (turn.loads && !silent && !next.playing) return settle()
+        if (!silent && turn.heard(next)) when {
+            turn.stays(next) -> if (stall == null && SystemClock.elapsedRealtime() - turn.since > SAME_LIMIT) { stall = Stall.SAME; left = "" }
+            turn.strays(next) -> stall = Stall.OTHER
+            else -> return settle()
+        }
         if (next.ad) turn.ad = true
         val holds = turn.ad && next.id.isNotBlank() && !next.playing && !next.buffering
         if (!holds) turn.still = 0 else if (turn.still == 0L) turn.still = SystemClock.elapsedRealtime()
         // What was said before still holds, unless the ad goes on within its time.
         if (stall != null) stall = when {
-            !next.ad -> Stall.START
+            !next.ad -> reason(turn, next)
             next.playing && SystemClock.elapsedRealtime() < turn.since + AD_LIMIT -> null
             else -> Stall.AD
         }
@@ -366,7 +428,7 @@ class Transport(private val context: Context, private val browser: Session,
     /** Takes an added song off the list once that very song plays in the player that was opened for it. */
     private fun heard(live: Track) {
         val song = launching ?: return
-        if (!live.playing || live.pauseOnly || live.id != song.entry.path.substringAfter("v=", "").substringBefore('&')) return
+        if (wait != null || !live.playing || live.pauseOnly || live.id != song.entry.path.substringAfter("v=", "").substringBefore('&')) return
         waiting = waiting.filter { it !== song }
         launching = null
     }
@@ -439,9 +501,10 @@ class Transport(private val context: Context, private val browser: Session,
      * The song that just played is still named here, because the site can load its own next one at any moment.
      */
     private fun finished(done: Track) {
+        // Quiet that was asked for comes before everything that could follow.
+        if (rests(done)) return
         if (handed == done.id || done.pauseOnly || queueRequest != null || guide?.isActive == true) return
         handed = done.id
-        if (sleepAtEnd == done.id) { sleepAtEnd = ""; rest(); halt(); return }
         if (stopped) return offer(done)
         if (one(done.repeatLabel) || takeWaiting()) return
         val plan = queuePlan ?: return
@@ -534,7 +597,7 @@ class Transport(private val context: Context, private val browser: Session,
                     if (!settled(plan, turn.page)) return@launch lost()
                 }
             } finally {
-                if (guide === coroutineContext[Job]) { guide = null; aim = null; due = null; followQueue() }
+                if (guide === coroutineContext[Job]) { guide = null; aim = null; due = null; if (wait == null) left = ""; followQueue() }
             }
         }
         guide = job
@@ -678,21 +741,57 @@ class Transport(private val context: Context, private val browser: Session,
     var sleepAtEnd by mutableStateOf("")
         private set
 
-    fun sleepAfterSong() {
+    /** Whether any timer runs. */
+    internal val timed get() = sleepAt > 0 || sleepAtEnd.isNotEmpty()
+
+    /** Stops the music after the song [id]. False when another one is there by now. */
+    fun sleepAfterSong(id: String): Boolean {
+        val live = track ?: return false
+        if (live.pauseOnly || live.id != id) return false
         setSleepTimer(0)
-        val live = track ?: return
-        if (!live.pauseOnly) sleepAtEnd = live.id
+        sleepAtEnd = id
+        armRest(live)
+        return true
+    }
+
+    // What the page was last told about the song to stop after. Null when that isn't certain.
+    private var armed: String? = ""
+    private var arming: Job? = null
+    /** Tells the page after which song it has to stop. Only the page can do that before the site starts the next one. */
+    private fun armRest(live: Track) {
+        val want = sleepAtEnd.takeIf { it == live.id }.orEmpty()
+        val who = owner ?: return
+        if (live.pauseOnly || armed == want || arming?.isActive == true || currentOwner() != who || proof.isEmpty()) return
+        val token = generation
+        arming = scope.launch {
+            val taken = try {
+                browser.tell("player", "transport", JSONObject().put("action", "restAt").put("id", live.id).put("menu", if (want.isEmpty()) "off" else "on").put("proof", proof))
+            } catch (_: ClientFailure) { false }
+            if (token == generation && armed != want) armed = if (taken) want else null
+        }
+    }
+
+    /** Ends the music for the timer when [done] is the song it was set for. */
+    private fun rests(done: Track): Boolean {
+        if (sleepAtEnd.isEmpty() || sleepAtEnd != done.id) return false
+        sleepAtEnd = ""
+        rest()
+        halt()
+        return true
     }
     var sleepMinutes by mutableIntStateOf(0)
         private set
 
-    fun setSleepTimer(minutes: Int) {
+    /** Sets the timer, or turns it off with 0. False when it could not be set. */
+    fun setSleepTimer(minutes: Int): Boolean {
+        if (minutes != 0 && (minutes !in 1..60 || track?.pauseOnly != false)) return false
         timer?.cancel()
         timer = null
         sleepMinutes = 0
         sleepAt = 0
         sleepAtEnd = ""
-        if (minutes !in 1..60 || track?.pauseOnly != false) return
+        track?.let(::armRest)
+        if (minutes == 0) return true
         val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L
         sleepAt = deadline
         timer = scope.launch {
@@ -706,6 +805,7 @@ class Transport(private val context: Context, private val browser: Session,
             sleepAt = 0
             command("pause")
         }
+        return true
     }
 
     /** Drops the songs added here. Used when the listener stops the music or the account changes. */
@@ -736,6 +836,7 @@ class Transport(private val context: Context, private val browser: Session,
     private fun resetPlayback() {
         track?.takeIf { !it.pauseOnly }?.let(::keep)
         generation++
+        if (armed != "") armed = null
         error = ""
         guide?.cancel()
         guide = null
@@ -892,6 +993,7 @@ class Transport(private val context: Context, private val browser: Session,
             return halt()
         }
         if (action == "previous") { stopGuide(); left = track?.id.orEmpty() }
+        if (action == "seek" || action == "rewind" || action == "forward") wait?.jumped()
         val expected = owner ?: return
         val item = track ?: return
         val token = generation
@@ -902,7 +1004,15 @@ class Transport(private val context: Context, private val browser: Session,
         if (action == "play" && item.playing) return
         if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
         if (startsPlayback) startCheck?.cancel()
-        val turn = if (startsPlayback) expect(if (item.playing) item.id else "") else null
+        val turn = when {
+            !startsPlayback -> null
+            action == "play" || action == "still" -> expect(wanted = item.id)
+            else -> expect(item.id, entry?.optString("video").orEmpty(),
+                // Previous goes back to the start of a song, also in its first seconds.
+                if (action == "previous") item.position.coerceAtLeast(2) else item.position)
+        }
+        // The page forgets the song to stop after when it is told to leave it.
+        if (startsPlayback && armed != "") armed = null
         // The person wants this very song, so how the one before it ended no longer matters.
         if (action == "play") gap = null
         val selection = if (action == "queuePlay") queueRequest ?: return else null
@@ -995,9 +1105,13 @@ class Transport(private val context: Context, private val browser: Session,
         val past = gap ?: known
         if (next.id.isBlank() || next.ad) {
             if (known != null) keep(known)
+            // An ad or a row without a name can hide the end of the song, and the next one could sound before anything here knows it.
+            if (past != null && past.over && left.isEmpty()) rests(past)
         } else if (past?.id == next.id) {
             // A gap inside the song that already played.
             gap = null
+            // The page stops the song a moment before its end.
+            if (past.playing && !next.playing && !next.buffering && next.over && !next.failed) rests(next)
         } else if (past != null) {
             val unseen = gap != null || known == null
             // Next, Previous or a song in the queue was pressed here, so leaving it was a choice and not an end.
@@ -1005,11 +1119,15 @@ class Transport(private val context: Context, private val browser: Session,
             // The site can move on before it reports the end. That counts as the end only when the song was seen to be over and the next
             // one is heard from its start. A song that only stands there proves nothing.
             val ended = past.over && next.playing && next.position <= 10
-            // Another song plays, so the one with the timer is over, however that happened.
-            val asleep = sleepAtEnd == past.id && next.playing
             if (known?.id != next.id) left = ""
-            if (chosen) gap = null
-            else if (ended || asleep) { gap = null; track = next; finished(past) }
+            if (chosen) {
+                gap = null
+                // The listener went on by themselves, and the timer goes with them.
+                if (sleepAtEnd == past.id) sleepAtEnd = next.id
+            }
+            // The song with the timer is over, however that happened. The next one doesn't have to be heard first.
+            else if (rests(past)) gap = null
+            else if (ended) { gap = null; track = next; finished(past) }
             // Something else plays, and how much time went by proves nothing.
             else if (next.playing) {
                 gap = null
@@ -1023,6 +1141,7 @@ class Transport(private val context: Context, private val browser: Session,
         if (before != null && (before.id != next.id || before.pauseOnly != next.pauseOnly)) releaseMedia()
         track = next
         attend(next, before)
+        armRest(next)
         if (next.id.isNotBlank() && !next.failed) stayed = null
         heard(next)
         followQueue()

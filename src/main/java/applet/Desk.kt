@@ -221,7 +221,9 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         if (!shown && !app.system(android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS))) said.show("Choose the speaker in Android’s settings.")
     }
     fun ask(title: String, detail: String, yes: String, no: String = "Cancel", danger: Boolean = false, refuse: () -> Unit = {}, answer: () -> Unit) {
-        stage.question = Question(title, detail, yes, no, danger, refuse, answer = answer)
+        // What leads to the site says in the same breath that the sleep timer ends there.
+        val ends = yes.startsWith("Open") && app.timed
+        stage.question = Question(title, if (ends) "$detail Your sleep timer turns off." else detail, yes, no, danger, refuse) { if (ends) app.warned(answer) else answer() }
     }
     fun type(phrase: String = "", mine: Boolean = memory.mine) {
         memory.phrase = phrase
@@ -415,14 +417,16 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
             track != null && live.sleepAtEnd == track.id, track == null,
             // Without a song that is proven right now there is no picture either.
-            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers, stalled(live), app.starting || live?.coming == true)
+            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers, stalled(live), app.starting || live?.coming == true, live?.startable == true && !app.starting)
     }
     /** What the music waits for, in words. Empty while nothing holds it up. */
     private fun stalled(live: Transport?): String {
         val track = live?.track
         return when (live?.stall) {
             null -> ""
-            Transport.Stall.START -> if (track == null || track.pauseOnly) "This song is taking longer than usual." else "This song is ready, but it hasn’t started."
+            Transport.Stall.START -> if (track == null || track.pauseOnly || track.playing) "This song is taking longer than usual." else "This song is ready, but it hasn’t started."
+            Transport.Stall.SAME -> "The song didn’t change."
+            Transport.Stall.OTHER -> "YouTube Music opened a different song."
             Transport.Stall.AD -> if (track?.playing == true) "This ad is taking longer than usual." else "An ad is waiting. It can only go on in YouTube Music’s own player."
         }
     }
@@ -483,6 +487,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         override fun full() { stage.full = true }
         override fun stop() = stopMusic()
         override fun visit() = app.openPlayer()
+        override fun accept() { transport?.accept() }
     }
     fun quality() {
         stage.show(Local.Options("Video quality", player = true), player.start { sent("videoMenu", transport?.track?.videoMenu) })

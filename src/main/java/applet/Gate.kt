@@ -21,7 +21,7 @@ internal object Gate {
 
     private val reads = setOf("guest", "accountMenu", "openRowMenu", "pagePress", "pageCatalog", "mood", "pause")
     private val playback = setOf("play", "pause", "next", "previous", "seek", "rewind", "forward", "shuffle", "repeat", "speed", "skipAd", "still",
-        "tab", "tune", "queuePlay", "refreshQueue", "checkItem", "queueMenu", "songMenu", "videoMenu", "audio", "video", "stage")
+        "restAt", "tab", "tune", "queuePlay", "refreshQueue", "checkItem", "queueMenu", "songMenu", "videoMenu", "audio", "video", "stage")
 
     /** Buttons of the player that only open a menu. */
     val menus = setOf("queueMenu", "songMenu", "videoMenu")

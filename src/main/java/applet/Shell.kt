@@ -403,10 +403,15 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         val live = transport
         val track = live?.track
         when (sheet) {
-            PlayerSheet.SLEEP -> SleepSheet(live?.sleepMinutes ?: 0, live?.sleepAtEnd?.isNotEmpty() == true) { minutes ->
-                if (minutes < 0) live?.sleepAfterSong() else live?.setSleepTimer(minutes)
+            PlayerSheet.SLEEP -> {
+                // The sheet belongs to the song it was opened over.
+                val song = remember { track?.id.orEmpty() }
+                SleepSheet(live?.sleepMinutes ?: 0, live?.sleepAtEnd?.isNotEmpty() == true) { minutes ->
+                val set = if (minutes < 0) live?.sleepAfterSong(song) == true else live?.setSleepTimer(minutes) == true
                 stage.playerSheet = null
-                stage.messages.show(if (minutes < 0) "The music stops after this song" else if (minutes == 0) "Sleep timer is off" else "The music stops in $minutes minutes")
+                stage.messages.show(if (!set) if (minutes < 0 && track?.pauseOnly == false) "The song has changed, so the timer wasn’t set." else "The timer wasn’t set. Try again when a song plays."
+                    else if (minutes < 0) "The music stops after this song" else if (minutes == 0) "Sleep timer is off" else "The music stops in $minutes minutes")
+                }
             }
             PlayerSheet.SPEED -> if (track != null) SpeedSheet(track.speed) { live.command("speed", rate = it) }
             PlayerSheet.STATS -> if (track != null) StatsSheet(track, live.ahead) { copy(it); stage.messages.show("Copied") }

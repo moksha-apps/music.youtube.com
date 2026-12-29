@@ -14,6 +14,8 @@ let digest: string | null = null;
 let proof = '';
 
 let lapsed = false;
+// The song after which the listener wants quiet. Nothing may follow it by itself.
+let restAt = '';
 
 // Nothing may start for an account that is no longer certain, not even by itself.
 // This runs inside the checks, so it only refuses. The next update, at most 350 ms later, pauses what still plays.
@@ -1598,7 +1600,12 @@ startAgent(definePageModule({
         return true;
       }
       switch (args.action) {
+        case 'restAt': {
+          restAt = args.menu === 'on' ? id : '';
+          return true;
+        }
         case 'play': {
+          if (restAt !== id) restAt = '';
           if (!media.paused) return true;
           return playMedia(doc, media, id);
         }
@@ -1647,7 +1654,7 @@ startAgent(definePageModule({
           const button = play ? entries.get(item)?.play : entries.get(item)?.menu;
           if (!button || doc.hidden || !play && !mayOpen(button, args)) return false;
           entries.delete(item);
-          if (play) blocked = false;
+          if (play) { blocked = false; restAt = ''; }
           button.click();
           break;
         }
@@ -1683,6 +1690,7 @@ startAgent(definePageModule({
           if (args.action === 'next' || args.action === 'previous') {
             if (doc.hidden) return false;
             blocked = false;
+            restAt = '';
           }
           button.click();
         }
@@ -1834,7 +1842,12 @@ startAgent(definePageModule({
       if (event.target === doc.querySelector('video,audio')) state();
     }, true);
     let lastTick = -1;
+    // The site starts its next song in the same element, so the music stops a moment before the end. Updates come about four times a
+    // second, and a faster speed covers more of the song in that time.
+    const restsNow = (media: HTMLMediaElement) => !!restAt && media === doc.querySelector('video,audio') && !doc.querySelector('.ad-showing') &&
+      restAt === activeItem(doc) && Number.isFinite(media.duration) && media.duration - media.currentTime <= 0.4 * Math.max(1, media.playbackRate);
     doc.addEventListener('timeupdate', event => {
+      if (!blocked && restsNow(event.target as HTMLMediaElement)) { blocked = true; pause(doc); }
       const second = Math.floor((event.target as HTMLMediaElement).currentTime);
       if (lastTick !== second) { lastTick = second; state(); }
     }, true);
@@ -1908,7 +1921,11 @@ startAgent(definePageModule({
       state();
       schedule();
     });
+    // The end can come before an update does. What the site starts then is paused by the listener for `play`.
+    doc.addEventListener('ended', event => { if (restsNow(event.target as HTMLMediaElement)) blocked = true; }, true);
     const userPlayback = (e: Event) => {
+      // On the visible site the person chooses for themselves.
+      if (e.isTrusted) restAt = '';
       // The account has to be certain at this very moment as well.
       if (e.isTrusted && !doc.hidden && principal()) blocked = false;
     };
@@ -1920,6 +1937,10 @@ startAgent(definePageModule({
     doc.addEventListener('visibilitychange', () => {
       if (doc.hidden) { blocked = true; pause(doc); }
     });
-    doc.addEventListener('play', () => { if (doc.hidden || blocked) pause(doc); }, true);
+    doc.addEventListener('play', () => {
+      const id = restAt && activeItem(doc);
+      if (id && id !== restAt) blocked = true;
+      if (doc.hidden || blocked) pause(doc);
+    }, true);
   },
 }));
