@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.first
     val moved get() = touched || list.isScrollInProgress
     /** The shelves in the order they were shown, for each part of the page. */
     val orders = HashMap<Int, List<String>>()
+    val kind = Kind()
 
     /** Out of sight. A mood on Home has no address, so Back finds the plain page. Its place and order would not fit there. */
     fun left() {
@@ -332,10 +333,11 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             val library = page?.scopes?.firstOrNull { it.title == "Library" }
             // The Library side was chosen before the site offered it. Follow it as soon as it does.
             LaunchedEffect(library != null) { if (memory.mine && library != null && place === this@Body.place && place.hint?.kind != "library") go(library.path, Entry("", phrase, kind = "library"), replace = true) }
+            LaunchedEffect(page) { screen.kind.follow(page) }
             ResultsPage(if (open) phrase else " ", page, trouble, list, memory.mine, { desk.type(phrase) }, { own ->
                 memory.mine = own
                 page?.scopes?.firstOrNull { it.title == if (own) "Library" else "YouTube Music" }?.let { go(it.path, Entry("", phrase, kind = if (own) "library" else ""), replace = true, way = 0) }
-            }, ended)
+            }, ended, screen.kind.name, screen.kind::choose)
         }
         base == "/library" || base in collections -> LibraryPage(base, page, trouble, list, if (bare) "Site order" else memory.order, !bare && memory.grid, { order, grid -> memory.display(base, order, grid) }, ended)
         // The site keeps an artist's discography under a channel address, so this comes before the artist's own page.

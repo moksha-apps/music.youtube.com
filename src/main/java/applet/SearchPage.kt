@@ -145,6 +145,21 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     Divider()
 }
 
+/** The kind of results a search shows, by the names that stand there while it loads. It outlasts the rows, which can be taken back at any time. */
+@Stable internal class Kind {
+    var name by mutableStateOf(KINDS.first())
+        private set
+    private var waiting = true
+    /** A kind without a place in the strip lights none of its chips. */
+    fun choose(title: String) { name = KINDS.firstOrNull { it.equals(title, true) }.orEmpty() }
+    /** What the site shows decides. The page before can still answer right after a press, so none chosen counts only for a page that was away. */
+    fun follow(page: Page?) {
+        val chosen = page?.filters?.firstOrNull { it.selected }
+        if (chosen != null) choose(chosen.title) else if (page != null && waiting) name = KINDS.first()
+        waiting = page == null
+    }
+}
+
 private val KINDS = listOf("All", "Songs", "Videos", "Artists", "Albums")
 
 /** Results as the site groups them: the best match on a card, then a few of each kind. */
@@ -159,11 +174,8 @@ private val KINDS = listOf("All", "Songs", "Videos", "Artists", "Albums")
 }
 
 @Composable internal fun ResultsPage(phrase: String, page: Page?, trouble: String, list: LazyListState, mine: Boolean, edit: () -> Unit,
-                                     scope: (Boolean) -> Unit, ended: Boolean = false) {
+                                     scope: (Boolean) -> Unit, ended: Boolean = false, kind: String = KINDS.first(), choose: (String) -> Unit = {}) {
     val host = LocalHost.current
-    // The kind just pressed, until its results are here. Every other search starts with all of them.
-    var picked by remember(phrase) { mutableStateOf(KINDS.first()) }
-    LaunchedEffect(page) { if (page != null) picked = KINDS.first() }
     Endless(list, page)
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = Gutter, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -174,9 +186,11 @@ private val KINDS = listOf("All", "Songs", "Videos", "Artists", "Albums")
         if (mine && page != null && page.scopes.any { it.title == "Library" }) Scopes(true, scope)
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) {
-                // The labels are the same for every search, so they stand there from the start. The library has others.
+                // The labels are the same for every search, so they stand there from the start and take no touch. The library has others.
                 if (mine) Spacer(Modifier.height(8.dp))
-                else ChipRow(Modifier.padding(vertical = 6.dp).hushed(true)) { items(KINDS) { Chip(it, it == picked, press = null) } }
+                else Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).hushed(true).clipToBounds().wrapContentWidth(Alignment.Start, unbounded = true).padding(horizontal = Gutter), Arrangement.spacedBy(8.dp)) {
+                    KINDS.forEach { Chip(it, it == kind, press = null) }
+                }
                 Loading { ResultBones() }
             } else if (page == null) Trouble(trouble, "Search")
             else if (page.rows.isEmpty()) Nothing(page, "Nothing for “$phrase”", "Check the spelling, or try fewer words.", Art.Bottle, Modifier.fillMaxHeight()) {
@@ -187,8 +201,8 @@ private val KINDS = listOf("All", "Songs", "Videos", "Artists", "Albums")
                     val all = page.filters.none { it.title.equals("All", true) }
                     ChipRow(Modifier.padding(vertical = 6.dp), page.filters.indexOf(chosen) + if (all) 1 else 0) {
                         // The site has no "All" of its own. The search as it was first opened, without a kind, is certain to show everything.
-                        if (all) item("all") { Chip("All", chosen == null) { if (chosen != null) host.retry() } }
-                        items(page.filters, { it.title }) { Chip(it.title, it.selected) { if (!it.selected) { picked = it.title; host.filter(it) } } }
+                        if (all) item("all") { Chip("All", chosen == null) { if (chosen != null) { choose("All"); host.retry() } } }
+                        items(page.filters, { it.title }) { Chip(it.title, it.selected) { if (!it.selected) { choose(it.title); host.filter(it) } } }
                     }
                 }
                 page.shelves.forEach { shelf ->
