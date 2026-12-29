@@ -112,6 +112,7 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, asked: (T) -> Boolean = { true
     val dismiss by rememberUpdatedState { if (value != null && asked(value)) close() }
     Dialog({ dismiss() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
+        BackOf(value) { dismiss() }
         val presses = apart()
         // Rows wait until the whole sheet was seen, and a finger that pulls it afterwards changes nothing.
         val ready = arrival.drawn && LocalWindowInfo.current.isWindowFocused
@@ -265,6 +266,7 @@ internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true 
     val dismiss by rememberUpdatedState { if (question != null && asked(question)) close() }
     Dialog({ dismiss() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
+        BackOf(question) { dismiss() }
         val presses = apart()
         val ready = arrival.drawn && LocalWindowInfo.current.isWindowFocused
         fun settle(leave: () -> Unit, answer: () -> Unit) { if (question != null && ready && asked(question)) { leave(); answer() } }

@@ -1691,11 +1691,18 @@ class MainActivity : ComponentActivity() {
     @android.annotation.SuppressLint("RestrictedApi", "GestureBackNavigation")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN) { if (event.repeatCount == 0) stage?.keyDown(place.serial) }
-            else if (stage?.keyUp(place.serial) == false)
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) { Began.key(event, null); if (event.repeatCount == 0) stage?.keyDown(place.serial) }
+            // Both are asked, because each of them forgets the press with its answer.
+            else if (!Began.fits(null) or (stage?.keyUp(place.serial) == false))
                 return super.dispatchKeyEvent(android.view.KeyEvent.changeFlags(event, event.flags or android.view.KeyEvent.FLAG_CANCELED))
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** A gesture can begin on the page and end on a question that came up meanwhile. */
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        Began.touch(event, null, window.decorView)
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onStart() {
