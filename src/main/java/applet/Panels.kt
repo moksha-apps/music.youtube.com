@@ -93,8 +93,7 @@ import kotlinx.coroutines.*
         AnimatedContent(picked != null, transitionSpec = { Motion.still() using SizeTransform(false) { _, _ -> Motion.quick() } }, label = "lyrics foot") { choosing ->
             Column(Modifier.fillMaxWidth().background(card)) {
                 Divider()
-                if (!choosing) Row(Modifier.fillMaxWidth().padding(Gutter, 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Label("Lyrics supplied by the site’s own provider", Modifier.weight(1f), 13, muted)
+                if (!choosing) Foot("Lyrics supplied by the site’s own provider") {
                     Action("Share a line", icon = Symbol.Share, enabled = !track.pauseOnly, height = 44.dp) { picked = setOf(current ?: list.firstVisibleItemIndex) }
                 } else {
                     val lines = picked.orEmpty().sorted().mapNotNull { view.rows.getOrNull(it)?.text }
@@ -149,8 +148,7 @@ import kotlinx.coroutines.*
         }
         Column(Modifier.background(card)) {
             Divider()
-            Row(Modifier.fillMaxWidth().padding(Gutter, 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                Label("Writing, liking and sorting happen on the original page.", Modifier.weight(1f), 13, muted)
+            Foot("Writing, liking and sorting happen on the original page.") {
                 Action("Open", icon = Symbol.Site, height = 44.dp, action = visit)
             }
         }
@@ -199,3 +197,8 @@ import kotlinx.coroutines.*
         }
     }
 }
+
+/** A note with its button beside it, or below it when the text is large. */
+@Composable private fun Foot(text: String, action: @Composable () -> Unit) =
+    if (large()) Column(Modifier.fillMaxWidth().padding(Gutter, 12.dp), Arrangement.spacedBy(10.dp)) { Label(text, size = 13, color = muted); action() }
+    else Row(Modifier.fillMaxWidth().padding(Gutter, 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Label(text, Modifier.weight(1f), 13, muted); action() }

@@ -37,6 +37,7 @@ internal fun Shared.address(timed: Boolean) =
     var code by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val link = item.address(timed)
+    val copy = { context.copy(link); said("Link copied"); close() }
     SheetTitle("Share “${item.title}”")
     Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Cover(item.image, Modifier.size(56.dp))
@@ -44,8 +45,9 @@ internal fun Shared.address(timed: Boolean) =
             Label(link.removePrefix("https://"), size = 14, lines = 1)
             if (item.detail.isNotEmpty()) Label(item.detail, size = 13, color = muted, lines = 1)
         }
-        Action("Copy link", icon = Symbol.Copy, height = 43.dp) { context.copy(link); said("Link copied"); close() }
+        if (!large()) Action("Copy link", icon = Symbol.Copy, height = 43.dp, action = copy)
     }
+    if (large()) Action("Copy link", Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, bottom = 12.dp), icon = Symbol.Copy, height = 43.dp, action = copy)
     Divider()
     if (item.seconds > 0) Column(Modifier.fillMaxWidth().toggleable(timed, role = Role.Checkbox) { timed = it }) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = Gutter, vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {

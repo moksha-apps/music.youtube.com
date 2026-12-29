@@ -171,11 +171,11 @@ fun ChoiceRow(text: String, on: Boolean, detail: String = "", many: Boolean = fa
         else Modifier.selectable(on, enabled = enabled, role = Role.RadioButton, onClick = press))) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).graphicsLayer { alpha = if (enabled) 1f else .45f }
             .padding(horizontal = Gutter, vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-            if (many) CheckBox(on) else RadioDot(on)
             Column(Modifier.weight(1f)) {
                 Label(text, weight = FontWeight.Medium)
                 if (detail.isNotEmpty()) Label(detail, size = 13, color = muted)
             }
+            if (many) CheckBox(on) else RadioDot(on)
         }
         Divider()
     }

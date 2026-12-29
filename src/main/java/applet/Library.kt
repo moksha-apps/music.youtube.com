@@ -36,7 +36,7 @@ private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to
         ChipRow(Modifier.padding(top = 8.dp)) {
             items(collections.entries.take(6), { it.key }) { (route, name) -> Chip(name, path == route) { host.open(if (path == route) "/library" else route) } }
         }
-        Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = Gutter, top = if (large()) 8.dp else 0.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Chip(site?.title ?: orders.first { it.first == order }.second, false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting = order }
             Spacer(Modifier.weight(1f))
             if (path != "/library/songs") Tool(if (grid) Symbol.Rows else Symbol.Grid, if (grid) "Show as a list" else "Show as a grid", tint = muted) { display(order, !grid) }

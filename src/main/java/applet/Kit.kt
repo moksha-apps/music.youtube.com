@@ -230,6 +230,10 @@ internal fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier
     }
 }
 
+/** Text so large that a line with a button beside it needs two rows. */
+@Composable
+internal fun large() = LocalDensity.current.fontScale > 1.5f
+
 @Composable
 fun ChipRow(modifier: Modifier = Modifier, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) =
     androidx.compose.foundation.lazy.LazyRow(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = Gutter),
