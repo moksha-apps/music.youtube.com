@@ -28,8 +28,9 @@ import kotlinx.coroutines.flow.first
     val ahead = Ahead()
     val list = ahead.list
     var last by mutableStateOf<Page?>(null)
-    /** The proof [last] was read under. */
+    /** The proof [last] was read under, and the site's page. */
     var proofs = 0
+    var steps = 0
     val rows = Keys()
     var visit = Stay()
     var spot = ListSpot()
@@ -237,7 +238,7 @@ private val Unanswered = setOf("slow", "failed")
     SideEffect { desk.browser = browser }
     LaunchedEffect(browser) { browser?.follow() }
     val page = browser?.page
-    SideEffect { screen.last = page; screen.proofs = desk.stage.proofs }
+    SideEffect { screen.last = page; screen.proofs = desk.stage.proofs; screen.steps = desk.stage.steps }
     // Coming back finds the page where it was left, once its rows are there again.
     LaunchedEffect(screen, page != null) {
         if (page == null) { screen.touched = false; return@LaunchedEffect }
@@ -271,6 +272,9 @@ private val Unanswered = setOf("slow", "failed")
     }, contentKey = { it.place.serial }, label = "page") { shown ->
         val current = shown === screen
         val stands = current && !moving
+        // The account can be lost while the site replaces its page, and nothing tells the two apart. So the rows of the page before are
+        // gone from the moment the site is asked for the next one. A step inside the same proven page keeps them.
+        val content = if (current) page else shown.last?.takeIf { shown.proofs == proofs && shown.steps == desk.stage.steps }
         // A page on its way out shows nothing of an account that is no longer proven.
         val clear = current || proven || carrying || touring && lastOwner == null
         DisposableEffect(shown) { onDispose { if (shown !== screen) shown.left() } }
@@ -283,7 +287,7 @@ private val Unanswered = setOf("slow", "failed")
             if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
             if (current && trouble == "account") Unproven(desk)
             else Pull({ if (current && proven) { screen.orders.clear(); reload() } }, Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalKeys provides shown.rows, LocalFront provides (stands && desk.stage.pages.isEmpty() && !desk.stage.lift.there)) { kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, if (current) page else shown.last?.takeIf { shown.proofs == proofs }, if (current) trouble else "", current && browser?.ended == true) } }
+                CompositionLocalProvider(LocalKeys provides shown.rows, LocalShapes provides (!current && content == null), LocalFront provides (stands && desk.stage.pages.isEmpty() && !desk.stage.lift.there)) { kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, content, if (current) trouble else "", current && browser?.ended == true) } }
             }
         }
     } }
@@ -305,8 +309,8 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val memory = catalogMemory
     val list = screen.list
     val base = place.path.substringBefore('?')
-    // A name or cover from the page before stays through the person's own step to a public page. What is the account's own waits for the proof.
-    val hint = place.hint.takeIf { open || carrying && place.serial == this.place.serial && catalogued(place.path) }
+    // A name or cover from the page before stays through the person's own step from or to a public page. What is the account's own waits for the proof.
+    val hint = if (open) place.hint else place.hint?.takeIf { carrying && catalogued(place.path) }?.public()
     if (base == "/library" || base in collections) LaunchedEffect(page, open) { if (open && page != null) memory.keep(base, page.rows) }
     when {
         base == "#search" -> SearchHome(memory, list, "", open, { desk.type() }, desk::search)

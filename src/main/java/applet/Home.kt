@@ -12,6 +12,8 @@ private val Whole = Modifier.fillMaxHeight()
 
 /** What a page shows when the site has not answered with rows. */
 @Composable internal fun Trouble(kind: String, name: String) {
+    // A page that fades out has no trouble of its own.
+    if (kind.isEmpty()) return
     val host = LocalHost.current
     when (kind) {
         "offline" -> Blank("You’re offline", "Pages need a connection. They come back when your phone does.", Art.Hills, Whole) {
@@ -118,7 +120,8 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
 
 /** Placeholders give way to the page they stand for in one short cross-fade. */
 @Composable internal fun Swap(ready: Boolean, modifier: Modifier = Modifier, content: @Composable (Boolean) -> Unit) =
-    androidx.compose.animation.Crossfade(ready, modifier.fillMaxWidth(), Motion.quick(), "ready") { shown ->
+    if (LocalShapes.current) Column(modifier.fillMaxSize()) { content(false) }
+    else androidx.compose.animation.Crossfade(ready, modifier.fillMaxWidth(), Motion.quick(), "ready") { shown ->
         Column(Modifier.fillMaxSize()) { content(shown) }
     }
 

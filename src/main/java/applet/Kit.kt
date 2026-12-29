@@ -276,6 +276,9 @@ internal fun Modifier.still() = pointerInput(Unit) { awaitPointerEventScope { wh
         layout(wide, high) { above.place(0, 0); below.place(0, bottom); before.place(0, top); after.place(right, top) }
     }
 
+/** True on a page that slides away without its rows. Its shapes stand in for them at once, without a fade or a pulse. */
+internal val LocalShapes = compositionLocalOf { false }
+
 /** One visit to a page or a search field. */
 internal class Stay { var asked = false }
 
@@ -447,12 +450,13 @@ fun Note(text: String, modifier: Modifier = Modifier, actions: @Composable RowSc
 /** Placeholders fade in after a moment, so a fast answer never flashes them, then breathe slowly. */
 @Composable
 fun Loading(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val still = LocalShapes.current
     val shown = remember { Animatable(0f) }
     LaunchedEffect(Unit) { delay(120); shown.animateTo(1f, tween(200)) }
     val pulse = rememberInfiniteTransition(label = "loading")
         .animateFloat(1f, .5f, infiniteRepeatable(tween(850, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "loading")
     Column(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading" }
-        .graphicsLayer { alpha = shown.value * pulse.value }, content = content)
+        .graphicsLayer { alpha = if (still) 1f else shown.value * pulse.value }, content = content)
 }
 
 /** A dimmed bar as tall as one line of text of [size], so content replaces it without moving anything. */

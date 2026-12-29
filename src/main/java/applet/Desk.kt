@@ -58,6 +58,10 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     /** Counts the times the account's proof was lost. What was drawn under an older one never comes back on its own. */
     var proofs by mutableIntStateOf(0)
         private set
+    /** Counts the times the site was told to replace its page. What was read before that is never drawn again. */
+    var steps by mutableIntStateOf(0)
+        private set
+    fun step() { steps++ }
     /** Null when no gesture is running, false for one whose page was taken away. That one moves and closes nothing. */
     private var gesture: Boolean? = null
 
@@ -584,12 +588,14 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     fun bySettings() { settings?.let(::finishThere) ?: visit() }
     fun closeSettings() { settings?.close(); settings = null }
 
-    /** Ends everything that belonged to the account or page that is gone, and takes its content off the screen. */
-    /** On the way to a page the person asked for, with [moving], what is on screen leaves by its own movement. */
+    /**
+     * Ends everything that belonged to the account or page that is gone, and takes its content off the screen. On the way to a page the
+     * person asked for, with [moving], the page before still slides away, but only as its shapes and what is public about it.
+     */
     fun lost(moving: Boolean = false) {
         stop()
         stage.close(private = true)
-        if (!moving) stage.drop()
+        if (moving) stage.step() else stage.drop()
     }
     fun stop() { turns++; playerTurns++; pressing = null; settings = null; main.stop(); player.stop() }
     /** The player's account is no longer certain. What it showed goes at once, and no job that used it says anything more. The catalogue has its own proof. */

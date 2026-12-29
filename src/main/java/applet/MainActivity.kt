@@ -968,8 +968,9 @@ class MainActivity : ComponentActivity() {
     internal val changingPage get() = navigation?.isActive == true
 
     /**
-     * Only a step to another page may pass [moving], which lets the page before it slide away. Leaving the app, or losing the account in
-     * any other way, clears the screen at once. With [named], the title and cover the person tapped stay while the account is checked.
+     * Only a step to another page may pass [moving]. The page before then slides away as its shapes and what is public about it. Leaving
+     * the app, or losing the account in any other way, clears the screen at once. With [named], the title and cover the person tapped
+     * stay while the account is checked.
      */
     private fun invalidateOwner(browsing: Boolean = false, moving: Boolean = false, named: Boolean = moving) {
         if (!visiting) soundDialog?.dismiss()

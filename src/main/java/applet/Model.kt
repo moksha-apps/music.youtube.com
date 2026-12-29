@@ -39,6 +39,8 @@ import org.json.JSONObject
     val starts get() = actions.firstOrNull { (it.title.equals("Play", true) || it.title.equals("Play all", true)) && it.path.startsWith("/watch?") }?.path
     /** An artist in the library has a page of its own, with the songs that were saved. */
     val person get() = path.startsWith("/channel/") || path.startsWith("/@") || path.startsWith("/browse/MPLAUC")
+    /** What is the same for everyone who sees this row. How far a person got, what they saved and every control stay behind. */
+    fun public() = Entry(id, title, if (episode) "" else subtitle, image, path = path, credits = credits, episode = episode, date = date, kind = kind)
     /** The line above the saved songs that plays them in a mixed order. */
     val shufflesAll get() = title == "Shuffle all" && path.startsWith("/watch?")
     val mood get() = path.startsWith("mood:")
