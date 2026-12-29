@@ -260,10 +260,15 @@ class MainActivity : ComponentActivity() {
                             val expected = owner ?: movingOwner
                             if (expected != null && playing && !starting && playerReady && foreground && !visiting)
                                 monitorPlayer(session, expected)
-                            // The document that a step replaces gives up its proof on the way. That one is expected.
-                            invalidateOwner(browsing = browseGuard?.isActive == true, moving = loading && heading != 0L)
+                            // The document that a step replaces gives up its proof once on the way. That one is expected.
+                            val step = replacing && loading && heading != 0L
+                            // So is the one the site causes when it writes its own address over the one that was asked for. Until then
+                            // only what the person tapped is on the screen, and that may stay for the check. Every other loss is real.
+                            val rewrite = !step && rewriting && heading == place.serial && desk?.browser?.page == null
+                            if (step) replacing = false else rewriting = false
+                            invalidateOwner(browsing = browseGuard?.isActive == true, moving = step, named = step || rewrite)
                             if (!visiting && foreground && !loading && !openingSite) checkOwner()
-                        }
+                        } else if (event.context == "main") replacing = false
                         else -> Unit
                     }
                 }
@@ -318,6 +323,8 @@ class MainActivity : ComponentActivity() {
             while (key == null) { delay(200); key = documentKey(context) }
             key
         } ?: return false
+        // Until here the old page is untouched, so a proof it loses before this line is really lost.
+        if (context == "main") replacing = true
         if (!loadPath(context, target)) return false
         return withTimeoutOrNull(15000) {
             var key = documentKey(context, before)
@@ -954,10 +961,17 @@ class MainActivity : ComponentActivity() {
     /** True from a tap on a page of this account until the next page is proven. What the person tapped stays in sight that long. */
     internal val carrying get() = heading != 0L && heading == place.serial && lastOwner != null && !visiting && (loading || checking)
     private var heading by mutableLongStateOf(0L)
+    /** True from the moment the site is told to replace the page until the old page has given up its proof. */
+    private var replacing = false
+    /** True while the page that was asked for can still get the site's own address, as an album does. */
+    private var rewriting = false
     internal val changingPage get() = navigation?.isActive == true
 
-    /** Only a step to another page may pass [moving]. Leaving the app, or losing the account in any other way, clears the screen at once. */
-    private fun invalidateOwner(browsing: Boolean = false, moving: Boolean = false) {
+    /**
+     * Only a step to another page may pass [moving], which lets the page before it slide away. Leaving the app, or losing the account in
+     * any other way, clears the screen at once. With [named], the title and cover the person tapped stay while the account is checked.
+     */
+    private fun invalidateOwner(browsing: Boolean = false, moving: Boolean = false, named: Boolean = moving) {
         if (!visiting) soundDialog?.dismiss()
         proof?.cancel()
         checking = false
@@ -968,7 +982,7 @@ class MainActivity : ComponentActivity() {
         signedOut = false
         // Private words, sheets and unfinished requests go with the proof, before the next frame.
         desk?.lost(moving)
-        if (!moving) heading = 0L
+        if (!named) heading = 0L
         status = "Open YouTube Music to sign in or choose a channel."
     }
 
@@ -1216,6 +1230,8 @@ class MainActivity : ComponentActivity() {
         val moving = expected != null || loading && heading != 0L
         invalidateOwner(browsing = true, moving = moving)
         heading = if (moving) place.serial else 0L
+        replacing = false
+        rewriting = moving && (isAlbum(destination) || destination.startsWith("/browse/VL") || destination.startsWith("/channel/"))
         pageFailed = false
         loading = true
         navigation = scope.launch {
