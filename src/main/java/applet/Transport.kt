@@ -71,10 +71,9 @@ class Transport(private val context: Context, private val browser: Session,
         stopGuide()
         if (queuePlan == null) planQueue = queue.order
         queuePlan = plan
-        // A move that is under way goes on in the new order. The site's own order leads on from the song that ended.
-        if (turn == null) return
-        if (plan != null) guide(Due(plan, turn.from, turn.ended, turn.own && plan.next(turn.from ?: -1) == turn.target), true)
-        else if (turn.ended && !turn.own) command("next")
+        // An order can't change during a move, so this is a return to the site's own. That leads on from the song that ended, unless
+        // another one was already pressed.
+        if (plan == null && turn != null && turn.ended && !turn.own && !turn.sent) command("next")
     }
     /** The chosen order while its own page of the same songs is loaded. */
     internal val planned get() = queuePlan?.takeIf { it.page == queue.page && queue.order == planQueue }
@@ -110,13 +109,22 @@ class Transport(private val context: Context, private val browser: Session,
      * A move to the next song that has begun. It holds places in the queue and nothing of the account, so it can wait while the same
      * account proves itself again. [own] means that the site makes the move by itself and it only has to be checked.
      */
-    private class Due(val plan: QueuePlan, val from: Int?, val ended: Boolean, val own: Boolean) {
+    private class Due(val plan: QueuePlan, var from: Int?, val ended: Boolean, val own: Boolean) {
         var page = plan.page
+        /** The place to go to, once it is known. It never changes after that. */
         var target: Int? = null
+        /** Whether [page] is already the one after the plan's own. */
+        var turned = false
+        /** Whether a button for [target] was pressed and could still be answered, how often that was, and when it was last. */
+        var sent = false
+        var tries = 0
+        var sentAt = 0L
         val since = SystemClock.elapsedRealtime()
     }
     private var due: Due? = null
     private fun stopGuide() { due = null; guide?.cancel() }
+    // The song that played when the account check began, without its name. It can end during the check.
+    private var gap: Pair<Track, Long>? = null
     /** Tells the listener something, with a button when the second text isn't empty. */
     internal var say: (String, String, () -> Unit) -> Unit = { _, _, _ -> }
 
@@ -217,10 +225,10 @@ class Transport(private val context: Context, private val browser: Session,
     internal fun skipFailed(): Boolean = takeWaiting()
 
     /** The player was paused because its account could not be checked in time. Nothing starts by itself after that. */
-    internal fun dropMove() = stopGuide()
+    internal fun dropMove() { stopGuide(); gap = null }
 
     /** The listener chose another song, so the one before no longer counts as about to start. */
-    internal fun otherChosen() { launching = null; stopGuide() }
+    internal fun otherChosen() { launching = null; dropMove() }
 
     /** Reads the queue again after it gave up. */
     internal fun retryQueue() { queueJob?.cancel(); queueKey = null; followQueue() }
@@ -288,39 +296,51 @@ class Transport(private val context: Context, private val browser: Session,
                 followQueue()
                 if (queue.requested != turn.page) queue.turn(turn.page)
                 if (!settled(plan, turn.page)) return@launch astray()
-                if (turn.target == null) {
+                if (turn.target == null && !turn.turned) {
                     // Without the place of the song that ended, the site's current one may already be the next.
                     val at = turn.from ?: queue.current.takeIf { !turn.ended } ?: return@launch astray()
+                    turn.from = at
                     if (!plan.leads(at)) return@launch astray()
                     turn.target = plan.next(at)
-                    if (turn.target == null && !plan.closed && queue.last > turn.page) {
+                    // The site loads more of a long queue by itself, a little later.
+                    if (turn.target == null && !plan.closed && (queue.last > turn.page || turn.own && within(6_000) { queue.ready && queue.last > turn.page })) {
+                        turn.turned = true
                         turn.page += 1
                         aim = turn.page
                         queue.turn(turn.page)
                         if (!settled(plan, turn.page)) return@launch astray()
-                        // The site may have moved there by itself. The song it selected has no button to start it, but it is the one.
-                        turn.target = queue.rows.firstOrNull { it.optBoolean("playable") || it.optBoolean("selected") }?.optInt("index")
                     }
                 }
+                // The site may have moved to the next page by itself. The song it selected has no button to start it, but it is the one.
+                if (turn.target == null && turn.turned)
+                    turn.target = queue.rows.firstOrNull { it.optBoolean("playable") || it.optBoolean("selected") }?.optInt("index")
                 val target = turn.target
                 if (target == null) {
-                    if (turn.own) { queuePlan = null; return@launch }
+                    // Something plays, and nothing shows that it is the right song.
+                    if (turn.own && track?.playing == true) return@launch astray()
                     say("That was the last song in your queue.", "Play on") { queuePlan = null; command("next") }
                     return@launch
                 }
                 if (turn.own) within(6_000) { queue.current == target }
-                repeat(2) {
+                while (true) {
+                    // The answer to the last press can be lost. The site gets its full time to show the song before anything is pressed again.
+                    if (turn.sent && queue.current != target) {
+                        within((turn.sentAt + 6_000 - SystemClock.elapsedRealtime()).coerceAtLeast(0)) { queue.current == target }
+                        if (!settled(plan, turn.page)) return@launch astray()
+                    }
                     if (queue.current == target) {
                         if (!plays(target)) return@launch astray()
                         if (turn.page != plan.page) queuePlan = null
                         if (track?.playing == false && !turn.own) command("play")
                         return@launch
                     }
-                    select(queue.row(target) ?: return@launch astray())
+                    if (++turn.tries > 2) return@launch astray()
+                    turn.sent = true
+                    turn.sentAt = SystemClock.elapsedRealtime()
+                    if (!select(queue.row(target) ?: return@launch astray())) turn.sent = false
                     withTimeoutOrNull(6_000) { while (queueRequest != null) delay(80) }
                     if (!settled(plan, turn.page)) return@launch astray()
                 }
-                if (queue.current != target || !plays(target)) astray() else if (turn.page != plan.page) queuePlan = null
             } finally {
                 if (guide === coroutineContext[Job]) { guide = null; aim = null; due = null; followQueue() }
             }
@@ -333,7 +353,8 @@ class Transport(private val context: Context, private val browser: Session,
     private fun resume() {
         val turn = due ?: return
         if (guide != null || track?.pauseOnly != false) return
-        if (turn.plan !== queuePlan || SystemClock.elapsedRealtime() - turn.since > 60_000) { due = null; return }
+        if (turn.plan !== queuePlan) { due = null; return }
+        if (SystemClock.elapsedRealtime() - turn.since > 60_000) { due = null; return astray() }
         guide(turn, true)
     }
 
@@ -368,11 +389,12 @@ class Transport(private val context: Context, private val browser: Session,
         select(row)
     }
 
-    private fun select(row: JSONObject) {
-        val live = track ?: return
+    /** False when nothing was asked of the site. */
+    private fun select(row: JSONObject): Boolean {
+        val live = track ?: return false
         if (owner == null || owner != currentOwner() || live.pauseOnly || row.optString("id") != live.id || !row.optBoolean("playable") ||
-            row.optBoolean("selected") || queueRequest != null) return
-        if (starting?.isActive == true || pauseRequest?.isActive == true) return failed("The player is busy. Try that song again.")
+            row.optBoolean("selected") || queueRequest != null) return false
+        if (starting?.isActive == true || pauseRequest?.isActive == true) { failed("The player is busy. Try that song again."); return false }
         val request = QueueRequest(row.getString("revision"), row.getInt("index"), row.getString("token"))
         queueDeadline?.cancel()
         queueRequest = request
@@ -381,6 +403,7 @@ class Transport(private val context: Context, private val browser: Session,
             if (queueRequest === request) failed("YouTube Music hasn’t started that song.")
         }
         command("queuePlay", entry = row)
+        return true
     }
 
     internal fun checkQueue(revision: String, current: Int) {
@@ -470,15 +493,24 @@ class Transport(private val context: Context, private val browser: Session,
         }
         endRequest()
         resetPlayback()
+        forgetGap()
+    }
+
+    /** Forgets the song before an account check, and where it was in the queue. */
+    private fun forgetGap() {
+        gap = null
+        playedAt = null
+        handed = ""
+        left = ""
     }
 
     private fun resetPlayback() {
+        track?.takeIf { !it.pauseOnly }?.let { gap = it.copy(title = "", artist = "", image = "") to SystemClock.elapsedRealtime() }
         generation++
         error = ""
         guide?.cancel()
         guide = null
         aim = null
-        playedAt = null
         starting?.cancel()
         starting = null
         startCheck?.cancel()
@@ -531,6 +563,7 @@ class Transport(private val context: Context, private val browser: Session,
         if (queueOwner != expected) {
             stopGuide()
             queuePlan = null
+            forgetGap()
             endRequest()
         }
         queueOwner = expected
@@ -650,6 +683,8 @@ class Transport(private val context: Context, private val browser: Session,
                 val accepted = browser.tell("player", "transport", args)
                 if (!current()) return@launch
                 if (selection != null && !accepted) {
+                    // The page refused before it pressed anything.
+                    due?.sent = false
                     failed("That song isn’t available any more.")
                     return@launch
                 }
@@ -689,11 +724,17 @@ class Transport(private val context: Context, private val browser: Session,
         if (before?.id != next.id || next.playing && !before.playing) error = ""
         // A controller holding the previous session token cannot issue
         // commands after the site advances or playback fails.
-        if (before != null && before.id != next.id) {
+        val (past, position) = before?.let { it to it.position } ?: gap?.takeIf { next.id.isNotBlank() }?.let { (song, since) ->
+            // The music can go on during an account check, so the song may have ended by now.
+            val on = if (song.playing) ((SystemClock.elapsedRealtime() - since) / 1000f * song.speed).toLong() else 0
+            song to song.position + on
+        } ?: (null to 0L)
+        if (next.id.isNotBlank()) gap = null
+        if (past != null && past.id != next.id) {
             // The site can move on before it reports the end. That counts as the end only when the song was over.
-            val over = left != before.id && before.duration > 0 && before.position >= before.duration - 3
+            val over = left != past.id && past.duration > 0 && position >= past.duration - 3
             left = ""
-            if (over) { track = next; finished(before) }
+            if (over) { track = next; finished(past) }
         }
         if (handed == next.id && next.playing && next.position < next.duration - 5) handed = ""
         if (before != null && (before.id != next.id || before.pauseOnly != next.pauseOnly)) releaseMedia()

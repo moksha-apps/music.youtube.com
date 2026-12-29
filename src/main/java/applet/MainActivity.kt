@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
                                 if (visiting) {
                                     // The person can choose another song or position there, and that one counts.
                                     wandered = true
+                                    transport?.dropMove()
                                     transport?.setSleepTimer(0)
                                     verifyPlayerReturn = true
                                     placeVideo(null)
