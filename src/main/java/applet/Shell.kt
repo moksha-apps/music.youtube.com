@@ -47,6 +47,8 @@ import kotlinx.coroutines.flow.first
     /** The proof and the site's page under which it was last in front. */
     var proofs = 0
     var steps = 0
+    /** It was on screen with a proof. */
+    var met = false
 
     /** On screen, also while it moves. A covered page stays built and is neither placed nor found by touch or a screen reader. */
     var seen by mutableStateOf(false)
@@ -393,12 +395,15 @@ private val Unanswered = setOf("slow", "failed")
     // The account can be lost while the site replaces its page, and nothing tells the two apart. So the rows of a page that leaves are
     // gone from the moment the site is asked for the next one, and do not come back while it moves.
     val may = (if (shown.local) open else proven) && (current || shown.proofs == stage.proofs && shown.steps == stage.steps)
-    val hidden = !may && (page != null || shown.local)
+    // Before its first proof a page has nothing of an account. After that it can, also while it shows no rows: a word typed into it stays.
+    val hidden = !may && (page != null || shown.local || shown.met)
+    SideEffect { if (may) shown.met = true }
     shown.open = !hidden
     val stands = current && shown.still
     val expired = current && signedOut && touring && this@Layer.current !in pending
     val step = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.toPx() }
     val seen = remember(shown) { { shown.seen && shown.open } }
+    val live = remember(shown) { { place.serial == shown.place.serial && open } }
     // The very rows a finger rests on. They are let go when it leaves, when they are withdrawn and when another page comes to the front.
     val grip = remember(shown) { arrayOfNulls<Browser>(1) }
     fun rest(on: Boolean) {
@@ -430,7 +435,7 @@ private val Unanswered = setOf("slow", "failed")
             val front = stands && stage.pages.isEmpty() && !stage.lift.there
             val account = trouble == "account"
             // Words typed into a page are never kept out of sight. The other pages stay built under their shapes.
-            if (!(hidden && shown.place.path == "#typing")) CompositionLocalProvider(LocalKeys provides shown.rows, LocalShapes provides (!current && page == null), LocalFront provides (front && !hidden), LocalSeen provides seen) {
+            if (!(hidden && shown.place.path == "#typing")) CompositionLocalProvider(LocalKeys provides shown.rows, LocalShapes provides (!current && page == null), LocalFront provides (front && !hidden), LocalSeen provides seen, LocalLive provides live) {
                 Box(Modifier.fillMaxSize().layout { inside, room ->
                     val whole = inside.measure(room)
                     layout(whole.width, whole.height) { if (shown.open && !account) whole.place(0, 0) }

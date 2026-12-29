@@ -295,6 +295,9 @@ internal val LocalSeen = staticCompositionLocalOf<() -> Boolean> { { true } }
 /** True while the page stands still and nothing lies over it. */
 internal val LocalFront = compositionLocalOf { true }
 
+/** Asks at this very moment whether what is around this belongs to the page in front, and whether its account is certain. */
+internal val LocalLive = staticCompositionLocalOf<() -> Boolean> { { true } }
+
 /**
  * Opens the keyboard for a field once in a [visit]: when the page is in front for the first time. The [Field] knows the same visit, so
  * one that was already used is left alone. If the person or Android takes the focus away, only a tap on the field brings it back.
@@ -387,19 +390,31 @@ fun CheckBox(on: Boolean) {
     }
 }
 
-/** A text field on warm card with a hairline that turns wine while it has focus. */
+/**
+ * A text field on warm card with a hairline that turns wine while it has focus. A keyboard sends its last letters when it is done with a
+ * word, which can be after the person left or the account was lost. So every letter and Done count only for what the field was drawn for.
+ */
 @Composable
 internal fun Field(value: String, change: (String) -> Unit, hint: String, modifier: Modifier = Modifier, icon: Symbol? = null,
           lines: Int = 1, limit: Int = 200, fill: Color = card, focus: androidx.compose.ui.focus.FocusRequester? = null, visit: Stay? = null, done: (() -> Unit)? = null,
           trailing: @Composable RowScope.() -> Unit = {}) {
     var focused by remember { mutableStateOf(false) }
+    val live = LocalLive.current
+    val presses = LocalPresses.current
+    val manager = androidx.compose.ui.platform.LocalFocusManager.current
+    val drawn = presses?.mark()
+    val here = live()
+    fun mine() = live() && presses?.mark() == drawn
+    // Leaving the page ends what the keyboard still writes into it.
+    LaunchedEffect(here) { if (!here && focused) manager.clearFocus() }
     val rim by animateColorAsState(if (focused) alarm else edge, Motion.quick(), label = "field")
     Row(modifier.fillMaxWidth().heightIn(min = 46.dp).clip(Square).background(fill).border(1.dp, rim, Square)
         .padding(start = 12.dp), Arrangement.spacedBy(10.dp), if (lines == 1) Alignment.CenterVertically else Alignment.Top) {
         if (icon != null) Mark(icon, muted, 20)
         Box(Modifier.weight(1f).padding(vertical = 11.dp), Alignment.CenterStart) {
             if (value.isEmpty()) Label(hint, color = muted, lines = 1)
-            androidx.compose.foundation.text.BasicTextField(value, { change(it.take(limit)) },
+            // A keyboard that wrote before the account was lost is not connected to the field that comes back with it.
+            key(LocalProof.current) { androidx.compose.foundation.text.BasicTextField(value, { if (mine()) change(it.take(limit)) },
                 Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused; if (focused) visit?.asked = true }
                     .then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = hint },
                 singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 8,
@@ -409,7 +424,7 @@ internal fun Field(value: String, change: (String) -> Unit, hint: String, modifi
                     capitalization = if (icon == null) androidx.compose.ui.text.input.KeyboardCapitalization.Sentences else androidx.compose.ui.text.input.KeyboardCapitalization.None,
                     imeAction = if (done == null) androidx.compose.ui.text.input.ImeAction.Default
                         else if (icon == Symbol.Search) androidx.compose.ui.text.input.ImeAction.Search else androidx.compose.ui.text.input.ImeAction.Done),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { done?.invoke() }, onSearch = { done?.invoke() }))
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (mine()) done?.invoke() }, onSearch = { if (mine()) done?.invoke() })) }
         }
         Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically, content = trailing)
     }

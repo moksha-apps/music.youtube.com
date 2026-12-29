@@ -71,7 +71,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     var steps by mutableIntStateOf(0)
         private set
     /** Grows whenever something that was on screen is withdrawn. A press that began before that means nothing any more. */
-    var input = 0
+    var input by mutableIntStateOf(0)
         private set
     fun withdraw() { input++ }
     fun step() { steps++ }
