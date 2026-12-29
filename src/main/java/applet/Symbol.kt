@@ -92,10 +92,15 @@ internal enum class Symbol(val outline: String, val solid: Boolean = false) {
 }
 
 /** Draws an icon. [filled] crosses from the line to a tinted or solid body and is read while drawing. */
-@Composable internal fun Mark(symbol: Symbol, color: Color = ink, side: Int = 24, filled: () -> Float = { 0f }, body: Float = 1f) {
+@Composable internal fun Mark(symbol: Symbol, color: Color = ink, side: Int = 24, filled: () -> Float = { 0f }, body: Float = 1f) =
+    Mark(symbol, { color }, side, filled, body)
+
+/** The same icon with a [tint] that is read while drawing, so a color can cross without building anything again. */
+@Composable internal fun Mark(symbol: Symbol, tint: () -> Color, side: Int, filled: () -> Float, body: Float) {
     val path = remember(symbol) { androidx.core.graphics.PathParser.createPathFromPathData(symbol.outline).asComposePath() }
     Canvas(Modifier.size(side.dp)) {
         scale(size.width / 24f, size.height / 24f, androidx.compose.ui.geometry.Offset.Zero) {
+            val color = tint()
             val level = if (symbol.solid) 1f else filled()
             if (level > 0f) drawPath(path, color, alpha = level * (if (symbol.solid) 1f else body))
             drawPath(path, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))

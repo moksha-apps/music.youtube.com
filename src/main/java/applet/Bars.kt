@@ -69,12 +69,12 @@ internal enum class Tab(val title: String, val path: String, val symbol: Symbol)
         }) {
             for (tab in Tab.entries) {
                 val on = tab == selected
-                val tint by animateColorAsState(if (on) accent else muted, Motion.quick(), label = "tab tint")
+                val tint = animateColorAsState(if (on) accent else muted, Motion.quick(), label = "tab tint")
                 val fill = animateFloatAsState(if (on) 1f else 0f, Motion.quick(), label = "tab fill")
                 Column(Modifier.weight(1f).selectable(on, role = Role.Tab) { press(tab) }.heightIn(min = 56.dp).padding(top = 9.dp, bottom = 7.dp),
                     Arrangement.spacedBy(3.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-                    Mark(tab.symbol, tint, 23, { fill.value }, .14f)
-                    Label(tab.title, 11.5f, color = tint, weight = if (on) FontWeight.Bold else FontWeight.Medium, lines = 1)
+                    Mark(tab.symbol, { tint.value }, 23, { fill.value }, .14f)
+                    Label(tab.title, 11.5f, { tint.value }, if (on) FontWeight.Bold else FontWeight.Medium)
                 }
             }
         }

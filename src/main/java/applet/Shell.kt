@@ -84,6 +84,8 @@ import kotlinx.coroutines.flow.first
 
 /** The page in front and the two before it stay built. An older one keeps its rows and place, and is built again when Back reaches it. */
 private const val BUILT = 3
+/** How long a page stands before its shapes are built too. By then its next rows are ready. */
+private const val SPARE = 1_500L
 /** How long a page that was asked for again may fill before it takes the place of the rows on screen. */
 private const val RENEW = 1_500L
 
@@ -374,8 +376,12 @@ private val Unanswered = setOf("slow", "failed")
 /** One built page. */
 @Composable private fun MainActivity.Layer(desk: Desk, shown: Screen, current: Boolean, proven: Boolean, trouble: String, kept: SaveableStateHolder, level: Float) {
     val stage = desk.stage
+    // Rows that come while the page slides in are built once it stands.
+    var ready by remember(shown) { mutableStateOf(shown.page != null || shown.local) }
+    // The shapes, built out of sight before anything needs them.
+    var spare by remember(shown) { mutableStateOf(false) }
     // The header of an album that brought no song in time is no album. It leaves for what went wrong.
-    val page = shown.page?.takeIf { trouble.isEmpty() || it.answered || !opensAlbum(shown.place.path) }
+    val page = shown.page?.takeIf { ready && (trouble.isEmpty() || it.answered || !opensAlbum(shown.place.path)) }
     // The account can be lost while the site replaces its page, and nothing tells the two apart. So the rows of a page that leaves are
     // gone from the moment the site is asked for the next one, and do not come back while it moves.
     val may = (if (shown.local) open else proven) && (current || shown.proofs == stage.proofs && shown.steps == stage.steps)
@@ -385,6 +391,15 @@ private val Unanswered = setOf("slow", "failed")
     val expired = current && signedOut && touring && this@Layer.current !in pending
     val step = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.toPx() }
     val seen = remember(shown) { { shown.seen && shown.open } }
+    LaunchedEffect(shown) {
+        snapshotFlow { shown.still && shown.page != null }.first { it }
+        ready = true
+        if (shown.local) return@LaunchedEffect
+        // Opening another page turns this one into its shapes, in the frame that also builds the new page and starts the slide. So they are
+        // built before, while nothing moves.
+        do { delay(SPARE) } while (!shown.still || shown.list.isScrollInProgress || shown.shown?.held == true)
+        spare = true
+    }
     // Only the page that Back would close follows the finger, not the one that comes after it.
     Column(Modifier.zIndex(level).fillMaxSize().layout { inside, room ->
         val whole = inside.measure(room)
@@ -408,7 +423,12 @@ private val Unanswered = setOf("slow", "failed")
                 }
             }
             if (account) Unproven(desk)
-            else if (hidden) CompositionLocalProvider(LocalKeys provides null, LocalShapes provides trouble.isEmpty(), LocalFront provides false) { Body(desk, shown, null, trouble, false, remember { LazyListState() }, true) }
+            else if (hidden || spare) CompositionLocalProvider(LocalKeys provides null, LocalShapes provides (!hidden || trouble.isEmpty()), LocalFront provides false) {
+                Box(Modifier.fillMaxSize().layout { inside, room ->
+                    val whole = inside.measure(room)
+                    layout(whole.width, whole.height) { if (!shown.open) whole.place(0, 0) }
+                }.hushed(!hidden)) { Body(desk, shown, null, if (hidden) trouble else "", false, remember { LazyListState() }, true) }
+            }
         }
     }
 }

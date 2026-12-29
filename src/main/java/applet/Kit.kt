@@ -162,6 +162,12 @@ fun Label(text: String, size: Float, modifier: Modifier = Modifier, color: Color
         fontWeight = weight, textAlign = align, letterSpacing = tracking))
 }
 
+/** One line whose color is read while drawing, so it can cross without building the text again. */
+@Composable
+internal fun Label(text: String, size: Float, tint: () -> Color, weight: FontWeight) =
+    BasicText(text, maxLines = 1, overflow = TextOverflow.Ellipsis, color = { tint() }, style = TextStyle(
+        fontFamily = Display, fontSize = size.sp, lineHeight = (size * leading(size)).sp, fontWeight = weight))
+
 /** Limits text growth where several names must share one line, so each name stays whole. */
 @Composable
 internal fun Snug(most: Float = 1.3f, content: @Composable () -> Unit) {
