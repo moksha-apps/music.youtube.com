@@ -222,17 +222,19 @@ private const val FILTER = 8_000L
     }
     /** Counts the filters that were pressed. A newer one ends the wait for the one before. */
     private var filtering = 0
-    /** Shows the rows of [source] once it says itself that [filter] became [on], and never before. Until then the rows on screen stay. */
+    /** The filter whose rows are still awaited. The page reads out nothing until they are here, so the rows on screen stay. */
+    private var awaited: String? = null
+    /** Shows the rows of [source] once it says itself that this very [filter] became [on], and never before. */
     private fun await(filter: SiteFilter, on: Boolean, source: Browser, visit: Visit) {
         val turn = ++filtering
+        awaited = filter.title
         fun over() = !visit.stands || turn != filtering
         fun shows(): Boolean {
-            val all = source.page?.filters.orEmpty()
-            val mine = all.filter { it.token == filter.token }.ifEmpty { all.filter { it.title == filter.title } }.singleOrNull()
+            val mine = source.page?.filters.orEmpty().singleOrNull { it.token == filter.token && it.title == filter.title }
             return app.owner != null && site === source && mine != null && mine.known && mine.selected == on
         }
         scope.launch {
-            withTimeoutOrNull(FILTER) { snapshotFlow { over() || shows() }.first { it } }
+            try { withTimeoutOrNull(FILTER) { snapshotFlow { over() || shows() }.first { it } } } finally { if (turn == filtering) awaited = null }
             // Nothing changes under a finger, and what was true before it left has to be true after it.
             if (shows()) snapshotFlow { over() || browser?.held != true }.first { it }
             if (over()) return@launch
@@ -394,6 +396,7 @@ private const val FILTER = 8_000L
         if (busyPage()) return
         val unsure = "YouTube Music doesn’t say whether ${filter.title} is on. Choose it on the page."
         if (!filter.known) return refused(unsure)
+        awaited?.let { return said.show("The rows for $it are still on their way. Try again in a moment.") }
         val on = !filter.selected
         val visit = Visit()
         there(visit) { page ->
