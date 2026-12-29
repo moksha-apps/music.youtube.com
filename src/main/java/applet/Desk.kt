@@ -272,6 +272,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         if (!button.opens) return handoff("Change “${button.title}”?", "This page opens on YouTube Music, with the same button.") { finish(route) }
         stage.show(Local.Options(button.title), main.start { ask("pagePress", JSONObject().put("document", app.document).put("route", route).put("token", button.token).put("title", button.title)) })
     }
+    override fun elsewhere(title: String, detail: String, path: String) = handoff(title, detail) { finish(path) }
     override fun newPlaylist() = handoff("Make a playlist?", "Your playlists open on YouTube Music, with New playlist at the top.") { finish("/library/playlists") }
 
     /** Follows a line of a site menu. One that changes something is left to the person, in that same menu on the site. */

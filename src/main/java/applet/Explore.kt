@@ -75,7 +75,7 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
                         ChipRow { items(page.choosers, { it.token }) { Chip(it.title, false, icon = if (path == "/charts") Symbol.Globe else null, after = Symbol.Down) { host.choose(it) } } }
                     }
                     if (page.filters.isNotEmpty()) item("filters") {
-                        ChipRow { items(page.filters, { it.title }) { Chip(it.title, it.selected) { host.filter(it) } } }
+                        ChipRow(chosen = page.filters.indexOfFirst { it.selected }) { items(page.filters, { it.title }) { Chip(it.title, it.selected) { host.filter(it) } } }
                     }
                     if (picks.size > 1) item("picks") {
                         ChipRow {

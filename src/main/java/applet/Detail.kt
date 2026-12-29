@@ -63,7 +63,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
         when (order) {
             "Title" -> found.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
             "Artist" -> found.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.subtitle })
-            "Oldest first", "Last to first" -> found.reversed()
+            "Oldest first" -> found.reversed()
             else -> found
         }
     }
@@ -103,7 +103,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                     if (searching && term.isNotBlank()) item("count") {
                         Eyebrow(if (shown.size == 1) "1 match" else "${shown.size} matches", Modifier.padding(horizontal = Gutter, vertical = 10.dp), muted)
                     }
-                    if (tracks.size > 1 && !album && !searching) item("order") {
+                    if (tracks.size > 1 && !album && !searching && (kind != "Auto playlist" && kind != "Mix" || site != null || heard.isNotEmpty())) item("order") {
                         FlowRow(Modifier.fillMaxWidth().padding(horizontal = Gutter), Arrangement.SpaceBetween) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Chip(site?.title ?: order.ifBlank { first }, false, after = Symbol.Down) { if (site != null) host.choose(site) else choosing = order.ifBlank { first } }
@@ -113,9 +113,9 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                         }
                     }
                     if (tracks.isEmpty()) item("empty") {
-                        Blank(if (kind == "Auto playlist") "Nothing here yet" else if (podcast) "No episodes yet" else "No songs yet",
-                            if (page.header?.kind == "Your playlist") "Add songs here, or save them from any song’s menu." else "The site lists nothing on this page.", Art.Bars) {
-                            if (page.header?.kind == "Your playlist") Action("Add songs", tone = Tone.MAIN) { actions.add(page.header) }
+                        Blank(if (own || kind == "Auto playlist") "Nothing here yet" else if (podcast) "No episodes yet" else "No songs yet",
+                            if (own) "Search for songs, or start from what you already like." else "The site lists nothing on this page.", if (own) null else Art.Bars) {
+                            if (own) Action("Add songs", tone = Tone.MAIN, icon = Symbol.Plus) { actions.add(page.header) }
                         }
                     } else if (shown.isEmpty()) item("none") { Label(if (filter.isNotEmpty() && term.isBlank()) "Every episode here has been played." else "Nothing here matches “${term.trim()}”.", Modifier.padding(Gutter), color = muted) }
                     items(shown, { it.id }, { if (it.episode) "episode" else "song" }) { row ->
@@ -129,8 +129,11 @@ internal fun kindOf(path: String, header: Entry? = null): String {
     }
     Sheet(choosing, { choosing = null }) { now ->
         SheetTitle(if (podcast) "Order" else "Sort songs", "This order is only for this visit.")
-        for (choice in if (podcast) listOf(first, "Oldest first") else listOf(first, "Last to first", "Title", "Artist"))
-            ChoiceRow(choice, choice == now) { order = if (choice == first) "" else choice; choosing = null }
+        // The page does not say when a song was added, so only the site can sort by it.
+        for (choice in if (podcast) listOf(first, "Oldest first") else listOf(first, "Newest added first", "Oldest added first", "Title", "Artist")) {
+            if (choice.contains("added")) ChoiceRow(choice, false, "On YouTube Music") { choosing = null; host.elsewhere("Sort by “$choice”?", "This playlist opens on YouTube Music, with its own order button.", page?.header?.route?.ifBlank { null } ?: path) }
+            else ChoiceRow(choice, choice == now) { order = if (choice == first) "" else choice; choosing = null }
+        }
     }
 }
 

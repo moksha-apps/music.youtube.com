@@ -187,7 +187,7 @@ internal fun Transport.queueView(): QueueView {
                     if (view.save && !mixed) Action("Save", icon = Symbol.Queue, enabled = view.ready, height = 44.dp, action = deck::save)
                     Tool(Symbol.More, "Queue options") { options = true }
                 }
-                if (view.chips.isNotEmpty()) ChipRow(Modifier.padding(vertical = 4.dp)) {
+                if (view.chips.isNotEmpty()) ChipRow(Modifier.padding(vertical = 4.dp), view.chips.indexOfFirst { it.on }) {
                     items(view.chips, { it.title }) { chip -> Chip(chip.title, chip.on) { deck.tune(chip) } }
                 }
             }

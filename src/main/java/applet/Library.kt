@@ -23,6 +23,30 @@ internal val collections = linkedMapOf(
 )
 
 private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to Z", "Z to A" to "Z to A")
+/** Orders only the site knows. Choosing one leads to its page. */
+private val siteOrders = listOf("Recently saved", "Recently played")
+private const val SONGS = "/library/songs"
+/** The site lists saved songs with the newest first, and everything else by what was used last. */
+private fun nameOf(order: String, path: String) = if (order == "Site order" && path == SONGS) "Recently added" else orders.first { it.first == order }.second
+
+private val songCount = Regex("""\d[\d.,]* songs?""", RegexOption.IGNORE_CASE)
+private val anyCount = Regex("""\d[\d.,]* (?:songs?|tracks?|episodes?|videos?)""", RegexOption.IGNORE_CASE)
+/** The line under a name, from what the site says about it. A number it leaves out stays out. */
+private fun lineOf(entry: Entry, path: String, tile: Boolean): Entry {
+    val parts = entry.subtitle.split('·', '•').map(String::trim).filter(String::isNotEmpty)
+    val line = when {
+        path == "/library/artists" && parts.size == 1 && songCount.matches(parts[0]) -> parts[0] + " in your library"
+        path == "/library/albums" && parts.size > 1 && parts[0].equals("Album", true) -> parts.drop(1).joinToString(" · ")
+        tile && (path == "/library" || path == "/library/playlists") -> parts.lastOrNull(anyCount::matches)
+        else -> null
+    }
+    return if (line == null) entry else entry.copy(subtitle = line)
+}
+private val people = setOf("/library/artists", "/library/profiles", "/library/subscriptions", "/library/podcast_channels")
+
+/** The two lists of episodes that every account has. Their address is the same for everyone. */
+private val episodeLists = listOf("SE" to "Episodes for later", "RDPN" to "New episodes")
+private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it.isHierarchical }?.getQueryParameter("list")?.removePrefix("VL").orEmpty()
 
 /** The library as one list. Its kind, order and layout come back next time. */
 @Composable internal fun LibraryPage(path: String, page: Page?, trouble: String, list: LazyListState, order: String, grid: Boolean,
@@ -30,58 +54,81 @@ private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to
     val host = LocalHost.current
     var sorting by remember { mutableStateOf<String?>(null) }
     val site = page?.choosers?.firstOrNull()
+    // Only the mixed list, the playlists and the songs can be put in another order. Albums are always covers, and people and shows always rows.
+    val mixed = path == "/library" || path == "/library/playlists"
+    val sortable = mixed || path == SONGS
+    val sorted = if (sortable) order else "Site order"
+    val tiles = path == "/library/albums" || mixed && grid
+    val rows = remember(page, sorted, tiles) {
+        val found = page?.rows.orEmpty().filterNot { path == SONGS && it.shufflesAll }.map { lineOf(it, path, tiles) }
+        when (sorted) {
+            "A to Z" -> found.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+            "Z to A" -> found.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.title })
+            else -> found
+        }
+    }
+    val sort: @Composable () -> Unit = { Chip(site?.title ?: nameOf(order, path), false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting = order } }
     Endless(list, page)
     Column(Modifier.fillMaxSize()) {
         TopBar("Library", face)
-        ChipRow(Modifier.padding(top = 8.dp)) {
+        ChipRow(Modifier.padding(top = 8.dp), collections.keys.take(6).indexOf(path)) {
             items(collections.entries.take(6), { it.key }) { (route, name) -> Chip(name, path == route) { host.open(if (path == route) "/library" else route) } }
         }
-        Row(Modifier.fillMaxWidth().padding(start = Gutter, top = if (large()) 8.dp else 0.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Chip(site?.title ?: orders.first { it.first == order }.second, false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting = order }
+        if (mixed && (page == null || rows.isNotEmpty())) Row(Modifier.fillMaxWidth().padding(start = Gutter, top = if (large()) 8.dp else 0.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            sort()
             Spacer(Modifier.weight(1f))
-            if (path != "/library/songs") Tool(if (grid) Symbol.Rows else Symbol.Grid, if (grid) "Show as a list" else "Show as a grid", tint = muted) { display(order, !grid) }
+            Tool(if (grid) Symbol.Rows else Symbol.Grid, if (grid) "Show as a list" else "Show as a grid", tint = muted) { display(order, !grid) }
         }
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) Loading { SongBones(9, 54.dp) }
             else if (page == null) Trouble(trouble, "Your library")
             else Pull({ host.retry() }) {
-                val rows = remember(page, order) {
-                    when (order) {
-                        "A to Z" -> page.rows.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-                        "Z to A" -> page.rows.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.title })
-                        else -> page.rows
-                    }
-                }
-                val tiles = grid && path != "/library/songs"
+                val podcasts = path == "/library/podcasts"
                 LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = if (tiles) 14.dp else 0.dp)) {
-                    if (rows.isEmpty()) item("empty") {
-                        val name = collections[path]?.lowercase()
-                        Blank(if (name == null) "Your library is empty" else "No $name yet", if (name == null) "Like a song or save an album and it lands here." else "What you save on YouTube Music lands here.") {
+                    val shows = if (podcasts) rows.filter { row -> episodeLists.none { it.first == listIn(row) } } else rows
+                    if (podcasts) items(episodeLists, { "list:${it.first}" }) { (id, name) ->
+                        val found = rows.firstOrNull { listIn(it) == id }
+                        PlaceRow(found ?: Entry("list:$id", name, "Auto playlist", path = "/playlist?list=$id"), menu = false,
+                            art = if (found?.image.isNullOrEmpty()) if (id == "SE") Art.Orbit else Art.Arcs else null)
+                    }
+                    if (podcasts && shows.isNotEmpty()) item("shows") { Eyebrow("Shows", Modifier.padding(start = Gutter, top = 20.dp, bottom = 8.dp)) }
+                    if (shows.isEmpty()) item("empty") {
+                        val name = if (podcasts) "shows" else collections[path]?.lowercase()
+                        Blank(if (name == null) "Your library is empty" else "No $name yet", if (name == null) "Like a song or save an album and it lands here." else "What you save on YouTube Music lands here.",
+                            if (podcasts) null else Art.Bloom, if (podcasts) Modifier else Modifier.fillParentMaxHeight(), seed = 1) {
                             Action("Explore music", tone = Tone.MAIN) { host.open("/explore") }
+                            if (path == "/library/playlists") Action("New playlist", icon = Symbol.Plus) { host.newPlaylist() }
                         }
                     }
-                    if (path == "/library/songs" && rows.isNotEmpty()) item("play") {
+                    if (path == SONGS && rows.isNotEmpty()) item("play") {
                         val play = rows.firstOrNull { it.playable != null }
-                        val shuffle = page.entries.flatMap { it.actions }.firstOrNull { it.title.contains("shuffle", true) }
+                        val shuffle = page.entries.flatMap { it.actions }.firstOrNull { it.title.contains("shuffle", true) }?.path ?: page.rows.firstOrNull { it.shufflesAll }?.path
                         Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
                             if (play != null) Action("Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play.playable!!, play) }
-                            if (shuffle != null) Action("Shuffle", Modifier.weight(1f), icon = Symbol.Shuffle) { host.play(shuffle.path) }
+                            Action("Shuffle", Modifier.weight(1f), icon = Symbol.Shuffle) {
+                                if (shuffle != null) host.play(shuffle) else host.elsewhere("Shuffle your songs?", "They open on YouTube Music, where they can be shuffled.", SONGS)
+                            }
                         }
                     }
+                    if (path == SONGS && rows.isNotEmpty()) item("sort") { Box(Modifier.padding(start = Gutter, bottom = 4.dp)) { sort() } }
                     if (tiles) items(rows.chunked(2), { it.first().id }) { pair ->
                         Pairs(pair, Modifier.animateItem().padding(bottom = 18.dp), 14) { entry, space -> CoverTile(entry, space) }
-                    } else items(rows, { it.id }, { if (it.path.startsWith("/watch?")) "song" else "place" }) {
-                        if (it.path.startsWith("/watch?")) SongRow(it, Modifier.animateItem()) else PlaceRow(it, Modifier.animateItem())
+                    } else items(shows, { it.id }, { if (it.path.startsWith("/watch?")) "song" else "place" }) {
+                        if (it.path.startsWith("/watch?")) SongRow(it, Modifier.animateItem())
+                        else PlaceRow(it, Modifier.animateItem(), menu = !podcasts, round = it.person || path in people)
                     }
-                    if (path == "/library" || path == "/library/playlists") item("new") { NewPlaylist { host.newPlaylist() } }
+                    if (mixed && rows.isNotEmpty()) item("new") { NewPlaylist { host.newPlaylist() } }
                     foot(page, ended)
                 }
             }
         }
     }
     Sheet(sorting, { sorting = null }) { now ->
-        SheetTitle("Sort")
-        orders.forEach { (value, name) -> ChoiceRow(name, value == now) { display(value, grid); sorting = null } }
+        SheetTitle("Sort by")
+        fun row(value: String) = nameOf(value, path)
+        ChoiceRow(row("Site order"), now == "Site order") { display("Site order", grid); sorting = null }
+        if (mixed) siteOrders.forEach { name -> ChoiceRow(name, false, "On YouTube Music") { sorting = null; host.elsewhere("Sort by “$name”?", "Your library opens on YouTube Music, with its own order button.", path) } }
+        orders.drop(1).forEach { (value, _) -> ChoiceRow(row(value), value == now) { display(value, grid); sorting = null } }
     }
 }
 
@@ -119,13 +166,13 @@ private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to
                 }
             } else PageBar("History", { host.back() }) {
                 if (rows.isNotEmpty()) Tool(Symbol.Search, "Search your history") { searching = true }
-                Tool(Symbol.More, "History options") { host.local(Local.HistoryOptions) }
+                if (rows.isNotEmpty() || page == null) Tool(Symbol.More, "History options") { host.local(Local.HistoryOptions) }
             }
         } }
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) Loading { Bone(.24f, Modifier.padding(Gutter), 12); SongBones(9) }
             else if (page == null) Trouble(trouble, "History")
-            else if (rows.isEmpty()) Blank("Nothing played yet", "Songs appear here as you play them.", Art.Bars) { Action("Find something", tone = Tone.MAIN) { host.open("#search") } }
+            else if (rows.isEmpty()) Blank("Nothing played yet", "Songs appear here as you play them.", Art.Orbit, Modifier.fillMaxHeight(), seed = 1) { Action("Find something", tone = Tone.MAIN, icon = Symbol.Search) { host.open("#search") } }
             else LazyColumn(Modifier.fillMaxSize(), list) {
                 if (term.isNotBlank()) {
                     item("count") { Eyebrow(if (found.size == 1) "1 song" else "${found.size} songs", Modifier.padding(start = Gutter, top = 16.dp, bottom = 8.dp)) }

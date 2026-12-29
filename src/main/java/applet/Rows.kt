@@ -53,6 +53,8 @@ internal interface Host {
     fun share(entry: Entry) {}
     fun pageMenu(entry: Entry) {}
     fun newPlaylist() {}
+    /** Asks to go on with something on the site, at [path], because only the site can do it. */
+    fun elsewhere(title: String, detail: String, path: String) {}
     fun next() {}
     fun back() {}
     fun retry() {}
@@ -143,18 +145,18 @@ internal val LocalArtwork = staticCompositionLocalOf { Artwork() }
 }
 
 /** An album, artist or playlist in a list. */
-@Composable internal fun PlaceRow(entry: Entry, modifier: Modifier = Modifier, chevron: Boolean = entry.person, divider: Boolean = true) {
+@Composable internal fun PlaceRow(entry: Entry, modifier: Modifier = Modifier, round: Boolean = entry.person, chevron: Boolean = round, divider: Boolean = true, menu: Boolean = true, art: Art? = null) {
     val host = LocalHost.current
     Column(modifier.combined(entry) { entry.go(host) }) {
         Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = Gutter, end = 2.dp, top = 7.dp, bottom = 7.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Cover(entry.image, Modifier.size(if (entry.person) 52.dp else 54.dp), entry.person)
+            if (art != null) Illustration(art, Modifier.size(54.dp), seed = 1) else Cover(entry.image, Modifier.size(if (round) 52.dp else 54.dp), round)
             Column(Modifier.weight(1f)) {
                 Label(entry.title, weight = FontWeight.Medium, lines = 1)
                 if (entry.subtitle.isNotEmpty()) Label(entry.subtitle, Modifier.padding(top = 1.dp), 13, muted, lines = 1)
             }
             if (chevron) Box(Modifier.size(44.dp), Alignment.Center) { Mark(Symbol.Right, muted, 20) }
-            else if (entry.menu.isNotEmpty()) Tool(Symbol.More, "Options for ${entry.title}", tint = muted) { host.menu(entry) }
+            else if (menu && entry.menu.isNotEmpty()) Tool(Symbol.More, "Options for ${entry.title}", tint = muted) { host.menu(entry) }
         }
         if (divider) Divider()
     }

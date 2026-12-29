@@ -261,10 +261,20 @@ internal fun Modifier.departing(gone: Boolean): Modifier = composed {
 @Composable
 internal fun large() = LocalDensity.current.fontScale > 1.5f
 
+/** A row of chips. The chosen one, at place [chosen], slides into view when it is off the edge. */
 @Composable
-fun ChipRow(modifier: Modifier = Modifier, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) =
-    androidx.compose.foundation.lazy.LazyRow(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = Gutter),
+fun ChipRow(modifier: Modifier = Modifier, chosen: Int = -1, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(chosen) {
+        if (chosen < 0) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        val view = list.layoutInfo
+        val chip = view.visibleItemsInfo.firstOrNull { it.index == chosen }
+        if (chip == null || chip.offset < 0 || chip.offset + chip.size > view.viewportEndOffset - view.afterContentPadding) list.animateScrollToItem(chosen.coerceAtLeast(0))
+    }
+    androidx.compose.foundation.lazy.LazyRow(modifier.fillMaxWidth(), list, PaddingValues(horizontal = Gutter),
         horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
 
 /** A square switch whose thumb slides. The row around it owns the press. */
 @Composable
@@ -351,10 +361,10 @@ fun Heading(text: String, modifier: Modifier = Modifier, more: String? = null, o
 
 /** What a screen says when it has nothing to list: a small picture, a sentence and the next step. */
 @Composable
-fun Blank(title: String, detail: String = "", art: Art = Art.Orbit, modifier: Modifier = Modifier, actions: @Composable FlowRowScope.() -> Unit = {}) {
+fun Blank(title: String, detail: String = "", art: Art? = Art.Orbit, modifier: Modifier = Modifier, seed: Int = 0, actions: @Composable FlowRowScope.() -> Unit = {}) {
     Column(modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 40.dp).semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.Center) {
-        Illustration(art, Modifier.size(120.dp))
-        Label(title, Modifier.padding(top = 22.dp).semantics { heading() }, 22, weight = FontWeight.Bold, tracking = (-.02).em)
+        if (art != null) Illustration(art, Modifier.size(120.dp), seed = seed)
+        Label(title, Modifier.padding(top = if (art == null) 0.dp else 22.dp).semantics { heading() }, 22, weight = FontWeight.Bold, tracking = (-.02).em)
         if (detail.isNotEmpty()) Label(detail, Modifier.padding(top = 8.dp), color = muted)
         FlowRow(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp), content = actions)

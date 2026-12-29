@@ -32,7 +32,10 @@ import org.json.JSONObject
     val member get() = section == "In this playlist"
     val watch get() = path.startsWith("/watch?") || path.startsWith("/podcast/")
     val playable get() = path.takeIf { it.startsWith("/watch?") } ?: actions.firstOrNull { it.path.startsWith("/watch?") }?.path
-    val person get() = path.startsWith("/channel/") || path.startsWith("/@")
+    /** An artist in the library has a page of its own, with the songs that were saved. */
+    val person get() = path.startsWith("/channel/") || path.startsWith("/@") || path.startsWith("/browse/MPLAUC")
+    /** The line above the saved songs that plays them in a mixed order. */
+    val shufflesAll get() = title == "Shuffle all" && path.startsWith("/watch?")
     val mood get() = path.startsWith("mood:")
     val video get() = Uri.parse(path).takeIf { it.isHierarchical }?.getQueryParameter("v").orEmpty()
 }

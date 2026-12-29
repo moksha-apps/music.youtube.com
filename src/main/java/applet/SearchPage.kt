@@ -164,10 +164,11 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
                 Action("Change search", tone = Tone.MAIN, action = edit)
             } else LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 24.dp)) {
                 if (page.filters.isNotEmpty()) item("kinds") {
-                    ChipRow(Modifier.padding(vertical = 6.dp)) {
+                    val chosen = page.filters.firstOrNull { it.selected }
+                    val all = page.filters.none { it.title.equals("All", true) }
+                    ChipRow(Modifier.padding(vertical = 6.dp), page.filters.indexOf(chosen) + if (all) 1 else 0) {
                         // The site has no "All" of its own: pressing the chosen kind again leads back to everything.
-                        val chosen = page.filters.firstOrNull { it.selected }
-                        if (page.filters.none { it.title.equals("All", true) }) item("all") { Chip("All", chosen == null) { if (chosen != null) host.filter(chosen) } }
+                        if (all) item("all") { Chip("All", chosen == null) { if (chosen != null) host.filter(chosen) } }
                         items(page.filters, { it.title }) { Chip(it.title, it.selected) { if (!it.selected) host.filter(it) } }
                     }
                 }
