@@ -74,7 +74,7 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
 }
 
 /** Everything about the accounts on this phone, in the order the switcher lists them. */
-@Composable internal fun AccountsPage(accounts: List<Account>, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, damaged: Boolean = false, reorder: (Account, Int) -> Unit) {
+@Composable internal fun AccountsPage(accounts: List<Account>, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, damaged: Boolean = false, reorder: (Account, Int) -> Boolean) {
     val list = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     // The order under the finger, saved when the finger lifts.
@@ -104,7 +104,7 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
         if (account != null) landings.start(handle, offset)
         held = null
         offset = 0f
-        if (account != null && accounts.indexOf(account) != to) reorder(account, to)
+        if (account != null && accounts.indexOf(account) != to && !reorder(account, to)) order = accounts
     }
     // The gesture was taken away before the finger lifted. That chooses nothing, so every row goes back.
     fun cancel(handle: String) {
@@ -132,8 +132,8 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
                 val place = if (lifted || account.handle in landings) Modifier.zIndex(1f).graphicsLayer { translationY = if (lifted) offset else landings.left(account.handle) }.background(card) else Modifier.animateItem()
                 Box(place.semantics {
                     if (!damaged) customActions = buildList {
-                        if (index > 0) add(CustomAccessibilityAction("Move up") { reorder(account, index - 1); true })
-                        if (index < order.lastIndex) add(CustomAccessibilityAction("Move down") { reorder(account, index + 1); true })
+                        if (index > 0) add(CustomAccessibilityAction("Move up") { reorder(account, index - 1) })
+                        if (index < order.lastIndex) add(CustomAccessibilityAction("Move down") { reorder(account, index + 1) })
                     }
                 }) {
                     AccountRow(account, account.state, {

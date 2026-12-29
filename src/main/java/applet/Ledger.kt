@@ -72,7 +72,7 @@ import androidx.compose.ui.unit.dp
  * The person can put one aside. It then stays as not confirmed: no answer here is proof, and none lets anything be sent again.
  * Only account digests, IDs, the kind of change and its direction are stored.
  */
-@Stable internal class Ledger(private val saved: SharedPreferences) {
+@Stable internal class Ledger(saved: SharedPreferences, private val store: (Map<String, Any?>) -> Boolean) {
     private val open = mutableStateListOf<Attempt>()
 
     init {
@@ -92,13 +92,11 @@ import androidx.compose.ui.unit.dp
         fun lines(shelved: Boolean) = open.filter { it.handle == attempt.handle && it.shelved == shelved }.map { it.line }.toSet()
         val live = lines(false)
         val aside = lines(true)
-        fun write(live: Set<String>, aside: Set<String>) = saved.edit().put(PREFIX + attempt.handle, live).put(SHELVED + attempt.handle, aside).commit()
-        if (!write(live - attempt.line, aside + attempt.line)) { write(live, aside); return false }
+        if (!store(mapOf(PREFIX + attempt.handle to (live - attempt.line).ifEmpty { null }, SHELVED + attempt.handle to aside + attempt.line))) return false
         open.removeAt(at)
         if (attempt.line !in aside) open += Attempt(attempt.handle, attempt.line, true)
         return true
     }
-    private fun SharedPreferences.Editor.put(name: String, lines: Set<String>) = if (lines.isEmpty()) remove(name) else putStringSet(name, lines)
     /** Takes away everything about a removed account. Its stored lines go in the same step as the rest of it. */
     fun forget(handle: String) { open.removeAll { it.handle == handle } }
 

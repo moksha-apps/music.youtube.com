@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("browsers", MODE_PRIVATE) }
     /** Every change without a result yet. It belongs to the app, not to a screen. */
     private val resume by lazy { Resume(prefs) }
-    internal val ledger by lazy { Ledger(prefs) }
+    internal val ledger by lazy { Ledger(prefs, ::replace) }
     internal var classic by mutableStateOf(false)
     private val palette get() = if (classic) Classic else Moksha
     private fun applyAppearance() {
@@ -652,14 +652,21 @@ class MainActivity : ComponentActivity() {
 
     private val unfinished get() = attempt?.takeIf { it.handle == current && it.handle in pending && it.from in slots }
 
-    /** Writes down the sign-in that begins, or ends the one of the account in use with null. One that belongs to another account stays. */
-    private fun note(next: SignIn?) {
+    /** The account in use is signed in for good. Its unfinished sign-in ends in the same write, and one that belongs to another account
+     * stays. If the phone can't store that, both stay as they were, and the next check of this account tries again. */
+    private fun finishSignIn() {
+        val left = pending - current
         val ended = attempt?.handle ?: current
-        attempt = next
-        if (damaged) return
-        if (next != null) prefs.edit().putString(Records.SIGN_IN, next.stored()).apply()
-        else if (prefs.getString(Records.SIGN_IN, null)?.substringBefore(',') == ended) prefs.edit().remove(Records.SIGN_IN).apply()
+        if (!damaged) {
+            val sign = prefs.getString(Records.SIGN_IN, null)?.takeIf { it.substringBefore(',') != ended }
+            if (!replace(mapOf("pending" to left, Records.SIGN_IN to sign))) { if (!unstored) problemSaving(); unstored = true; return }
+        }
+        unstored = false
+        pending = left
+        attempt = null
     }
+    /** Whether the person was told already that a finished sign-in could not be stored. */
+    private var unstored = false
     /** Writes down that a person is about to use this browser profile. False when that could not be stored, and then no page is shown. */
     private fun expose(): Boolean {
         Kept.used += current
@@ -722,6 +729,8 @@ class MainActivity : ComponentActivity() {
         if (damaged) return
         val handle = current
         val remaining = slots - handle
+        navigation?.cancel()
+        loading = false
         request?.cancel()
         changingProfile = true
         stopPlayer()
@@ -738,8 +747,9 @@ class MainActivity : ComponentActivity() {
                     lists(remaining, displayOrder - handle, pending - handle, removed + handle, remaining.indexOf(next)))
             }
             if (!saved) {
-                changingProfile = false
-                status = "Could not save the removal. Reconnect to check the profile."
+                // Nothing was erased, so the account goes on where it was. Removing it again is up to the person.
+                resumeProfile()
+                problem = "The account wasn’t removed, because the phone couldn’t save that. Check its storage and try again."
                 return@launch
             }
             ledger.forget(handle)
@@ -748,11 +758,19 @@ class MainActivity : ComponentActivity() {
             client?.close()
             client = null
             // This is the process that was asked, so it may erase now. Nothing tries again later.
-            val done = erase(handle) && withContext(Dispatchers.IO) { prefs.edit().putStringSet(Records.REMOVED, removed).commit() }
+            val done = erase(handle) && withContext(Dispatchers.IO) { replace(mapOf(Records.REMOVED to removed)) }
             if (asked) Kept.erased = done
             seat.choice = next?.let { it to null }
             recreate()
         }
+    }
+
+    /** Goes on with the account in use after a change of accounts that could not be stored. Without its browser the page offers to open it again. */
+    private fun resumeProfile() {
+        changingProfile = false
+        mounted = client != null
+        if (!mounted) { late = false; broken = true }
+        checkOwner()
     }
 
     private suspend fun erase(handle: String) = withContext(Dispatchers.IO) {
@@ -772,13 +790,15 @@ class MainActivity : ComponentActivity() {
     internal fun accountList() = (displayOrder.filter { it in slots } + slots.filter { it !in displayOrder })
         .map { Account(it, slots.indexOf(it), slots.indexOf(it) == selected, it in pending, (places.indexOf(it).takeIf { at -> at >= 0 } ?: slots.indexOf(it)) + 1) }
 
-    internal fun reorder(handle: String, to: Int) {
-        if (damaged || changingProfile) return
+    /** False when the new order could not be stored. Then the old one stays. */
+    internal fun reorder(handle: String, to: Int): Boolean {
+        if (damaged || changingProfile) return false
         val order = accountList().map { it.handle }.toMutableList()
-        if (!order.remove(handle)) return
+        if (!order.remove(handle)) return false
         order.add(to.coerceIn(0, order.size), handle)
+        if (!replace(mapOf("order" to order.joinToString(",")))) { problemSaving(); return false }
         displayOrder = order
-        prefs.edit().putString("order", order.joinToString(",")).apply()
+        return true
     }
 
     /** Null adds an account. */
@@ -953,11 +973,8 @@ class MainActivity : ComponentActivity() {
             val saved = damaged || withContext(Dispatchers.IO) { replace(lists(selected = index) + (Records.SIGN_IN to after)) }
             if (!saved) {
                 made?.let(::dropSlot)
-                changingProfile = false
-                mounted = previous != null
-                if (previous == null) { late = false; broken = true }
-                checkOwner()
-                status = "Could not save this selection. Check device storage and retry."
+                resumeProfile()
+                problem = "The account didn’t change, because the phone couldn’t save that. Check its storage and try again."
                 return@launch
             }
             seat.choice = slots.getOrNull(index)?.let { it to sign }
@@ -1118,9 +1135,7 @@ class MainActivity : ComponentActivity() {
                     } catch (_: ClientFailure) { false }
                     ensureActive()
                     if (flushed && current in pending) {
-                        pending = pending - current
-                        if (!damaged) prefs.edit().putStringSet("pending", pending).apply()
-                        note(null)
+                        finishSignIn()
                     }
                     status = if (flushed) "Signed in" else "Signed in for this session"
                     return@launch
