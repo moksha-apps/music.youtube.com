@@ -2248,6 +2248,22 @@ startAgent(definePageModule({
     let last = '';
     let lastGuest = '';
     let doubt = { about: '', since: 0 };
+    // Where the rows that the app has now were read, and whose album they are.
+    let shown = { path: '', address: '', album: '' };
+    const note = (rows: { value: { album?: unknown } }[]) => {
+      shown = { path: location.pathname, address: location.pathname + location.search, album: String(rows[0]?.value.album || '') };
+    };
+    // The next page can need seconds until it is readable. The rows of the one before go as soon as the site leaves it, not then.
+    const leave = () => {
+      if (!last && !lastGuest || location.pathname + location.search === shown.address) return;
+      // A filter or mood that was pressed here, and the one address the site may write over the first, keep the page.
+      const stays = shown.album ? albumOf(doc) === shown.album
+        : (pressed || !departed) && (location.pathname === shown.path || !pressed && /^\/(?:browse|channel|playlist|@)/.test(opened));
+      if (stays) return;
+      if (last) page.feed('catalog').publish([], { complete: true });
+      if (lastGuest) page.feed('guestCatalog').publish([], { complete: true });
+      last = lastGuest = '';
+    };
     const trouble = (title: string) => [{ key: 'trouble', value: { title, subtitle: '', path: '', image: '', section: '',
       route: location.pathname + location.search, documentKey, asked: asked(), album: albumOf(doc) } }];
     const unread = (album = false) => {
@@ -2285,7 +2301,7 @@ startAgent(definePageModule({
         if (principal() === false && location.pathname !== '/watch') {
           const rows = reading();
           const data = JSON.stringify(rows);
-          if (rows.length && data !== lastGuest) { lastGuest = data; page.feed('guestCatalog').publish(rows, {complete: true}); }
+          if (rows.length && data !== lastGuest) { lastGuest = data; note(rows); page.feed('guestCatalog').publish(rows, {complete: true}); }
         } else if (lastGuest && principal()) { lastGuest = ''; page.feed('guestCatalog').publish([], {complete: true}); }
         if (!principal()) { last = ''; entriesByRow = new WeakMap(); return; }
         if (location.pathname === '/watch') return;
@@ -2294,6 +2310,7 @@ startAgent(definePageModule({
         if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
           page.feed('catalog').publish(rows, { complete: rows.length === 0, truncated: rows[0]?.value.more === true });
           last = data;
+          note(rows);
         }
       // The first rows are worth a quick look. After that the page is read in calmer steps.
       }, last || lastGuest ? 350 : 120);
@@ -2302,10 +2319,11 @@ startAgent(definePageModule({
     readServed(doc);
     doc.addEventListener('DOMContentLoaded', () => { readServed(doc); schedule(); });
     // The site can go to another page and come back between two looks.
-    (window as Window & { navigation?: EventTarget }).navigation?.addEventListener('currententrychange', () => { followAddress(); schedule(); });
+    (window as Window & { navigation?: EventTarget }).navigation?.addEventListener('currententrychange', () => { followAddress(); leave(); schedule(); });
     const observer = new MutationObserver(changes => {
       // The canonical address has to be read before the site moves on, so it can't wait for the next look.
       if (albumId && !rewritten) readServed(doc); else followAddress();
+      leave();
       if (location.pathname !== '/watch') {
         // For a batch-sized mutation burst, discard the map once. Walking
         // every changed descendant costs more than reading the window again.
