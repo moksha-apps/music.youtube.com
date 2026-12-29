@@ -329,7 +329,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
                 AccountSheet(account, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }, { stage.sheet = null; keep(account.handle) }) {
                     stage.sheet = null
                     stage.question = Question("Remove ${account.name}?", (if (account.current) "Its sign-in and site data leave this phone." else "It leaves the list now, and its sign-in and site data are erased the next time the app opens.") +
-                        " The Google account and its playlists stay on YouTube.", "Remove", danger = true, plain = true) { if (account.current) forgetCurrent() else forgetOther(account.handle) }
+                        " The Google account and its playlists stay on YouTube.", "Remove", danger = true, plain = true) { if (account.handle == slots[selected]) forgetCurrent() else forgetOther(account.handle) }
                 }
             }
             is Local.Share -> {
