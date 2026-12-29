@@ -113,10 +113,9 @@ internal enum class Tab(val title: String, val path: String, val symbol: Symbol)
             PlayPause(true, Cream, 22) { press("pause") }
             Tool(Symbol.Close, "Stop", tint = Cream, press = stop)
         }
-        else if (track.mode == "resting") {
-            PlayPause(false, Cream, 22) { press("play") }
-            Tool(Symbol.Close, "Remove this song", tint = Cream, press = stop)
-        } else {
+        // Next and other devices need a player, and there is none before Play.
+        else if (track.mode == "resting") PlayPause(false, Cream, 22) { press("play") }
+        else {
             // Music that is on its way can be stopped, also while its row has no name or stands still.
             val sounds = track.playing || coming && !track.failed
             PlayPause(sounds, Cream, 22, !track.pauseOnly || sounds) { press(if (sounds) "pause" else "play") }

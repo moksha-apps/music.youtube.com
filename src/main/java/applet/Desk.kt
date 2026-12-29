@@ -489,7 +489,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         }
     }
     /** A song that waits without a player. It has a Play button and nothing that would need one. */
-    private fun resting(spot: Spot) = Track(spot.id, spot.title.ifEmpty { "Your last song" }, spot.artist.ifEmpty { "Paused at ${timestamp(spot.second)}" }, false, spot.second, spot.length, false, false,
+    private fun resting(spot: Spot) = Track(spot.id, spot.title, spot.artist, false, spot.second, spot.length, false, false,
         emptySet(), "resting", emptyList(), 0, false, "", "", spot.image, 1f, 0, 0, null, false, "", "")
     /** Opens the full player. A song that waits has none yet. */
     fun expand() { if (transport?.track != null || app.playing || app.starting) stage.lift.open() else if (app.resting != null) said.show("Press play to go on with this song.") }

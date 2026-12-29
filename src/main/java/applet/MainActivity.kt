@@ -877,8 +877,9 @@ class MainActivity : ComponentActivity() {
     /** Closes a player whose song could not start. The last position, the songs added here and the account stay as they are. */
     internal fun stopFailed() { wish = null; request?.cancel(); stopPlayer() }
 
-    /** The song to come back to while no player is open. It waits, paused, and only Play starts it. */
-    internal val resting get() = if (playing || starting || visiting) null else resume.of(current, owner)
+    /** The song to come back to while no player is open. It waits, paused, and only Play starts it. An earlier build kept no name for it,
+     * and a song without one has nothing to show. */
+    internal val resting get() = if (playing || starting || visiting) null else resume.of(current, owner)?.takeIf { it.title.isNotEmpty() }
     /** Set while the player goes back to a spot. Until it is there, what it shows does not replace that spot. */
     private var returning: Job? = null
     private var wandered = false
