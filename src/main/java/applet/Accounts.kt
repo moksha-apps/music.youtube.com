@@ -23,26 +23,25 @@ import kotlinx.coroutines.launch
     val state get() = when { waiting -> "Not signed in yet"; current -> "In use"; else -> "Signed in on this phone" }
 }
 
-/** Why no account is open: nobody knows which one was in use, the list can't be read, or the phone didn't store it. */
-internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
+/** Why no account is open: the app is new, the records don't settle which one to open, or they can't be read. */
+internal enum class Hold { NEW, CHOOSE, UNREADABLE }
 
 private const val DAMAGED = "Some account records on this phone are damaged. They stay as they are. The accounts listed here still work, but none can be added, moved or removed, and a switch lasts only until the app closes."
 
 /** Stands in for the whole app until an account is chosen. Nothing was opened or changed before it. */
-@Composable internal fun HoldPage(hold: Hold, accounts: List<Account>, open: (Account) -> Unit, add: () -> Unit, retry: () -> Unit, damaged: Boolean = false, info: () -> Unit) =
+@Composable internal fun HoldPage(hold: Hold, accounts: List<Account>, open: (Account) -> Unit, add: () -> Unit, retry: () -> Unit, damaged: Boolean = false) =
     Column(Modifier.fillMaxSize().background(paper).statusBarsPadding()) {
         if (hold == Hold.CHOOSE) LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             item("top") {
-                SheetTitle("Choose an account", "The app can’t tell which one was in use. None is open yet.")
+                if (accounts.isEmpty()) SheetTitle("No account here yet", "Add one to start.")
+                else SheetTitle("Choose an account", "None is open yet, and nothing changes until you choose.")
             }
             items(accounts, { it.handle }) { account -> AccountRow(account, account.state, { }) { open(account) } }
-            item("add") { if (damaged) SheetNote(DAMAGED) else SheetRow("Add another account", Symbol.Plus, press = add) }
+            item("add") { if (damaged) SheetNote(DAMAGED) else SheetRow(if (accounts.isEmpty()) "Add an account" else "Add another account", Symbol.Plus, press = add) }
         }
-        else Blank(if (hold == Hold.UNREADABLE) "Your accounts can’t be read" else "Your accounts could not be saved",
-            if (hold == Hold.UNREADABLE) "The app can’t tell which accounts were removed, so it opens none of them. Nothing was changed or erased, and the sign-ins are still stored.\n\nRestart the phone, open the app and try again. If that doesn’t help, keep the app installed and leave its storage alone. An update may be able to read the list."
-            else "The phone did not store a change to the list of accounts. Nothing was opened or erased. Free some storage and try again.", Art.Hills) {
+        else Blank("Your accounts can’t be read",
+            "The app can’t tell which accounts were removed, so it opens none of them. Nothing was changed or erased, and the sign-ins are still stored.\n\nRestart the phone, open the app and try again. If that doesn’t help, keep the app installed and leave its storage alone. An update may be able to read the list.", Art.Hills) {
             Action("Try again", tone = Tone.MAIN, action = retry)
-            if (hold == Hold.UNSAVED) Action("Android settings", action = info)
         }
     }
 

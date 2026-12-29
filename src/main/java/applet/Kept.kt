@@ -14,6 +14,12 @@ import androidx.compose.runtime.*
     }
 }
 
+internal enum class First { SIGN_IN, LISTEN }
+
+/** The account a person chose on this very screen, with the sign-in that led to it. It lasts while the screen is built again for that
+ * choice, or turned, and ends with the screen. A new launch never finds it. */
+internal class Visit : androidx.lifecycle.ViewModel() { var choice: Pair<String, SignIn?>? = null }
+
 /** Things that outlive a screen, but not the app's process. Each belongs to one account and is only shown to that account. */
 internal object Kept {
     /** The last position that was really heard, by browser profile and account. */
@@ -23,8 +29,8 @@ internal object Kept {
     val used = mutableSetOf<String>()
     /** Whether the removal just now erased everything, to say once the screen is back. Null when there was none. */
     var erased: Boolean? = null
-    /** The account chosen while damaged records keep every choice from being stored, with the sign-in that led to it. */
-    var aside: Pair<String, SignIn?>? = null
+    /** What the person pressed on the first page of a new app, before there was a browser for it. */
+    var first: First? = null
     /** The search phrase as it was before the phone listened. */
     var phrase = ""
     fun forget(handle: String) {

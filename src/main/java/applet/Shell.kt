@@ -51,9 +51,6 @@ private fun tabOf(path: String) = when {
     else -> null
 }
 
-private fun MainActivity.appInfo() =
-    system(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
-
 @Composable internal fun MainActivity.Dashboard() {
     val scope = rememberCoroutineScope()
     val stage = remember { Stage(scope) }
@@ -66,7 +63,8 @@ private fun MainActivity.appInfo() =
     }
     hold?.let { why ->
         Box(Modifier.fillMaxSize()) {
-            HoldPage(why, accountList(), { pick(it.handle) }, { pick(null) }, { recreate() }, damaged) { appInfo() }
+            if (why == Hold.NEW) Welcome("", !changingProfile, false, { begin(First.SIGN_IN) }, { begin(First.LISTEN) }, { }) { MokshaSettings.show(this@Dashboard) }
+            else HoldPage(why, accountList(), { pick(it.handle) }, { pick(null) }, { recreate() }, damaged)
             MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
         key(stage.cut) { Confirm(stage.question) { stage.question = null } }
