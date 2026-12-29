@@ -112,10 +112,13 @@ internal fun Context.lend(picture: Bitmap): android.net.Uri? = try {
     else { file.delete(); null }
 } catch (_: Exception) { null }
 
-/** Drops shared copies nobody needs any more. */
+// The name this app gives its copies, with the digits Android puts in the middle.
+private val lent = Regex("lyrics-\\d+\\.png")
+
+/** Drops shared copies nobody needs any more. Files with any other name are not this app's to delete. */
 internal fun Context.sweepShared() {
     val old = System.currentTimeMillis() - 3_600_000
-    java.io.File(cacheDir, "shared").listFiles()?.forEach { if (it.lastModified() < old) it.delete() }
+    java.io.File(cacheDir, "shared").listFiles()?.forEach { if (lent.matches(it.name) && it.isFile && it.lastModified() < old) it.delete() }
 }
 
 /** Writes one picture to the gallery. Android 10 and later need no permission for that. */
