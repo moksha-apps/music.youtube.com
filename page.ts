@@ -797,15 +797,17 @@ function standsAt(doc: Document, path: unknown): boolean {
   const now = new URLSearchParams(location.search);
   // A song is named by its ID. The list that the site plays it from can follow.
   const free = want.pathname === '/watch' && !want.searchParams.has('list') ? [...incidental, 'list'] : incidental;
-  const same = [...new Set([...want.searchParams.keys(), ...now.keys()])].every(key => !want.searchParams.has(key) && free.includes(key) ||
+  // At an address of the site's own only the part that stands for the asked page is used up. Everything else has to agree there as well.
+  const agree = (used = '') => [...new Set([...want.searchParams.keys(), ...now.keys()])].every(key =>
+    !want.searchParams.has(key) && (key === used || free.includes(key)) ||
     JSON.stringify(want.searchParams.getAll(key)) === JSON.stringify(now.getAll(key)));
-  if (want.pathname === location.pathname) return same;
+  if (want.pathname === location.pathname) return agree();
   if (asked() !== want.pathname + want.search) return false;
   const lists = location.pathname === '/playlist' ? now.getAll('list') : [];
   const list = lists.length === 1 ? lists[0] : '';
-  if (albumPath.test(want.pathname)) return !!list && albumOf(doc) === list;
-  if (/^\/browse\/(?:VL|MPSP)/.test(want.pathname)) return !!list && want.pathname.replace(/^\/browse\/(?:VL|MPSP)/, '') === list;
-  if (!channelId) return false;
+  if (albumPath.test(want.pathname)) return !!list && agree('list') && albumOf(doc) === list;
+  if (/^\/browse\/(?:VL|MPSP)/.test(want.pathname)) return !!list && agree('list') && want.pathname.replace(/^\/browse\/(?:VL|MPSP)/, '') === list;
+  if (!channelId || !agree()) return false;
   readServed(doc);
   return location.pathname === '/channel/' + channelId || handles.size === 1 && handles.has(location.pathname);
 }
