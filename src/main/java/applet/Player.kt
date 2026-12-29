@@ -99,13 +99,14 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     var height by remember { mutableIntStateOf(1) }
+    var width by remember { mutableIntStateOf(1) }
     val settled by remember { derivedStateOf { lift.far.value >= 1f && tucked.value <= 0f && swipe.value == 0f } }
     val live by rememberUpdatedState(now)
     LaunchedEffect(settled, now.video, now.covers, spots.full) { frame(if (settled && now.video) spots.full else null) }
     DisposableEffect(Unit) { onDispose { frame(null) } }
     val drag = Modifier.draggable(rememberDraggableState { lift.drag(it / height) }, Orientation.Vertical,
         onDragStopped = { lift.release(it / height) })
-    Box(Modifier.fillMaxSize().onSizeChanged { height = it.height.coerceAtLeast(1) }.graphicsLayer { translationY = (1f - lift.far.value) * bar().top }
+    Box(Modifier.fillMaxSize().onSizeChanged { height = it.height.coerceAtLeast(1); width = it.width.coerceAtLeast(1) }.graphicsLayer { translationY = (1f - lift.far.value) * bar().top }
         .drawWithContent {
             val from = bar().height
             clipRect(bottom = from + (size.height - from) * (lift.far.value * 1.5f).coerceAtMost(1f)) { this@drawWithContent.drawContent() }
@@ -113,7 +114,7 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
         .still()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((lift.far.value - .25f) / .6f).coerceIn(0f, 1f) }) {
             if (!folded) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (tucked.value * 1.8f).coerceAtMost(1f) }.then(drag)) {
-                FullPlayer(now, deck, lift::shut, open, Modifier.pointerSwipe(now.track, swipe, scope) { forward ->
+                FullPlayer(now, deck, lift::shut, open, Modifier.pointerSwipe(now.track, swipe, scope, { width }) { forward ->
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val song = live.track
                     if (song != null) if (forward) deck.next() else deck.send("previous")
@@ -140,7 +141,7 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
         if (track != null && !hidden && spots.full != Rect.Zero) {
             Layout({ Cover(track.image, Modifier.fillMaxSize(), large = true) }, Modifier.graphicsLayer {
                 translationX = swipe.value * (1f - tucked.value)
-                alpha = 1f - (abs(swipe.value) / size.width.coerceAtLeast(1f)).coerceAtMost(.6f)
+                alpha = 1f - (abs(swipe.value) / size.width.coerceAtLeast(1f)).coerceAtMost(1f)
             }) { parts, limits ->
                 val big = between(spots.full, if (spots.head == Rect.Zero) spots.full else spots.head, tucked.value)
                 val small = mini().translate(0f, -(1f - lift.far.value) * bar().top)
@@ -155,7 +156,7 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
 /** Touches on empty night paper stop here, so nothing beneath the player reacts. */
 private fun Modifier.still() = pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
 
-private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, AnimationVector1D>, scope: CoroutineScope, turn: (Boolean) -> Unit): Modifier = composed {
+private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, AnimationVector1D>, scope: CoroutineScope, width: () -> Int, turn: (Boolean) -> Unit): Modifier = composed {
     val ready = track != null && !track.pauseOnly && !track.episode
     val edge = with(LocalDensity.current) { 64.dp.toPx() }
     draggable(rememberDraggableState { delta -> scope.launch { far.snapTo(far.value + delta) } }, Orientation.Horizontal, ready, onDragStopped = { speed ->
@@ -163,8 +164,10 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
         val go = abs(far.value) > edge || abs(speed) > 1800 && speed < 0 == forward
         if (go && (if (forward) "next" else "previous") in track!!.controls) {
             turn(forward)
-            far.animateTo(if (forward) -900f else 900f, Motion.press())
-            far.snapTo(if (forward) 300f else -300f)
+            // It has faded out by the edge, so it can come back in from the other one without a jump.
+            val edges = width().toFloat()
+            far.animateTo(if (forward) -edges else edges, Motion.quick())
+            far.snapTo(if (forward) edges else -edges)
         }
         far.animateTo(0f, Motion.settle(), if (go) 0f else speed)
     })
