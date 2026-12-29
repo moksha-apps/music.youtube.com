@@ -295,9 +295,11 @@ internal class Browser(private val session: Session, val document: String, val p
                                 val next = page(rows, !state.complete || state.total > rows.size, before, fresh).let { if (guest) it.first() else it }
                                 fresh to if (old != null && old.same(next)) old else next
                             }
-                            // Nothing moves under a finger, however long it rests there and whatever has come.
-                            if (old != null && next !== old && held) snapshotFlow { held }.first { !it }
-                            orders[batch] = withContext(Dispatchers.Default) { noted(fresh, seen) }
+                            val order = withContext(Dispatchers.Default) { noted(fresh, seen) }
+                            // Nothing moves under a finger, however long it rests there and whatever has come. Nothing may wait between
+                            // this look and the change itself.
+                            if (old != null && next !== old) while (held) snapshotFlow { held }.first { !it }
+                            orders[batch] = order
                             batches[batch] = fresh
                             page = next
                         } else {
