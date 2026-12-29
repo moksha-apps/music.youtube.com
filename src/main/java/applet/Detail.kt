@@ -67,6 +67,10 @@ internal fun kindOf(path: String, header: Entry? = null): String {
             else -> found
         }
     }
+    // The header can come a moment before the songs. Nobody is told that there are none until that moment has passed.
+    var waited by remember(path) { mutableStateOf(false) }
+    val bare = page != null && tracks.isEmpty() && page.empty == null
+    LaunchedEffect(bare) { waited = false; if (bare) { kotlinx.coroutines.delay(3_000); waited = true } }
     Endless(list, page)
     if (searching) HoldBack { searching = false; term = "" }
     Column(Modifier.fillMaxSize()) {
@@ -98,7 +102,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
             item("header") { if (!searching) DetailHeader(header, kind, page?.header, tracks) }
             when {
                 page == null && trouble.isNotEmpty() -> item("trouble") { Trouble(trouble, "This page") }
-                page == null -> item("bones") { Loading { SongBones(8) } }
+                page == null || bare && !waited -> item("bones") { Loading { SongBones(8) } }
                 else -> {
                     if (searching && term.isNotBlank()) item("count") {
                         Eyebrow("${shown.size} ${if (podcast) "episode" else "song"}${if (shown.size == 1) "" else "s"}", Modifier.padding(horizontal = Gutter, vertical = 10.dp))

@@ -111,13 +111,16 @@ internal fun entry(id: String, row: JSONObject): Entry {
     val songs = entries.count { it.path.startsWith("/watch?") && !it.wide } * 2 > entries.size
 }
 
-/** Keeps the shelves of [last] in the order the person already saw. What came later stands below them, not above. */
-internal fun settled(fresh: List<Entry>, last: List<Entry>): List<Entry> {
+/** Keeps the shelves named in [seen] in the order the person already saw. What came later stands below them, not above. */
+internal fun settled(fresh: List<Entry>, seen: List<String>): List<Entry> {
     val now = runs(fresh)
-    val place = runs(last).keys.withIndex().associate { it.value to it.index }
+    val place = seen.withIndex().associate { it.value to it.index }
     if (now.keys.none { it in place }) return fresh
     return now.entries.sortedBy { place[it.key] ?: Int.MAX_VALUE }.flatMap { it.value }
 }
+
+/** [seen] with the shelves of [fresh] that it doesn't name yet. One that is only missing for now keeps its place. */
+private fun noted(fresh: List<Entry>, seen: List<String>) = seen + runs(fresh).keys.filter { it !in seen }
 
 /** The shelves of a page by their title and how often it came before. The header comes first. */
 private fun runs(rows: List<Entry>): Map<String, List<Entry>> {
@@ -159,10 +162,26 @@ internal fun samePage(wanted: String, arrived: String): Boolean {
     return from.queryParameterNames.all { from.getQueryParameters(it) == to.getQueryParameters(it) }
 }
 
+/**
+ * Whether [route] can be the site's own address for the page that was asked for as [wanted]. An album is asked for by its page and
+ * answers as a playlist, and a channel answers by its handle. A start page, a search or a player is never such an answer, and an
+ * address that names another list is another page.
+ */
+internal fun answers(wanted: String, route: String): Boolean {
+    if (!route.startsWith("/") || unclear(route) || wanted.startsWith(MOODS)) return false
+    val at = route.substringBefore('?').trimEnd('/')
+    if (at.isEmpty() || at == "/explore" || at == "/search" || at == "/watch" || at.startsWith(MOODS)) return false
+    if (at.startsWith("/library") && !wanted.startsWith("/library")) return false
+    val list = Uri.parse(route).getQueryParameter("list").orEmpty()
+    val from = Uri.parse(wanted)
+    val named = from.getQueryParameter("list") ?: from.path.orEmpty().substringAfter("/browse/VL", "")
+    return named.isEmpty() || list.isEmpty() || named == list
+}
+
 /** Follows the catalogue of the current document and drops anything another page published. */
 internal class Browser(private val session: Session, val document: String, val path: String, private val guest: Boolean = false,
-                       private val arrived: (String) -> Unit = {}) {
-    // A mood has no address until the site opens it. The first page without mood buttons settles it once,
+                       private val orders: MutableMap<Int, List<String>> = HashMap(), private val arrived: (String) -> Unit = {}) {
+    // A mood has no address until the site opens it. The first page of that mood without mood buttons settles it once,
     // and from then on only that very address counts. The site can also keep the address of the buttons. That one belongs to no mood.
     private val opening = path.startsWith("#mood")
     private var bound = if (opening) "" else path
@@ -170,14 +189,22 @@ internal class Browser(private val session: Session, val document: String, val p
         val rows = items.filter { it.value.optString("documentKey") == document }
         // Every row of a page names the same address, so each address is compared once.
         val routes = HashMap<String, Boolean>()
-        if (bound.isNotEmpty()) return rows.filter { row -> routes.getOrPut(row.value.optString("route")) { samePage(bound, row.value.optString("route")) } }
+        // The page names the address this document was opened with for as long as nothing in it was pressed.
+        val asked = rows.firstOrNull()?.value?.optString("asked").orEmpty()
+        val kept = asked.isNotEmpty() && bound.isNotEmpty() && samePage(bound, asked)
+        if (bound.isNotEmpty()) return rows.filter { row ->
+            routes.getOrPut(row.value.optString("route")) { row.value.optString("route").let { samePage(bound, it) || kept && answers(bound, it) } }
+        }
         val route = rows.map { it.value.optString("route") }.distinct().singleOrNull().orEmpty()
-        return if (!route.startsWith("/") || unclear(route) || rows.any { it.value.optString("path").startsWith("mood:") }) emptyList() else rows
+        // The page says which mood was pressed in it, and only on a page of moods.
+        val named = rows.firstOrNull()?.value?.optString("mood") == path.substringAfter(':')
+        return if (!route.startsWith(MOODS) || !named || unclear(route) || rows.any { it.value.optString("path").startsWith("mood:") }) emptyList() else rows
     }
     var page by mutableStateOf<Page?>(null)
         private set
 
-    /** "slow" while the site takes long, "failed" when its feed ended, "region" or "changed" when the loaded page says so. */
+    /** "slow" while the site takes long, "failed" when its feed ended, "moved" when the site shows another page, and "region", "changed" or
+     *  "quiet" when the loaded page says so. */
     var trouble by mutableStateOf("")
         private set
     var turning by mutableStateOf(false)
@@ -192,7 +219,7 @@ internal class Browser(private val session: Session, val document: String, val p
     var held by mutableStateOf(false)
 
     suspend fun follow() = coroutineScope {
-        fun wait() = launch { delay(12_000); if (page == null) trouble = "slow" }
+        fun wait() = launch { delay(12_000); if (page == null && trouble.isEmpty()) trouble = "slow" }
         var slow = wait()
         // A page that is stored, empty or for another address says nothing about this one.
         fun clear() { if (page != null) { page = null; batches.clear(); slow.cancel(); slow = wait() } }
@@ -221,19 +248,27 @@ internal class Browser(private val session: Session, val document: String, val p
                             val old = page
                             // The site fills its first page in pieces. Another filter makes it another page.
                             val filters = rows.first().value.optJSONArray("filters")?.toString().orEmpty()
-                            val filling = old != null && old.batch == batch && filters == drawn
+                            val filling = old == null || old.batch == batch && filters == drawn
+                            if (old != null && filters != drawn) orders.clear()
                             drawn = filters
+                            // The order outlives this page, so coming back shows the shelves where they were left.
+                            val seen = orders[batch].orEmpty()
                             val (fresh, next) = withContext(Dispatchers.Default) {
                                 val before = parts.flatten()
-                                val fresh = rows.map { entry(it.id, it.value) }.let { if (filling) settled(it, old.entries.subList(before.size.coerceAtMost(old.entries.size), old.entries.size)) else it }
+                                val fresh = rows.map { entry(it.id, it.value) }.let { if (filling) settled(it, seen) else it }
                                 val next = page(rows, !state.complete || state.total > rows.size, before, fresh).let { if (guest) it.first() else it }
                                 fresh to if (old != null && old.same(next)) old else next
                             }
-                            // Nothing moves under a finger. One that rests there long is not about to tap.
-                            if (filling && next !== old && held) withTimeoutOrNull(1_200) { snapshotFlow { held }.first { !it } }
+                            // Nothing moves under a finger, however long it rests there and whatever has come.
+                            if (old != null && next !== old && held) snapshotFlow { held }.first { !it }
+                            orders[batch] = withContext(Dispatchers.Default) { noted(fresh, seen) }
                             batches[batch] = fresh
                             page = next
-                        } else clear()
+                        } else {
+                            clear()
+                            // This document shows something, only not what was asked for. Waiting longer would not change that.
+                            if (!state.cached && state.items.any { it.value.optString("documentKey") == document && (bound.isNotEmpty() || !it.value.optString("route").startsWith(MOODS)) }) { slow.cancel(); trouble = "moved" }
+                        }
                     } else if (state is FeedState.Failed || state is FeedState.Closed) {
                         slow.cancel()
                         page = null
@@ -243,7 +278,7 @@ internal class Browser(private val session: Session, val document: String, val p
                 }
             }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { slow.cancel(); page = null; trouble = "failed" }
+        catch (_: Exception) { slow.cancel(); page = null; batches.clear(); trouble = "failed" }
     }
 
     /** Asks the site for its next or longer batch and waits until new rows are visible. */

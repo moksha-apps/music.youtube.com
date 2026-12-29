@@ -1,6 +1,13 @@
 import { definePageModule, feed, startAgent, value } from '@moksha/page';
 
 const documentKey = crypto.randomUUID();
+// The address this document was asked for. The site often writes another one over it once it knows the page: an album
+// opens as /browse/… and continues as /playlist?list=…. Until something here is pressed, both name the same page.
+const opened = location.pathname + location.search;
+let pressed = false;
+// The mood that was pressed here, so that the page it opens can be told from any other one.
+let mood = '';
+const asked = () => !pressed && location.pathname + location.search !== opened ? opened : undefined;
 // A new watch document has no verified native playback request yet.
 let blocked = true;
 // Keep a refresh bounded even when a radio station loads dozens of entries.
@@ -97,7 +104,7 @@ type Row = {
     episode?: Episode; scopes?: Credit[]; playlistDialog?: {label: string; token: string};
     kind?: string; buttons?: Switch[]; choosers?: {title: string; token: string; opens: boolean}[]; wide?: boolean; sectionPath?: string;
     filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string; opens?: boolean;
-    credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean;
+    credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean; asked?: string; mood?: string;
     title: string; subtitle: string; path: string; image: string; section: string; route: string; documentKey: string;
   };
 };
@@ -777,19 +784,27 @@ function noticeOf(node: Element | undefined) {
   return {title: wordsOf(data?.text ?? data?.title), detail: wordsOf(data?.subtext?.messageSubtextRenderer?.text ?? data?.subtext)};
 }
 
-function unreadable(doc: Document): 'region' | 'changed' | '' {
+// [after] is how long it has to stay that way first, because rows can follow their links or their page by a moment.
+type Doubt = { kind: 'region' | 'changed' | 'notice' | 'quiet'; after: number; text?: string };
+function unreadable(doc: Document): Doubt | undefined {
   const shown = (node: Element) => node.getClientRects().length > 0 && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]');
   const messages = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer')).filter(shown);
-  if (messages.some(node => regional.test(clean(node)))) return 'region';
-  if (messages.length || doc.readyState !== 'complete') return '';
+  if (messages.some(node => regional.test(clean(node)))) return { kind: 'region', after: 0 };
+  if (doc.readyState !== 'complete') return;
+  // The site keeps no title of its own for this notice. What it shows is still its answer.
+  const text = messages.map(clean).find(Boolean);
+  if (text) return { kind: 'notice', after: 1500, text };
   const links = Array.from(doc.querySelectorAll('ytmusic-browse-response a[href*="watch?"], ytmusic-browse-response a[href*="playlist?"], ytmusic-search-page a[href*="watch?"]'));
-  return links.filter(node => shown(node) && clean(node)).length > 2 ? 'changed' : '';
+  if (links.filter(node => shown(node) && clean(node)).length > 2) return { kind: 'changed', after: 8000 };
+  const busy = Array.from(doc.querySelectorAll('tp-yt-paper-spinner, tp-yt-paper-spinner-lite, yt-spinner, ytmusic-continuation-item-renderer')).some(shown);
+  return busy ? undefined : { kind: 'quiet', after: 5000 };
 }
 
 function catalog(doc: Document) {
   const rows: Row[] = [];
   const pathname = location.pathname;
   const route = pathname + location.search;
+  const album = /^OLAK5uy_/.test(new URLSearchParams(location.search).get('list') ?? '');
   const numbered = pathname === '/charts' || pathname.startsWith('/browse/') || pathname === '/playlist';
   const scope = principal() + ':' + route;
   if (scope !== batchScope) {
@@ -859,7 +874,10 @@ function catalog(doc: Document) {
     if (skip > 0) { skip--; continue; }
     const {path, key, subtitle, image, credits} = entry;
     const shelf = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-shelf-renderer,ytmusic-grid-renderer');
-    const section = pathname === '/playlist'
+    // An album keeps its songs in an ordinary shelf. It has no suggestions below them, as a playlist does.
+    const section = pathname === '/playlist' && album
+      ? item.closest('ytmusic-carousel-shelf-renderer,ytmusic-grid-renderer') ? headingOf(shelf) : ''
+      : pathname === '/playlist'
       ? item.closest('ytmusic-playlist-shelf-renderer') ? 'In this playlist' : 'More from YouTube Music'
       : headingOf(shelf);
     let actions: Credit[] | undefined;
@@ -914,7 +932,7 @@ function catalog(doc: Document) {
     if (dialog) rows[0].value.playlistDialog = {label: dialog.label, token: dialog.token};
     const more = rows.length > batchSize + fixed;
     if (more) rows.pop();
-    Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc)});
+    Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc), asked: asked(), mood: mood && pathname.startsWith('/moods_and_genres') ? mood : undefined});
   }
   return rows;
 }
@@ -1570,6 +1588,7 @@ startAgent(definePageModule({
               !visibleControl(button) || !visibleControl(chip) ||
               chip.closest('ytmusic-player-page,ytmusic-player-bar,[inert],[aria-hidden=true]')) continue;
           if (button instanceof HTMLAnchorElement && button.hasAttribute('href') && button.origin !== origin) return false;
+          pressed = true;
           button.click();
           scheduleCatalog();
           return true;
@@ -1580,6 +1599,8 @@ startAgent(definePageModule({
       for (const button of doc.querySelectorAll<HTMLButtonElement>('ytmusic-navigation-button-renderer button')) {
         if (moodButtons.get(button) !== args.token || !button.getClientRects().length || button.disabled ||
             button.closest('[hidden],[aria-disabled=true]') || clean(button) !== args.title) continue;
+        pressed = true;
+        mood = clean(button);
         button.click();
         return true;
       }
@@ -1864,16 +1885,29 @@ startAgent(definePageModule({
     let timer = 0;
     let last = '';
     let lastGuest = '';
-    let doubt = { route: '', since: 0 };
-    // Rows can follow their links by a moment, so a changed page has to stay unreadable for a while.
+    let doubt = { about: '', since: 0 };
+    const trouble = (title: string) => [{ key: 'trouble', value: { title, subtitle: '', path: '', image: '', section: '',
+      route: location.pathname + location.search, documentKey, asked: asked() } }];
     const unread = () => {
-      const kind = unreadable(doc);
-      const route = location.pathname + location.search;
-      if (kind !== 'changed') doubt = { route: '', since: 0 };
-      else if (doubt.route !== route) doubt = { route, since: Date.now() };
-      if (!kind) return [];
-      if (kind === 'changed' && Date.now() - doubt.since < 8000) { window.setTimeout(schedule, 8100); return []; }
-      return [{ key: 'trouble', value: { title: kind, subtitle: '', path: '', image: '', section: '', route, documentKey } }];
+      const found = unreadable(doc);
+      if (!found) { doubt = { about: '', since: 0 }; return []; }
+      const { kind, after, text } = found;
+      const about = [kind, text, location.pathname + location.search].join(' ');
+      if (doubt.about !== about) {
+        doubt = { about, since: Date.now() };
+        if (after) window.setTimeout(schedule, after + 100);
+      }
+      if (Date.now() - doubt.since < after) return [];
+      const rows = trouble(kind);
+      return text ? [{ key: 'notice', value: { ...rows[0].value, title: text } }] : rows;
+    };
+    // A page that breaks this reader says so at once. Waiting would look as if the site were slow.
+    const reading = () => {
+      try {
+        const read = catalog(doc);
+        if (read.length) doubt = { about: '', since: 0 };
+        return read.length ? read : unread();
+      } catch { return trouble('changed'); }
     };
     const schedule = () => {
       if (timer) return;
@@ -1881,15 +1915,13 @@ startAgent(definePageModule({
         timer = 0;
         if (lapsed || lastState || activeItem(doc)) state();
         if (principal() === false && location.pathname !== '/watch') {
-          const read = catalog(doc);
-          const rows = read.length ? read : unread();
+          const rows = reading();
           const data = JSON.stringify(rows);
           if (rows.length && data !== lastGuest) { lastGuest = data; page.feed('guestCatalog').publish(rows, {complete: true}); }
         } else if (lastGuest && principal()) { lastGuest = ''; page.feed('guestCatalog').publish([], {complete: true}); }
         if (!principal()) { last = ''; entriesByRow = new WeakMap(); return; }
         if (location.pathname === '/watch') return;
-        const read = catalog(doc);
-        const rows = read.length ? read : unread();
+        const rows = reading();
         const data = JSON.stringify(rows);
         if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
           page.feed('catalog').publish(rows, { complete: rows.length === 0, truncated: rows[0]?.value.more === true });

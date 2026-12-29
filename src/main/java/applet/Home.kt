@@ -29,6 +29,14 @@ private val Whole = Modifier.fillMaxHeight()
             Action("Open original page", tone = Tone.MAIN) { host.visit() }
             Action("Try again", icon = Symbol.Refresh) { host.retry() }
         }
+        "moved" -> Blank("Another page opened", "YouTube Music answered with a different page, so nothing of it is shown here.", Art.Peaks, Whole) {
+            Action("Try again", tone = Tone.MAIN, icon = Symbol.Refresh) { host.retry() }
+            Action("Open original page") { host.visit() }
+        }
+        "quiet" -> Blank("Nothing to show", "YouTube Music finished loading this page and left it empty.", Art.Bars, Whole) {
+            Action("Try again", tone = Tone.MAIN, icon = Symbol.Refresh) { host.retry() }
+            Action("Open original page") { host.visit() }
+        }
         else -> Blank("$name didn’t load", "YouTube Music answered with an error. Your library still works.", Art.Hills, Whole) {
             Action("Try again", tone = Tone.MAIN, icon = Symbol.Refresh) { host.retry() }
             Action("Open original page") { host.visit() }
