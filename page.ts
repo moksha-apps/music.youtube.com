@@ -916,21 +916,41 @@ const stillThere = (doc: Document) => {
     ? asked[0] : undefined;
 };
 
-// Whether a press asks the site to play something: a play control, the video itself, or a line that carries a song to play.
+// Whether this player rests right now. Only then does its own button, a tap on the video or a media key mean Play.
+function resting(doc: Document) {
+  const media = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'));
+  return media.length > 0 && media.every(item => item.paused);
+}
+// A press with another key or button held can open a tab or do something else.
+const plainPress = (e: Event) => {
+  const {ctrlKey, metaKey, shiftKey, altKey, button} = e as MouseEvent;
+  return !ctrlKey && !metaKey && !shiftKey && !altKey && !button && !e.defaultPrevented;
+};
+
+// Whether a press asks this player to play: a control that means Play at this moment, or a line that carries a song to play.
 // Everything else on the page is only a touch.
 function asksToPlay(target: EventTarget | null) {
   if (!(target instanceof Element) || target.closest('[disabled],[aria-disabled=true],[inert]')) return false;
   if (target.closest('ytmusic-you-there-renderer button')) return target.closest('button') === stillThere(target.ownerDocument);
   if (target.closest('ytmusic-player-bar #play-pause-button, ytmusic-player-bar .play-pause-button, ytmusic-player-bar .next-button, ' +
-      'ytmusic-player-bar .previous-button, ytmusic-player .ytp-play-button, ytmusic-player .ytp-large-play-button, ytmusic-play-button-renderer')) return true;
+      'ytmusic-player-bar .previous-button, ytmusic-player .ytp-play-button, ytmusic-player .ytp-large-play-button')) return resting(target.ownerDocument);
+  const round = target.closest<HTMLElement>('ytmusic-play-button-renderer');
+  if (round) {
+    // The same button pauses what already plays. It means Play only while it shows the name the site gives it for that.
+    const data = dataOf(round);
+    const name = data?.accessibilityPlayData?.accessibilityData?.label;
+    const shown = round.getAttribute('aria-label') ?? round.querySelector('[aria-label]')?.getAttribute('aria-label');
+    return playable(data?.playNavigationEndpoint) && !!name && shown === name;
+  }
   const control = target.closest<HTMLElement>('a[href], button, [role=button], [role=menuitem], ytmusic-menu-navigation-item-renderer');
-  if (!control) return !!target.closest('ytmusic-player .html5-video-container, ytmusic-player video');
+  if (!control) return !!target.closest('ytmusic-player .html5-video-container, ytmusic-player video') && resting(target.ownerDocument);
+  if (control instanceof HTMLAnchorElement && !['', '_self'].includes(control.target ?? '')) return false;
   if (control instanceof HTMLAnchorElement && control.origin === origin && control.pathname === '/watch') return true;
   // The control, or the line it belongs to, names the song or the list to play.
   const owner = control.closest<HTMLElement>('ytmusic-menu-navigation-item-renderer, ytmusic-button-renderer, yt-button-renderer') ?? control;
-  const aim = dataOf(owner)?.navigationEndpoint;
-  return !!(aim?.watchEndpoint || aim?.watchPlaylistEndpoint);
+  return playable(dataOf(owner)?.navigationEndpoint);
 }
+const playable = (aim: any) => !!(aim?.watchEndpoint || aim?.watchPlaylistEndpoint);
 
 function available(doc: Document) {
   const buttons = new Map<string, HTMLButtonElement>();
@@ -1845,12 +1865,10 @@ startAgent(definePageModule({
       // The account has to be certain at this very moment as well.
       if (e.isTrusted && !doc.hidden && principal()) blocked = false;
     };
-    doc.addEventListener('click', e => { if (asksToPlay(e.target)) userPlayback(e); }, true);
+    doc.addEventListener('click', e => { if (plainPress(e) && asksToPlay(e.target)) userPlayback(e); }, true);
     doc.addEventListener('keydown', e => {
-      // A key on a control arrives as its click. Elsewhere Space is the site's own key for Play.
-      const free = !(e.target instanceof Element && e.target.closest('a,button,input,textarea,select,[contenteditable],[role=button],[role=slider],' +
-        '[role=tab],[role=option],[role=checkbox],[role^=menuitem]'));
-      if (e.key === 'MediaPlayPause' || e.key === 'MediaPlay' || e.key === ' ' && free) userPlayback(e);
+      // A key on a control arrives as its click. Of the others only the media keys mean Play, and only while the player rests.
+      if ((e.key === 'MediaPlayPause' || e.key === 'MediaPlay') && !e.repeat && plainPress(e) && resting(doc)) userPlayback(e);
     }, true);
     doc.addEventListener('visibilitychange', () => {
       if (doc.hidden) { blocked = true; pause(doc); }
