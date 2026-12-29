@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
 import kotlinx.coroutines.*
@@ -42,7 +43,8 @@ internal fun Shared.address(timed: Boolean) =
     Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Cover(item.image, Modifier.size(56.dp))
         Column(Modifier.weight(1f)) {
-            Label(link.removePrefix("https://"), size = 14, lines = 1)
+            // The end tells one link from another, so the middle gives way.
+            Label(link.removePrefix("https://"), size = 14, lines = 1, cut = TextOverflow.MiddleEllipsis)
             if (item.detail.isNotEmpty()) Label(item.detail, size = 13, color = muted, lines = 1)
         }
         if (!large()) Action("Copy link", icon = Symbol.Copy, height = 43.dp, action = copy)

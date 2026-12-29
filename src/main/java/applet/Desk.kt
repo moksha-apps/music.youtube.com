@@ -515,7 +515,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             val at = live.queue.current
             // The question was about the queue on screen when it opened.
             if (live.movable == null || shown.basis != live.basis()) return stale()
-            undoable("Queue cleared", live, live.take(live.waiting) { end(at) })
+            undoable("Your list is cleared", live, live.take(live.waiting) { end(at) })
         }
         override fun restore() { transport?.arrange(null) }
         override fun tune(chip: HeaderButton) { transport?.command("tune", menu = chip.title, press = chip.token, onRefused = { said.show("The mix didn’t change. Try again.") }) }

@@ -150,14 +150,14 @@ private fun leading(size: Float): Float = when { size >= 26 -> 1.08f; size >= 20
 @Composable
 fun Label(text: String, modifier: Modifier = Modifier, size: Int = 15, color: Color = ink,
           weight: FontWeight = FontWeight.Normal, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Unspecified,
-          mono: Boolean = false, tracking: TextUnit = TextUnit.Unspecified) =
-    Label(text, size.toFloat(), modifier, color, weight, lines, align, mono, tracking)
+          mono: Boolean = false, tracking: TextUnit = TextUnit.Unspecified, cut: TextOverflow = TextOverflow.Ellipsis) =
+    Label(text, size.toFloat(), modifier, color, weight, lines, align, mono, tracking, cut)
 
 @Composable
 fun Label(text: String, size: Float, modifier: Modifier = Modifier, color: Color = ink,
           weight: FontWeight = FontWeight.Normal, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Unspecified,
-          mono: Boolean = false, tracking: TextUnit = TextUnit.Unspecified) {
-    BasicText(text, modifier, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TextStyle(color = color,
+          mono: Boolean = false, tracking: TextUnit = TextUnit.Unspecified, cut: TextOverflow = TextOverflow.Ellipsis) {
+    BasicText(text, modifier, maxLines = lines, overflow = cut, style = TextStyle(color = color,
         fontFamily = if (mono) Mono else Display, fontSize = size.sp, lineHeight = (size * leading(size)).sp,
         fontWeight = weight, textAlign = align, letterSpacing = tracking))
 }

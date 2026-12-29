@@ -262,7 +262,7 @@ internal fun Transport.queueView(): QueueView {
         SheetRow("Select songs", Symbol.Check, enabled = rest.any { it.movable }) { options = false; picked = emptySet() }
         SheetRow("Clear queue", Symbol.Close, danger = true, enabled = open && rest.isNotEmpty()) { options = false; asking = view }
     }
-    Confirm(asking?.let { shown -> Question("Clear the queue?", "The current song keeps playing.", "Clear", danger = true) { deck.clear(shown) } }) { asking = null }
+    Confirm(asking?.let { shown -> Question("Clear the queue?", "This empties your own list. The current song keeps playing, and YouTube Music may go on with its own songs after it.", "Clear", danger = true) { deck.clear(shown) } }) { asking = null }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
