@@ -1,6 +1,8 @@
 package applet
 
 import android.os.Build
+import android.os.SystemClock
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -66,23 +68,35 @@ internal val LocalPresses = staticCompositionLocalOf<Presses?> { null }
  * nothing. There is one for all windows, because a Back can begin in one window and end in the next.
  */
 internal object Began {
+    /** How long a touch that the system took away, or a window that is gone, may still be a Back on its way. */
+    private const val LINGER = 3_000L
     private var known = false
     private var keyed = false
-    private var front: Any? = null
+    /** What stood in front, not kept from being thrown away. [page] says that it was the page itself. */
+    private var front = java.lang.ref.WeakReference<Any>(null)
+    private var page = false
     private var side = false
-    fun begin(now: Any?, key: Boolean = false) { known = true; keyed = key; front = now }
-    fun end() { known = false; front = null }
+    /** When the beginning stops counting, or 0 while its finger or gesture still goes on. */
+    private var until = 0L
+    private val stands get() = known && (until == 0L || SystemClock.uptimeMillis() < until)
+    fun begin(now: Any?, key: Boolean = false) { known = true; keyed = key; front = java.lang.ref.WeakReference(now); page = now == null; until = 0L }
+    fun end() { known = false; front.clear() }
+    /** Nobody hears any more how it goes on. It either ends in a Back very soon or never. */
+    fun fade() { if (known && !keyed && until == 0L) until = SystemClock.uptimeMillis() + LINGER }
     /** Takes the beginning, if there was one. A Back in one step has none and means what is there. */
-    fun fits(now: Any?) = (!known || front === now).also { end() }
+    fun fits(now: Any?) = (!stands || if (page) now == null else now != null && front.get() === now).also { end() }
     /** An older Android tells of the gesture only once it is over. What came before is a finger at the side that the system took away. */
     fun touch(event: MotionEvent, now: Any?, view: View) { if (Build.VERSION.SDK_INT < 34) side(event, now, view.width, 48 * view.resources.displayMetrics.density) }
     fun side(event: MotionEvent, now: Any?, width: Int, edge: Float) = when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> { side = event.x < edge || event.x > width - edge; begin(now) }
-        MotionEvent.ACTION_CANCEL -> if (!side) end() else Unit
+        MotionEvent.ACTION_CANCEL -> if (side) fade() else end()
         MotionEvent.ACTION_UP -> end()
         else -> Unit
     }
-    fun key(event: KeyEvent, now: Any?) { if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && (!known || keyed)) begin(now, key = true) }
+    /** The gesture ends in a key of no device. A key of a real one never does, so it always begins something new. */
+    fun key(event: KeyEvent, now: Any?) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && (!stands || keyed || event.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD)) begin(now, key = true)
+    }
 }
 
 /** Back in a window over the page. It calls [leave] when [front] is still what stood there as the key went down or the gesture began. */
@@ -108,6 +122,6 @@ internal object Began {
             override fun handleOnBackPressed() { if (Began.fits(now)) go() }
         }
         view.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher?.addCallback(back)
-        onDispose { back.remove(); if (watch != null && window.callback === watch) window.callback = own }
+        onDispose { back.remove(); Began.fade(); if (watch != null && window.callback === watch) window.callback = own }
     }
 }
