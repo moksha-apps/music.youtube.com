@@ -823,12 +823,13 @@ class MainActivity : ComponentActivity() {
         runCatching { Session.removeProfile(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, handle) }.getOrDefault(false)
     }
 
-    private fun confirmSwitch(proceed: () -> Unit) {
+    /** [name] is the account that opens next, or null for a new one. */
+    private fun confirmSwitch(name: String?, proceed: () -> Unit) {
         if (!playing && !starting) {
             proceed()
             return
         }
-        stage?.question = Question("Switch accounts?", "The music stops and its queue is cleared.", "Switch", "Keep listening") {
+        stage?.question = Question(name?.let { "Switch to $it?" } ?: "Add an account?", "The music stops and its queue is cleared.", if (name != null) "Switch" else "Add account", "Keep listening") {
             if (mounted && foreground && !visiting) proceed()
         }
     }
@@ -869,7 +870,7 @@ class MainActivity : ComponentActivity() {
         }
         if ((target == null || target in pending) && oneAtATime(target)) return
         if (open != null && target != null && target != open.handle) return abandon(open, target)
-        confirmSwitch {
+        confirmSwitch(target?.let { handle -> accountList().firstOrNull { it.handle == handle }?.name }) {
             val from = current
             val made = if (target == null) addSlot() else null
             val handle = target ?: made ?: return@confirmSwitch
