@@ -48,6 +48,11 @@ private val people = setOf("/library/artists", "/library/profiles", "/library/su
 private val episodeLists = listOf("SE" to "Episodes for later", "RDPN" to "New episodes")
 private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it.isHierarchical }?.sole("list")?.removePrefix("VL").orEmpty()
 
+/** One of them. Without the site's own row it opens the same address. */
+@Composable private fun EpisodeList(id: String, name: String, found: Entry?) =
+    PlaceRow(found ?: Entry("list:$id", name, "Auto playlist", path = "/playlist?list=$id"), menu = false,
+        art = if (found?.image.isNullOrEmpty()) if (id == "SE") Art.Orbit else Art.Arcs else null)
+
 /** The library as one list. Its kind, order and layout come back next time. */
 @Composable internal fun LibraryPage(path: String, page: Page?, trouble: String, list: LazyListState, order: String, grid: Boolean,
                                      display: (String, Boolean) -> Unit, ended: Boolean = false, face: String = "") {
@@ -84,28 +89,30 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
             Spacer(Modifier.weight(1f))
             Tool(if (grid) Symbol.Rows else Symbol.Grid, if (grid) "Show as a list" else "Show as a grid", tint = muted) { display(order, !grid) }
         }
+        // The site leaves the page empty for a library without shows. The two lists are there all the same.
+        val vacant = podcasts && page == null && trouble == "quiet"
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
-            if (!ready) Loading { SongBones(9, 54.dp) }
-            else if (page == null) Trouble(trouble, "Your library")
+            if (!ready) {
+                if (podcasts) episodeLists.forEach { (id, name) -> EpisodeList(id, name, null) }
+                Loading { SongBones(if (podcasts) 6 else 9, 54.dp) }
+            }
+            else if (page == null && !vacant) Trouble(trouble, "Your library")
             else Pull({ host.retry() }) {
                 Rows(Modifier.fillMaxSize(), list, PaddingValues(top = if (tiles) 14.dp else 0.dp)) {
-                    if (podcasts) items(episodeLists, { "list:${it.first}" }) { (id, name) ->
-                        val found = lists[id]?.first()
-                        PlaceRow(found ?: Entry("list:$id", name, "Auto playlist", path = "/playlist?list=$id"), menu = false,
-                            art = if (found?.image.isNullOrEmpty()) if (id == "SE") Art.Orbit else Art.Arcs else null)
-                    }
+                    if (podcasts) items(episodeLists, { "list:${it.first}" }) { (id, name) -> EpisodeList(id, name, lists[id]?.first()) }
                     if (podcasts && shows.isNotEmpty()) item("shows") { Eyebrow("Shows", Modifier.padding(start = Gutter, top = 20.dp, bottom = 8.dp)) }
                     if (shows.isEmpty()) item("empty") {
                         val name = if (podcasts) "shows" else collections[path]?.lowercase()
-                        Nothing(page, if (name == null) "Your library is empty" else "No $name yet", if (name == null) "Like a song or save an album and it lands here." else "What you save on YouTube Music lands here.",
+                        Nothing(page, if (name == null) "Your library is empty" else "No $name yet", if (name == null) "Like a song or save an album and it lands here." else if (podcasts) "Shows you save on YouTube Music land here." else "What you save on YouTube Music lands here.",
                             if (podcasts) null else Art.Bloom, if (podcasts) Modifier else Modifier.fillParentMaxHeight(), seed = 1) {
                             Action("Explore music", tone = Tone.MAIN) { host.open("/explore") }
+                            if (vacant) Action("Try again", icon = Symbol.Refresh) { host.retry() }
                             if (path == "/library/playlists") Action("New playlist", icon = Symbol.Plus) { host.newPlaylist() }
                         }
                     }
                     if (path == SONGS && rows.isNotEmpty()) item("play") {
                         val play = rows.firstOrNull { it.playable != null }
-                        val shuffle = page.entries.flatMap { it.actions }.firstOrNull { it.title.contains("shuffle", true) }?.path ?: page.rows.firstOrNull { it.shufflesAll }?.path
+                        val shuffle = page?.entries.orEmpty().flatMap { it.actions }.firstOrNull { it.title.contains("shuffle", true) }?.path ?: page?.rows.orEmpty().firstOrNull { it.shufflesAll }?.path
                         Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
                             if (play != null) Action("Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play.playable!!, play) }
                             Action("Shuffle", Modifier.weight(1f), icon = Symbol.Shuffle) {
