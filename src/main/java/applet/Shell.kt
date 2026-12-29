@@ -252,7 +252,7 @@ private val Unanswered = setOf("slow", "failed")
         }
         snapshotFlow { screen.list.spot() }.collect { if (it != null) screen.spot = it }
     }
-    if (page != null) LaunchedEffect(screen) { screen.ahead.fill() }
+    if (page != null) LaunchedEffect(screen) { screen.ahead.fill(screen.rows) }
     LaunchedEffect(top) { if (top > 0) { screen.touched = true; if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
     val waiting = loading || checking || proven
     val reason = when {
