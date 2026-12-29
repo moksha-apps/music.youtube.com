@@ -12,8 +12,10 @@ let rewritten = '';
 let departed = false;
 
 // An album is asked for by its own ID and answers with the ID of a list. Only the album's page itself can say that the two
-// belong together. It does so in what the site served for this very document: its canonical address, or the answer to the
-// request for this album ID. A page opened by the address of such a list has named it already.
+// belong together. It does so in the answer to the request for this album ID, which the site served for this very document, or
+// in its canonical address for as long as the document is still at the album's own address. A canonical address that is read
+// after a move describes the page the site went to, and that one can't vouch for itself. A page opened by the address of such a
+// list has named it already.
 const albumPath = /^\/browse\/MPREb_[A-Za-z0-9_-]+$/;
 const albumList = /^OLAK5uy_[A-Za-z0-9_-]+$/;
 const albumId = albumPath.test(location.pathname) ? location.pathname.slice('/browse/'.length) : '';
@@ -84,11 +86,11 @@ function* answers(script: string) {
   }
 }
 
-// Reads the names of the list once per answer. The canonical address can come later, and counts for as long as this is the page.
+// Reads the names of the list once per answer. The canonical address can come later, as long as the album's address still stands.
 function readServed(doc: Document) {
   followAddress();
   if (!albumId || pressed || departed) return;
-  for (const link of doc.querySelectorAll<HTMLLinkElement>('link[rel=canonical]')) {
+  if (!rewritten) for (const link of doc.querySelectorAll<HTMLLinkElement>('link[rel=canonical]')) {
     const list = listNamed(link.href);
     if (list) named.add(list);
   }
@@ -129,10 +131,9 @@ function albumTrack(item: Element, path: string, list: string) {
   const own = ownVideo(item);
   return url.pathname === '/watch' && !!video && url.searchParams.get('list') === list && (own === undefined || own === video);
 }
-const albumAction = ({title, path}: Credit, list: string) => {
-  const other = new URL(path, origin).searchParams.get('list');
-  return other === list || /mix|radio/i.test(title) && !!other?.startsWith('RD');
-};
+const isMix = (path: string) => !!new URL(path, origin).searchParams.get('list')?.startsWith('RD');
+const albumAction = ({title, path}: Credit, list: string) =>
+  new URL(path, origin).searchParams.get('list') === list || /mix|radio/i.test(title) && isMix(path);
 // A new watch document has no verified native playback request yet.
 let blocked = true;
 // Keep a refresh bounded even when a radio station loads dozens of entries.
@@ -1065,7 +1066,7 @@ function catalog(doc: Document) {
       menu: playlistMenu(doc)?.token, opens: proven(playlistMenu(doc)),
       description: description && visibleControl(description) ? description.innerText.trim().slice(0, 1600) : '',
       kind: headerKind(header), credits: headerCredits(header), buttons: headerSwitches(header),
-      actions: playbackLinks(header).filter(link => !album || albumAction(link, album)), image: image.startsWith('https://') ? image : ''}});
+      actions: playbackLinks(header), image: image.startsWith('https://') ? image : ''}});
   }
   const episode = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(location.pathname)?.[1];
   if (!batch && episode) {
@@ -1079,6 +1080,8 @@ function catalog(doc: Document) {
   }
   const items = doc.querySelectorAll(itemSelector);
   const fixed = rows.length;
+  // The songs of the album that were found in this read.
+  const songs = new Set<string>();
   // Several visible cards share the same heading. Cache only for this read.
   const headings = new Map<Element, string>();
   const offered = new Set<Element>();
@@ -1111,8 +1114,10 @@ function catalog(doc: Document) {
     if (!entry) continue;
     const covers = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-grid-renderer');
     const track = !!album && albumTrack(item, entry.path, album);
-    // A line on an album page that doesn't name the album is not shown as one of its songs, nor anywhere else.
-    if (album && !covers && !track) continue;
+    // Beside its own songs an album page keeps only the ways to other pages, such as other releases, under a heading that says
+    // so. A song that doesn't name the album is not shown at all, because nothing would tell it apart from the album's own.
+    if (album && !track && (!covers || entry.path.startsWith('/watch') || !headingOf(covers))) continue;
+    if (track) songs.add(soleVideo(new URL(entry.path, origin).searchParams)!);
     const occurrence = seen.get(entry.key) ?? 0;
     seen.set(entry.key, occurrence + 1);
     if (skip > 0) { skip--; continue; }
@@ -1128,13 +1133,16 @@ function catalog(doc: Document) {
     if (shelf && !offered.has(shelf)) {
       offered.add(shelf);
       const controls = shelf.querySelector('ytmusic-carousel-shelf-basic-header-renderer, #header, .header');
-      if (controls) { actions = playbackLinks(controls); sectionPath = shelfPath(controls); }
+      if (controls) { actions = album ? undefined : playbackLinks(controls); sectionPath = shelfPath(controls); }
     }
     const number = numbered
       ? clean(item.querySelector('.index, .rank, .track-number')) || rankOf(item) : '';
     rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, episode: entry.episode, actions, sectionPath, track: track || undefined,
       wide: /16_9$/.test(item.getAttribute?.('aspect-ratio') ?? '') || undefined, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), opens: provenMenu(item), image } });
   }
+  // Play of the album's own page counts when it starts one of the songs found below it, and a mix when it says that it is one.
+  if (album && rows[0]?.key === 'detail') rows[0].value.actions = rows[0].value.actions?.filter(link =>
+    albumAction(link, album) && (isMix(link.path) || songs.has(soleVideo(new URL(link.path, origin).searchParams) ?? '')));
   if (!rows.length && !batch) {
     const marker = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer'))
       .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]'));
@@ -2293,7 +2301,8 @@ startAgent(definePageModule({
     // The site can go to another page and come back between two looks.
     (window as Window & { navigation?: EventTarget }).navigation?.addEventListener('currententrychange', () => { followAddress(); schedule(); });
     const observer = new MutationObserver(changes => {
-      followAddress();
+      // The canonical address has to be read before the site moves on, so it can't wait for the next look.
+      if (albumId && !rewritten) readServed(doc); else followAddress();
       if (location.pathname !== '/watch') {
         // For a batch-sized mutation burst, discard the map once. Walking
         // every changed descendant costs more than reading the window again.

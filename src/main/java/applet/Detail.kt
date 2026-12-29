@@ -61,7 +61,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
     val first = if (podcast) "Newest first" else "Manual order"
     val whole = isAlbum(path) || !page?.album.isNullOrEmpty()
     val tracks = remember(page) { page?.rows.orEmpty().filter { if (whole) it.track else it.section != "More from YouTube Music" && (it.watch || it.section == "In this playlist") } }
-    val others = remember(page, tracks) { val own = tracks.toHashSet(); page?.shelves.orEmpty().mapNotNull { shelf -> shelf.entries.filter { it !in own }.takeIf { it.isNotEmpty() }?.let { Shelf(shelf.title, it, key = shelf.key) } } }
+    val others = remember(page, tracks) { val own = tracks.toHashSet(); page?.shelves.orEmpty().filter { !whole || it.title.isNotEmpty() }.mapNotNull { shelf -> shelf.entries.filter { it !in own && !(whole && it.watch) }.takeIf { it.isNotEmpty() }?.let { Shelf(shelf.title, it, key = shelf.key) } } }
     // A missing label says nothing, so "Unplayed" is only offered where the site marks it.
     val states = remember(tracks) { EpisodePage(tracks.filter { it.episode }.map { EpisodeEntry(it.id, it.state, it.date) }).states }
     val heard = if ("Unplayed" in states) "Unplayed" else if ("Played" in states) "Hide played" else ""
@@ -175,7 +175,9 @@ internal fun kindOf(path: String, header: Entry? = null): String {
         }
         if (proven?.description?.isNotBlank() == true) Folded(proven.description, Modifier.padding(start = Gutter, end = Gutter, bottom = 10.dp))
         if (proven == null) return@Column
-        val play = proven.starts ?: tracks.firstOrNull()?.playable
+        // An album's own Play counts only for one of its songs. Otherwise its first song starts it.
+        val play = proven.starts?.takeIf { start -> tracks.none { it.track } || android.net.Uri.parse(start).sole("v").let { video -> tracks.any { it.video == video } } }
+            ?: tracks.firstOrNull()?.playable
         val shuffle = proven.actions.firstOrNull { it.title.contains("shuffle", true) }?.path
         val mix = proven.actions.firstOrNull { it.title.contains("mix", true) || it.title.contains("radio", true) }?.path
         if (play != null) Row(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 4.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp)) {

@@ -326,11 +326,11 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     var pressing by mutableStateOf<Operation?>(null)
         private set
 
-    /** The songs that belong to a playlist or album. What the site suggests below them is not part of it, and other pages have no songs of their own. */
+    /** The songs that belong to a playlist or album. An album's own songs say so themselves. What the site suggests below them is not part of it, and other pages have no songs of their own. */
     private fun members(entry: Entry): List<Entry> {
         val page = browser?.page?.takeIf { it.header?.route == entry.route } ?: return emptyList()
         val songs = page.rows.filter { it.path.startsWith("/watch?") }
-        return songs.filter { it.member || it.track }
+        return songs.filter { if (page.album.isNotEmpty()) it.track else it.member }
     }
 
     /** What this phone adds to the site's menu. */
