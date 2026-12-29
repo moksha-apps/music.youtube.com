@@ -23,6 +23,9 @@ let proof = '';
 let lapsed = false;
 // The song after which the listener wants quiet. Nothing may follow it by itself.
 let restAt = '';
+// Whether that song was in its last seconds at the last look, and the timer that stops it before its end.
+let closing = false;
+let cutoff = 0;
 
 // Nothing may start for an account that is no longer certain, not even by itself.
 // This runs inside the checks, so it only refuses. The next update, at most 350 ms later, pauses what still plays.
@@ -84,6 +87,40 @@ function hold() {
   blocked = true;
   if (press) lost = press.token;
   press = undefined;
+}
+
+/** Whether an ad covers the song. */
+const inAd = (doc: Document) => !!doc.querySelector('.ad-showing');
+function restAfter(id: string) {
+  restAt = id;
+  closing = false;
+  if (cutoff) window.clearTimeout?.(cutoff);
+  cutoff = 0;
+}
+/** Stops the music for that song. The page stays blocked, so nothing follows it. */
+function restNow(doc: Document) { restAfter(''); hold(); pause(doc); }
+/** How many real seconds are left at the present speed. */
+const realLeft = (media: HTMLMediaElement) => (media.duration - media.currentTime) / Math.max(.1, media.playbackRate);
+/**
+ * Stops the music when the song is over or about to be, and sets the timer for that again. A seek, another speed and a rest all move
+ * the end, so each of them calls this.
+ */
+function watchRest(doc: Document) {
+  if (cutoff) window.clearTimeout?.(cutoff);
+  cutoff = 0;
+  const media = doc.querySelector<HTMLMediaElement>('video,audio');
+  if (!restAt || blocked || !media || inAd(doc)) return;
+  const id = activeItem(doc);
+  // Another song is there, so the last one that was wanted is over. After its last seconds a player without a name or a length says
+  // the same. Before them the site only loads.
+  if (id ? id !== restAt : closing) return restNow(doc);
+  if (!id) return;
+  if (!Number.isFinite(media.duration)) return closing ? restNow(doc) : undefined;
+  const left = realLeft(media);
+  // The old name can stay on the player for a moment after the next song has begun.
+  if (left <= .5 || closing && media.currentTime < 5) return restNow(doc);
+  closing = left < 8 && media.currentTime >= 5;
+  if (!media.paused) cutoff = window.setTimeout(() => { cutoff = 0; watchRest(doc); }, Math.max(50, (left - .5) * 1000));
 }
 
 type Asked = {press?: string; left?: number; wanted?: string; action?: string};
@@ -1695,11 +1732,15 @@ startAgent(definePageModule({
       }
       switch (args.action) {
         case 'restAt': {
-          restAt = args.menu === 'on' ? id : '';
+          if (args.menu !== 'on') { restAfter(''); return true; }
+          // Too close to its end nothing here can promise to stop it.
+          if (!Number.isFinite(media.duration) || realLeft(media) < 2) return false;
+          restAfter(id);
+          watchRest(doc);
           return true;
         }
         case 'play': {
-          if (restAt !== id) restAt = '';
+          if (restAt !== id) restAfter('');
           if (!begin(doc, media, args, false)) return false;
           if (!media.paused) { blocked = false; return true; }
           return playMedia(doc, media, id);
@@ -1757,7 +1798,7 @@ startAgent(definePageModule({
           if (!button || doc.hidden || !play && !mayOpen(button, args)) return false;
           if (play && !begin(doc, media, args, true)) return false;
           entries.delete(item);
-          if (play) { blocked = false; restAt = ''; }
+          if (play) { blocked = false; restAfter(''); }
           button.click();
           break;
         }
@@ -1783,6 +1824,9 @@ startAgent(definePageModule({
         case 'seek':
           if (!Number.isFinite(args.seconds) || !Number.isFinite(media.duration)) return false;
           media.currentTime = Math.max(0, Math.min(media.duration, args.seconds));
+          // A step back from the end is no new song.
+          closing = false;
+          watchRest(doc);
           break;
         default: {
           const button = available(doc).get(args.action);
@@ -1793,7 +1837,7 @@ startAgent(definePageModule({
           if (args.action === 'next' || args.action === 'previous') {
             if (doc.hidden || !begin(doc, media, args, true)) return false;
             blocked = false;
-            restAt = '';
+            restAfter('');
           }
           button.click();
         }
@@ -1923,7 +1967,7 @@ startAgent(definePageModule({
       }
       lastCover = image;
       const asked = stillThere(doc);
-      const info = { proof, ...(press?.heard === id && {heard: press.token}), ...(lost && {lost}), controls: Array.from(buttons.keys()), mode, ...(asked && {still: tokenFor(asked)}),
+      const info = { proof, ...(restAt === id && {rests: true}), ...(press?.heard === id && {heard: press.token}), ...(lost && {lost}), controls: Array.from(buttons.keys()), mode, ...(asked && {still: tokenFor(asked)}),
         videoMenu: videoMenu(doc, media)?.token, songMenu: songMenu(doc)?.token,
         rating: playerRating(doc, id),
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
@@ -1946,12 +1990,8 @@ startAgent(definePageModule({
       if (event.target === doc.querySelector('video,audio')) state();
     }, true);
     let lastTick = -1;
-    // The site starts its next song in the same element, so the music stops a moment before the end. Updates come about four times a
-    // second, and a faster speed covers more of the song in that time.
-    const restsNow = (media: HTMLMediaElement) => !!restAt && media === doc.querySelector('video,audio') && !doc.querySelector('.ad-showing') &&
-      restAt === activeItem(doc) && Number.isFinite(media.duration) && media.duration - media.currentTime <= 0.4 * Math.max(1, media.playbackRate);
     doc.addEventListener('timeupdate', event => {
-      if (!blocked && restsNow(event.target as HTMLMediaElement)) { hold(); pause(doc); }
+      if (restAt) watchRest(doc);
       if (press && event.target === doc.querySelector('video,audio')) {
         const heard = press.heard;
         measure(doc, event.target as HTMLMediaElement);
@@ -1965,9 +2005,13 @@ startAgent(definePageModule({
     for (const event of ['emptied','loadedmetadata','seeked']) doc.addEventListener(event, e => {
       const media = e?.target as HTMLMediaElement | undefined;
       if (press && media && media === doc.querySelector('video,audio') && (event !== 'seeked' || press.back && media.currentTime < 1)) press.turned = true;
+      // The player has let go of the song to stop after, so whatever loads now comes after it.
+      if (restAt && event === 'emptied' && closing && !blocked && !inAd(doc)) restNow(doc);
+      else if (restAt) watchRest(doc);
       state();
     }, true);
-    for (const event of ['volumechange','ratechange','waiting','stalled','canplay','playing','ended']) doc.addEventListener(event, state, true);
+    for (const event of ['ratechange','durationchange']) doc.addEventListener(event, () => { if (restAt) watchRest(doc); state(); }, true);
+    for (const event of ['volumechange','waiting','stalled','canplay','playing','ended']) doc.addEventListener(event, state, true);
     // The site can ask if anyone is still listening just after the music stops.
     doc.addEventListener('pause', () => {
       // The song had begun, and nothing here paused it. What starts it again is a new choice.
@@ -2054,10 +2098,12 @@ startAgent(definePageModule({
       schedule();
     });
     // The end can come before an update does. What the site starts then is paused by the listener for `play`.
-    doc.addEventListener('ended', event => { if (restsNow(event.target as HTMLMediaElement)) hold(); }, true);
+    doc.addEventListener('ended', event => {
+      if (restAt && !inAd(doc) && event.target === doc.querySelector('video,audio')) restNow(doc);
+    }, true);
     const userPlayback = (e: Event) => {
       // On the visible site the person chooses for themselves.
-      if (e.isTrusted) restAt = '';
+      if (e.isTrusted) restAfter('');
       // The account has to be certain at this very moment as well.
       if (e.isTrusted && !doc.hidden && principal()) { blocked = false; press = undefined; }
     };
@@ -2070,8 +2116,7 @@ startAgent(definePageModule({
       if (doc.hidden) { hold(); pause(doc); }
     });
     doc.addEventListener('play', () => {
-      const id = restAt && activeItem(doc);
-      if (id && id !== restAt) hold();
+      if (restAt) watchRest(doc);
       if (doc.hidden || blocked) pause(doc);
     }, true);
   },

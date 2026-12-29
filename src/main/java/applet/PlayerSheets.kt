@@ -20,6 +20,7 @@ private val rests = listOf(0 to "Off", 5 to "5 minutes", 15 to "15 minutes", 30 
     SheetTitle("Sleep timer")
     rests.forEach { (minutes, name) -> ChoiceRow(name, !end && picked == minutes) { pick(minutes) } }
     ChoiceRow("End of this song", end) { pick(-1) }
+    SheetNote("The end is approximate. The music stops a moment early, and now and then the start of the next song can be heard.")
 }
 
 internal val speeds = listOf(.5f, .75f, .8f, 1f, 1.2f, 1.25f, 1.5f, 1.75f, 2f)

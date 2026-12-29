@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import computer.nirvana.moksha.runtime.MokshaSettings
 import java.net.InetAddress
@@ -362,7 +363,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, back, desk::bySettings)
         Local.Accounts -> Accounts(stage, back)
         Local.Attempts -> AttemptsPage(desk.attempts, back, desk::look, desk::shelve)
-        Local.Clock -> ClockPage(this, transport?.track?.let { if (transport?.sleepAtEnd?.isNotEmpty() == true) "End of song" else transport?.sleepMinutes?.takeIf { it > 0 }?.let { "$it min left" } ?: "Off" }.orEmpty(), back,
+        Local.Clock -> ClockPage(this, transport?.track?.let { if (transport?.sleepsAfter == true) "End of song" else transport?.sleepMinutes?.takeIf { it > 0 }?.let { "$it min left" } ?: "Off" }.orEmpty(), back,
             { stage.playerSheet = PlayerSheet.SLEEP }, ::nothing)
         Local.Help -> HelpPage(this, back, desk::visit, { stage.close(); if (mounted) reloadHome() else recreate() }, ::nothing)
         Local.About -> AboutPage(this, back) { stage.messages.show(it) }
@@ -418,13 +419,14 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         val track = live?.track
         when (sheet) {
             PlayerSheet.SLEEP -> {
-                // The sheet belongs to the song it was opened over.
+                // The sheet belongs to the song and the player it was opened over.
                 val song = remember { track?.id.orEmpty() }
-                SleepSheet(live?.sleepMinutes ?: 0, live?.sleepAtEnd?.isNotEmpty() == true) { minutes ->
-                val set = if (minutes < 0) live?.sleepAfterSong(song) == true else live?.setSleepTimer(minutes) == true
-                stage.playerSheet = null
-                stage.messages.show(if (!set) if (minutes < 0 && track?.pauseOnly == false) "The song has changed, so the timer wasn’t set." else "The timer wasn’t set. Try again when a song plays."
-                    else if (minutes < 0) "The music stops after this song" else if (minutes == 0) "Sleep timer is off" else "The music stops in $minutes minutes")
+                val run = remember { live?.run ?: 0 }
+                SleepSheet(live?.sleepMinutes ?: 0, live?.sleepsAfter == true) { minutes ->
+                    stage.playerSheet = null
+                    fun told(set: Boolean) = stage.messages.show(if (!set) if (live?.track?.let { !it.pauseOnly && it.id != song } == true) "The song has changed, so the timer wasn’t set." else "The timer wasn’t set. Try again when a song plays."
+                        else if (minutes < 0) "The music stops after this song" else if (minutes == 0) "Sleep timer is off" else "The music stops in $minutes minutes")
+                    if (minutes < 0) lifecycleScope.launch { told(live?.sleepAfterSong(song, run) == true) } else told(live?.setSleepTimer(minutes, song, run) == true)
                 }
             }
             PlayerSheet.SPEED -> if (track != null) SpeedSheet(track.speed) { live.command("speed", rate = it) }

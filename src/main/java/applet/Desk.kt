@@ -415,7 +415,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         val track = live?.track
         if (track == null) app.resting?.let { return Now(resting(it)) }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
-            track != null && live.sleepAtEnd == track.id, track == null,
+            track != null && live.sleepsAfter && live.sleepAtEnd == track.id, track == null,
             // Without a song that is proven right now there is no picture either.
             stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers, stalled(live), app.starting || live?.coming == true, live?.startable == true && !app.starting,
             when (live?.stall) { Transport.Stall.OTHER -> "Play this one"; Transport.Stall.SAME -> "Go on with it"; else -> "Start it" })

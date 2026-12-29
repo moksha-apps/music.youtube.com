@@ -794,19 +794,42 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** Whether any timer runs. */
     internal val timed get() = sleepAt > 0 || sleepAtEnd.isNotEmpty()
+    /** Whether the page has taken over the stop after this song. Before that no screen calls the timer set. */
+    internal val sleepsAfter get() = sleepAtEnd.isNotEmpty() && armed == sleepAtEnd
 
-    /** Stops the music after the song [id]. False when another one is there by now. */
-    fun sleepAfterSong(id: String): Boolean {
-        val live = track ?: return false
-        if (live.pauseOnly || live.id != id) return false
-        setSleepTimer(0)
+    /** The player as it is now. Another one, or the same one after an account check, has another number. */
+    internal val run get() = generation
+    /** Whether the song [id] is still the one in the player of [run]. */
+    private fun holds(id: String, run: Int) = run == generation && track?.let { !it.pauseOnly && it.id == id } == true && owner != null && owner == currentOwner()
+    // Each choice in the sheet replaces the one before it, also one that still waits for the page.
+    private var choices = 0
+
+    /** Stops the music after the song [id]. Only the page can do that in time, so the timer that runs is replaced once it agrees. */
+    internal suspend fun sleepAfterSong(id: String, run: Int): Boolean {
+        val choice = ++choices
+        arming?.join()
+        if (choice != choices || !holds(id, run)) return false
+        val taken = tellRest(id, true)
+        if (taken != true || choice != choices || !holds(id, run)) {
+            // The page may have it all the same. The next row takes it back.
+            if (sleepAtEnd != id) armed = null
+            return false
+        }
+        endTimer()
         sleepAtEnd = id
-        armRest(live)
+        armed = id
         return true
     }
 
+    /** Null when no answer came. */
+    private suspend fun tellRest(id: String, on: Boolean): Boolean? = try {
+        browser.tell("player", "transport", JSONObject().put("action", "restAt").put("id", id).put("menu", if (on) "on" else "off").put("proof", proof))
+    } catch (_: ClientFailure) { null }
+
     // What the page was last told about the song to stop after. Null when that isn't certain.
-    private var armed: String? = ""
+    private var armed by mutableStateOf<String?>("")
+    // How often in a row the page refused to take it over.
+    private var refusals = 0
     private var arming: Job? = null
     /** Tells the page after which song it has to stop. Only the page can do that before the site starts the next one. */
     private fun armRest(live: Track) {
@@ -815,10 +838,16 @@ class Transport(private val context: Context, private val browser: Session,
         if (live.pauseOnly || armed == want || arming?.isActive == true || currentOwner() != who || proof.isEmpty()) return
         val token = generation
         arming = scope.launch {
-            val taken = try {
-                browser.tell("player", "transport", JSONObject().put("action", "restAt").put("id", live.id).put("menu", if (want.isEmpty()) "off" else "on").put("proof", proof))
-            } catch (_: ClientFailure) { false }
-            if (token == generation && armed != want) armed = if (taken) want else null
+            val taken = tellRest(live.id, want.isNotEmpty())
+            if (token != generation) return@launch
+            armed = if (taken == true) want else null
+            refusals = if (taken == false && want.isNotEmpty()) refusals + 1 else 0
+            // A timer that nothing keeps must not look as if it did.
+            if (refusals > 5 && sleepAtEnd == want) {
+                refusals = 0
+                sleepAtEnd = ""
+                say("The timer for the end of the song is off. It couldn’t follow to this song.", "") {}
+            }
         }
     }
 
@@ -833,14 +862,19 @@ class Transport(private val context: Context, private val browser: Session,
     var sleepMinutes by mutableIntStateOf(0)
         private set
 
-    /** Sets the timer, or turns it off with 0. False when it could not be set. */
-    fun setSleepTimer(minutes: Int): Boolean {
-        if (minutes != 0 && (minutes !in 1..60 || track?.pauseOnly != false)) return false
+    private fun endTimer() {
         timer?.cancel()
         timer = null
         sleepMinutes = 0
         sleepAt = 0
         sleepAtEnd = ""
+    }
+
+    /** Sets the timer over the song [id] in the player of [run], or turns it off with 0. False when it could not be set. */
+    internal fun setSleepTimer(minutes: Int, id: String = "", run: Int = 0): Boolean {
+        choices++
+        if (minutes != 0 && (minutes !in 1..60 || !holds(id, run))) return false
+        endTimer()
         track?.let(::armRest)
         if (minutes == 0) return true
         val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L
@@ -1007,6 +1041,8 @@ class Transport(private val context: Context, private val browser: Session,
                             }.orEmpty()
                             ahead = data.optInt("ahead")
                             still = if (next.pauseOnly) "" else data.optString("still")
+                            // The page's own word counts. Without it the next step asks again.
+                            if (!next.pauseOnly && armed == next.id && !data.optBoolean("rests")) armed = null
                             // Either step can stop this player or open the next one. Then this row says nothing about what is there now.
                             if (next != track) update(next, token)
                             if (token != generation) return@collect
