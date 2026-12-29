@@ -127,7 +127,11 @@ class Transport(private val context: Context, private val browser: Session,
     private var due: Due? = null
     private fun stopGuide() { due = null; guide?.cancel() }
     // The song that played when the account check began, without its name. It can end during the check.
+    // The same holds for an ad and for a row without a name, until it is clear what came after the song.
     private var gap: Track? = null
+    /** Keeps the last song that was really followed, not one after it that never played. */
+    private fun keep(song: Track) { if (!stopped && gap == null) gap = song.copy(title = "", artist = "", image = "") }
+    private val Track.over get() = duration > 0 && position >= duration - 3
     // Set by Pause and by everything that stops the music for good. Until Play, Next or a song is pressed here, nothing starts by
     // itself, even when the site turns to its next song.
     private var stopped by mutableStateOf(false)
@@ -612,7 +616,7 @@ class Transport(private val context: Context, private val browser: Session,
     }
 
     private fun resetPlayback() {
-        track?.takeIf { !it.pauseOnly }?.let { if (!stopped) gap = it.copy(title = "", artist = "", image = "") }
+        track?.takeIf { !it.pauseOnly }?.let(::keep)
         generation++
         error = ""
         guide?.cancel()
@@ -778,6 +782,8 @@ class Transport(private val context: Context, private val browser: Session,
         if (action == "play" && item.playing) return
         if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
         if (startsPlayback) startCheck?.cancel()
+        // The person wants this very song, so how the one before it ended no longer matters.
+        if (action == "play") gap = null
         val selection = if (action == "queuePlay") queueRequest ?: return else null
         if (selection != null && selection.token != entry?.optString("token")) return
         val operation = scope.launch {
@@ -859,23 +865,31 @@ class Transport(private val context: Context, private val browser: Session,
         // A controller holding the previous session token cannot issue
         // commands after the site advances or playback fails.
         val known = before?.takeIf { !it.pauseOnly }
-        // A row without a name and an ad say nothing about what follows, so the song before them stays known until a song arrives.
+        // A row without a name and an ad say nothing about what follows, so the song before them stays known. It stays so as well while
+        // the song after them hasn't played yet: only what is heard, or an end that was seen, shows how the one before was left.
+        val past = gap ?: known
         if (next.id.isBlank() || next.ad) {
-            if (known != null && !stopped) gap = known.copy(title = "", artist = "", image = "")
-            // The timer for the end of a song pauses, so it doesn't have to wait for the ad to pass.
-            if (next.ad && known != null && sleepAtEnd == known.id && known.duration > 0 && known.position >= known.duration - 3) { track = next; finished(known) }
-        } else {
-            val past = known ?: gap
+            if (known != null) keep(known)
+            // The timer for the end of a song pauses, so it doesn't have to wait for what comes next.
+            if (known != null && sleepAtEnd == known.id && known.over) { track = next; finished(known) }
+        } else if (past?.id == next.id) {
+            // A gap inside the song that already played.
             gap = null
-            if (past != null && past.id != next.id) {
-                // The site can move on before it reports the end. That counts as the end only when the song was seen to be over.
-                val over = left != past.id && past.duration > 0 && past.position >= past.duration - 3
-                // Out of sight, only what was last seen counts. How much time went by proves nothing.
-                val unseen = known == null && left != past.id && past.playing && next.playing
-                left = ""
-                if (over && !(unseen && next.position > 10) || unseen && sleepAtEnd == past.id) { track = next; finished(past) }
-                else if (unseen) { track = next; offer(past) }
-            }
+        } else if (past != null) {
+            val unseen = gap != null || known == null
+            // Next, Previous or a song in the queue was pressed here, so leaving it was a choice and not an end.
+            val chosen = known?.id != next.id && left.isNotEmpty() && (left == past.id || left == known?.id)
+            // The site can move on before it reports the end. That counts as the end only when the song was seen to be over, and out of
+            // sight only when the next one is still at its start.
+            val ended = past.over && !(unseen && next.position > 10)
+            // The timer can't wait for certainty. Where the end may have gone by, it pauses.
+            val asleep = sleepAtEnd == past.id && (unseen || past.duration <= 0)
+            if (known?.id != next.id) left = ""
+            if (chosen) gap = null
+            else if (ended || asleep) { gap = null; track = next; finished(past) }
+            // Something else plays, and how much time went by proves nothing.
+            else if (next.playing) { gap = null; if (unseen && past.playing) { track = next; offer(past) } }
+            else if (unseen) keep(past)
         }
         // The song that follows may already be on its way in a new player. This row belongs to the old one.
         if (generation != token) return
