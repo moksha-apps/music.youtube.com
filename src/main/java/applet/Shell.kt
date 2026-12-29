@@ -581,7 +581,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     var last by remember { mutableStateOf<Operation?>(null) }
     stage.work?.let { last = it }
     val playerShown = transport?.track != null
-    key(stage.gone, stage.shut) { Sheet(stage.sheet, shut) { sheet ->
+    key(stage.gone, stage.shut) { Sheet(stage.sheet, shut, { stage.sheet === it }) { sheet ->
         if (sheet.private && !open || !playerShown && sheet.player) return@Sheet
         val work = last
         when (sheet) {
@@ -615,7 +615,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             else -> Unit
         }
     } }
-    key(stage.gone) { Sheet(stage.playerSheet, { stage.playerSheet = null }) { sheet ->
+    key(stage.gone) { Sheet(stage.playerSheet, { stage.playerSheet = null }, { stage.playerSheet === it }) { sheet ->
         if (!playerShown) return@Sheet
         val live = transport
         val track = live?.track

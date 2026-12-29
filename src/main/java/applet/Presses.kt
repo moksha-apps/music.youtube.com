@@ -18,8 +18,8 @@ import androidx.compose.ui.platform.LocalFocusManager
     fun end() { down = false }
     /** Also true for an action of a screen reader, which is one step and has no beginning. */
     val stands get() = !down || began == now()
-    /** The same rule for a window of its own, whose fingers are not the ones of this one. */
-    fun again() = Presses(now)
+    /** The same rule for a window of its own, whose fingers are not the ones of this one. [also] ends a press there as well when it changes. */
+    fun again(also: () -> Any? = { null }) = Presses { now() to also() }
 }
 
 internal val LocalPresses = staticCompositionLocalOf<Presses?> { null }
