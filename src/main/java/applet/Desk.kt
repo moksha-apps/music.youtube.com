@@ -346,6 +346,7 @@ import org.json.JSONObject
         val count = live.enqueue(wanted, next && !quiet)
         val name = songs.first().title
         said.show(when {
+            count == null -> "Could not check the account, so nothing was added. Try again."
             count == 0 -> "The queue is full. $MOST added songs can wait."
             count < wanted.size -> "Only $count of ${wanted.size} songs added. $MOST can wait."
             count > 1 -> "$count songs added to the queue"

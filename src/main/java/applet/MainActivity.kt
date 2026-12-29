@@ -178,6 +178,7 @@ class MainActivity : ComponentActivity() {
                 client = session
                 transport = Transport(this@MainActivity, session, scope, { stopPlayer() },
                     { if (starting) request?.cancel() }, { restorePlayerSound(session) }) { owner }.also {
+                    it.proven = { owner?.let { who -> Holder(current, who) } }
                     it.playWaiting = { entry -> play(entry.path, true) }
                     it.say = { text, action, run -> stage?.messages?.show(text, action, run = run) }
                 }
@@ -965,6 +966,7 @@ class MainActivity : ComponentActivity() {
                         speechOwner = null
                         speechResult = null
                         catalogMemory = CatalogMemory()
+                        transport?.forgetWaiting()
                         lastOwner = null
                         reloadHome()
                         return@launch
@@ -994,6 +996,7 @@ class MainActivity : ComponentActivity() {
                     pageFailed = false
                     endBrowseGuard()
                     catalogMemory.restoreLibrary(prefs, current, key)
+                    transport?.waitFor(Holder(current, key))
                     owner = key
                     // A profile with an account in it is in use, even if the sign-in could not be finished.
                     expose()

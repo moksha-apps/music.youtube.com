@@ -32,6 +32,9 @@ private val watchKey = Regex("[A-Za-z0-9_-]{11}")
 internal fun Track.shareLink(): String? =
     if (!pauseOnly && watchKey.matches(id)) "https://music.youtube.com/watch?v=$id" else null
 
+/** Whose songs are waiting: a browser profile and the account that was proven in it. */
+internal data class Holder(val handle: String, val owner: String)
+
 /** One song added here. The same song can be added twice, so each has a [key]. [tried] means that it had its turn and didn't play. */
 @Immutable internal class Added(val entry: Entry, val key: Int = ++count, val tried: Boolean = false) {
     private companion object { var count = 0 }
@@ -118,12 +121,25 @@ class Transport(private val context: Context, private val browser: Session,
     internal var say: (String, String, () -> Unit) -> Unit = { _, _, _ -> }
 
     /** Songs added here with Play next and Add to queue. They play before the site's own queue. */
-    internal var waiting by mutableStateOf<List<Added>>(emptyList())
-    private var waitingOwner: String? = null
+    internal var waiting: List<Added>
+        get() = if (held()) songs else emptyList()
+        set(value) { if (held()) songs = value }
+    private var songs by mutableStateOf<List<Added>>(emptyList())
+    // Set before the first song comes in. The songs are neither shown nor played while anybody else, or nobody, is proven.
+    private var holder by mutableStateOf<Holder?>(null)
+    /** The profile and account proven right now. */
+    internal var proven: () -> Holder? = { null }
+    private fun held() = holder.let { it != null && it == proven() }
+
+    /** Drops songs that belong to anyone but [who]. */
+    internal fun waitFor(who: Holder) { if (holder != null && holder != who) forgetWaiting() }
     internal var playWaiting: (Entry) -> Boolean = { false }
 
-    /** Adds as many of [songs] as fit and says how many that were. The same song may wait more than once. */
-    internal fun enqueue(songs: List<Entry>, next: Boolean): Int {
+    /** Adds as many of [songs] as fit and says how many that were. The same song may wait more than once. Null while no account is proven. */
+    internal fun enqueue(songs: List<Entry>, next: Boolean): Int? {
+        val who = proven() ?: return null
+        waitFor(who)
+        holder = who
         val fit = songs.take((MOST - waiting.size).coerceAtLeast(0)).map { Added(it) }
         waiting = if (next) fit + waiting else waiting + fit
         return fit.size
@@ -151,7 +167,7 @@ class Transport(private val context: Context, private val browser: Session,
      * return only while nothing else has changed that order.
      */
     internal fun giveBack(taken: Taken): Int {
-        if (taken.batch !== batch) return 0
+        if (taken.batch !== batch || holder != null && !held()) return 0
         val now = waiting.toMutableList()
         val back = taken.gone.filter { song -> now.none { it.key == song.key } }.take((MOST - now.size).coerceAtLeast(0))
         back.forEach { song ->
@@ -172,7 +188,7 @@ class Transport(private val context: Context, private val browser: Session,
 
     internal fun playAdded(song: Added) {
         launching = null
-        if (!playWaiting(song.entry)) return
+        if (waiting.none { it === song } || !playWaiting(song.entry)) return
         // It gets one turn by itself. If something else plays instead, the queue goes on and the song waits to be pressed.
         val tried = if (song.tried) song else Added(song.entry, song.key, true).also { now -> waiting = waiting.map { if (it === song) now else it } }
         launching = tried to generation
@@ -443,7 +459,7 @@ class Transport(private val context: Context, private val browser: Session,
     }
 
     /** Drops the songs added here. Used when the listener stops the music or the account changes. */
-    internal fun forgetWaiting() { batch = Any(); launching = null; waiting = emptyList(); waitingOwner = null }
+    internal fun forgetWaiting() { batch = Any(); launching = null; songs = emptyList(); holder = null }
 
     /** [arranged] keeps an order chosen here for the same account. It holds only positions, and the queue must prove itself again. */
     fun clear(arranged: Boolean = false) {
@@ -518,8 +534,7 @@ class Transport(private val context: Context, private val browser: Session,
             endRequest()
         }
         queueOwner = expected
-        if (waitingOwner != null && waitingOwner != expected) { waiting = emptyList(); batch = Any() }
-        waitingOwner = expected
+        if (holder != null && holder?.owner != expected) forgetWaiting()
         val token = generation
         owner = expected
         watch = scope.launch {
