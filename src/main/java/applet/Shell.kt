@@ -32,6 +32,12 @@ import kotlinx.coroutines.flow.first
     var spot = 0 to 0
     /** The shelves in the order they were shown, for each part of the page. */
     val orders = HashMap<Int, List<String>>()
+
+    /** Out of sight. A mood on Home has no address, so Back finds the plain page. Its place and order would not fit there. */
+    fun left() {
+        if (place.path == "/" && last?.filters?.any { it.selected } == true) { orders.clear(); spot = 0 to 0; list.requestScrollToItem(0) }
+        last = null
+    }
 }
 
 private val named = mapOf("/charts" to "Charts", "/new_releases" to "New releases", "/podcasts" to "Podcasts", "/explore" to "Explore")
@@ -256,7 +262,7 @@ private val Unanswered = setOf("slow", "failed")
         val current = shown === screen
         // A page on its way out shows nothing of an account that is no longer proven.
         val clear = current || proven || carrying || touring && lastOwner == null
-        DisposableEffect(shown) { onDispose { if (shown !== screen) shown.last = null } }
+        DisposableEffect(shown) { onDispose { if (shown !== screen) shown.left() } }
         // Only the page that Back would close follows the finger, not the one that comes after it.
         Column(Modifier.fillMaxSize().graphicsLayer {
             val part = desk.stage.pull(Grip.PAGE, shown.place.serial)
