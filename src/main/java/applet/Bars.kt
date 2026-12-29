@@ -105,7 +105,10 @@ internal enum class Tab(val title: String, val path: String, val symbol: Symbol)
             if (detail.isNotBlank()) Label(detail, 12.5f, color = Haze, lines = 1)
         }
         if (casting) Tool(Symbol.Cast, "Play on another device", tint = Cream, press = cast)
-        if (track == null || checking) Tool(Symbol.Close, "Stop", tint = Cream, press = stop)
+        if (track == null || checking) {
+            PlayPause(true, Cream, 22) { press("pause") }
+            Tool(Symbol.Close, "Stop", tint = Cream, press = stop)
+        }
         else if (track.mode == "resting") {
             PlayPause(false, Cream, 22) { press("play") }
             Tool(Symbol.Close, "Remove this song", tint = Cream, press = stop)

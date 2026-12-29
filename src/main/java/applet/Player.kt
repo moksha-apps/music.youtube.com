@@ -332,6 +332,9 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
             Mark(Symbol.Site, Cream, 18)
             Label("Visit advertiser", size = 15, color = Cream, weight = FontWeight.Bold)
         }
+        // An ad can be paused here. Only the site's own player can go on with it.
+        if (track.playing) PlayPause(true, Cream, 24) { deck.send("pause") }
+        else Action("Go on in the player", height = 46.dp, action = deck::visit)
         if (can || !promo?.countdown.isNullOrBlank()) Box(Modifier.clip(Square).background(if (can) Peach else Cream.copy(.85f)).clickable(enabled = can, role = Role.Button) { deck.send("skipAd") }
             .heightIn(min = 46.dp).padding(horizontal = 20.dp), Alignment.Center) {
             val wait = promo.countdown.filter { it.isDigit() }
@@ -380,10 +383,10 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     val usable = track == null || playing || !track.pauseOnly
     Box(Modifier.size(72.dp).graphicsLayer { alpha = if (usable) 1f else .5f }.clip(Square).background(Peach)
         .clickable(source, LocalIndication.current, usable, role = Role.Button) {
-            if (track == null) deck.stop() else { val go = if (guess) "pause" else "play"; guess = !guess; deck.send(go) }
-        }.semantics { contentDescription = if (track == null) "Stop" else if (guess) "Pause" else "Play" }, Alignment.Center) {
+            if (track == null) deck.send("pause") else { val go = if (guess) "pause" else "play"; guess = !guess; deck.send(go) }
+        }.semantics { contentDescription = if (track == null || guess) "Pause" else "Play" }, Alignment.Center) {
         when {
-            track == null -> Mark(Symbol.Close, Plate, 30)
+            track == null -> PlayPauseMark(true, Plate, 32)
             track.buffering && guess -> Spinner(Plate)
             else -> PlayPauseMark(guess, Plate, 32)
         }

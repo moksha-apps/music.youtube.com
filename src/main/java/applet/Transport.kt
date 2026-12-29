@@ -6,6 +6,7 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.compose.runtime.*
 import computer.nirvana.moksha.client.ClientFailure
 import computer.nirvana.moksha.contracts.Bounds
@@ -140,6 +141,8 @@ class Transport(private val context: Context, private val browser: Session,
         gap = null
         stopped = true
         pauses++
+        // Nothing is about to play any more, so Android's own controls say the same.
+        if (track == null) media?.let { notice.clear(); it.setPlaybackState(quiet(PlaybackState.STATE_PAUSED)) }
     }
     /** Tells the listener something, with a button when the second text isn't empty. */
     internal var say: (String, String, () -> Unit) -> Unit = { _, _, _ -> }
@@ -239,20 +242,20 @@ class Transport(private val context: Context, private val browser: Session,
         return back.size + if (same) taken.site else 0
     }
 
-    // An added song that was asked for but has not been heard yet, and the player it was asked from.
-    // It stays in the list until it plays, so a failed start or another song doesn't lose it.
-    private var launching by mutableStateOf<Pair<Added, Int>?>(null)
+    // An added song that was asked for but has not been heard yet. It stays in the list until it plays, so a failed start or another
+    // song doesn't lose it. The player that was open before it is closed by then, and its rows are no longer read.
+    private var launching by mutableStateOf<Added?>(null)
 
     internal fun playAdded(song: Added) {
         launching = null
         if (waiting.none { it === song } || !playWaiting(song.entry)) return
         // It gets one turn by itself. If something else plays instead, the queue goes on and the song waits to be pressed.
         val tried = if (song.tried) song else Added(song.entry, song.key, true).also { now -> waiting = waiting.map { if (it === song) now else it } }
-        launching = tried to generation
+        launching = tried
     }
 
     /** Whether [song] was asked for and can still start. */
-    internal fun launches(song: Added) = launching?.first === song
+    internal fun launches(song: Added) = launching === song
 
     private fun takeWaiting(): Boolean {
         playAdded(waiting.firstOrNull { !it.tried } ?: return false)
@@ -261,8 +264,8 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** Takes an added song off the list once that very song plays in the player that was opened for it. */
     private fun heard(live: Track) {
-        val (song, since) = launching ?: return
-        if (!live.playing || live.pauseOnly || generation == since || live.id != song.entry.path.substringAfter("v=", "").substringBefore('&')) return
+        val song = launching ?: return
+        if (!live.playing || live.pauseOnly || live.id != song.entry.path.substringAfter("v=", "").substringBefore('&')) return
         waiting = waiting.filter { it !== song }
         launching = null
     }
@@ -393,7 +396,10 @@ class Transport(private val context: Context, private val browser: Session,
                 if (target == null) {
                     // Something plays, and nothing shows that it is the right song.
                     if (turn.own && track?.playing == true) return@launch astray()
-                    say("That was the last song in your queue.", "Play on") { queuePlan = null; command("next") }
+                    val last = track?.id
+                    say("That was the last song in your queue.", "Play on") {
+                        if (queuePlan === plan && track?.id == last && guide?.isActive != true) { queuePlan = null; command("next") }
+                    }
                     return@launch
                 }
                 if (turn.own) within(6_000) { queue.current == target }
@@ -648,16 +654,34 @@ class Transport(private val context: Context, private val browser: Session,
         // private feed must name the same queue and supply new live controls.
         resetPlayback()
         val token = generation
-        media = MediaSession(context, "Music").apply {
-            setCallback(object : MediaSession.Callback() {
-                override fun onPause() { if (generation == token) command("pause") }
-                override fun onStop() = onPause()
-            })
-            setPlaybackState(PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
-                .setState(PlaybackState.STATE_CONNECTING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f).build())
-            isActive = true
-        }
+        val session = MediaSession(context, "Music")
+        media = session
+        // Something plays or is about to. Android offers its Pause button only in this state.
+        onlyPause(session, token, if (stopped) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING, "Getting ready")
+    }
+
+    private fun quiet(state: Int) = PlaybackState.Builder().setActions(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+        .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f).build()
+
+    /** Gives Android a session that names nothing and can only pause, also while the next song is still on its way. */
+    private fun onlyPause(session: MediaSession, token: Int, state: Int, status: String) {
+        fun press() { if (generation == token && session === media) command("pause") }
+        session.setMetadata(null)
+        session.setCallback(object : MediaSession.Callback() {
+            override fun onPause() = press()
+            override fun onStop() = press()
+            // Many headsets have one key for Play and Pause. Nothing can be played here, so it always means Pause.
+            override fun onMediaButtonEvent(intent: Intent): Boolean {
+                @Suppress("DEPRECATION")
+                val key = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                if (key?.keyCode != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && key?.keyCode != KeyEvent.KEYCODE_HEADSETHOOK) return super.onMediaButtonEvent(intent)
+                if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) press()
+                return true
+            }
+        })
+        session.setPlaybackState(quiet(state))
+        session.isActive = true
+        if (state == PlaybackState.STATE_PLAYING) notice.show(session, MediaButtons("", status, listOf("pause"))) { press() } else notice.clear()
     }
 
     fun observe(expected: String, bound: () -> Unit) {
@@ -709,8 +733,11 @@ class Transport(private val context: Context, private val browser: Session,
                             }.orEmpty()
                             ahead = data.optInt("ahead")
                             still = if (next.pauseOnly) "" else data.optString("still")
+                            // Either step can stop this player or open the next one. Then this row says nothing about what is there now.
                             if (next != track) update(next, token)
+                            if (token != generation) return@collect
                             if (data.optBoolean("ended") && track?.id == next.id) finished(next)
+                            if (token != generation) return@collect
                             bound()
                         } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
                     }
@@ -736,8 +763,8 @@ class Transport(private val context: Context, private val browser: Session,
                 tab: String? = null, entry: JSONObject? = null, rate: Float? = null, menu: String? = null,
                 press: String? = null, onRefused: (() -> Unit)? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
-            cancelStart()
             rest()
+            cancelStart()
             return halt()
         }
         if (action == "previous") { stopGuide(); left = track?.id.orEmpty() }
@@ -797,7 +824,7 @@ class Transport(private val context: Context, private val browser: Session,
                 }
                 error = if (accepted) "" else "Use the site player for this control."
                 if (accepted) onAccepted?.invoke() else onRefused?.invoke()
-                if (action == "play" && accepted) startCheck = scope.launch {
+                if (action == "play" && accepted && token == generation) startCheck = scope.launch {
                     delay(2500)
                     val live = track
                     if (token == generation && live?.id == item.id && !live.playing && !live.ad)
@@ -850,6 +877,8 @@ class Transport(private val context: Context, private val browser: Session,
                 else if (unseen) { track = next; offer(past) }
             }
         }
+        // The song that follows may already be on its way in a new player. This row belongs to the old one.
+        if (generation != token) return
         if (handed == next.id && next.playing && next.position < next.duration - 5) handed = ""
         if (before != null && (before.id != next.id || before.pauseOnly != next.pauseOnly)) releaseMedia()
         track = next
@@ -857,27 +886,18 @@ class Transport(private val context: Context, private val browser: Session,
         followQueue()
         resume()
         if (before != null && before.buffering && !next.buffering || next.playing && before?.playing != true) wake()
+        if (generation != token) return
         val session = media ?: MediaSession(context, "Music").also { created ->
             media = created
         }
         val buttons = next.mediaButtons()
         if (buttons == null) {
             endRequest()
-            notice.clear()
-            session.setMetadata(null)
-            session.setCallback(object : MediaSession.Callback() {
-                override fun onPause() { if (generation == token) command("pause") }
-                override fun onStop() = onPause()
-            })
-            session.setPlaybackState(PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
-                .setState(when {
-                    next.failed -> PlaybackState.STATE_ERROR
-                    next.playing -> PlaybackState.STATE_PLAYING
-                    else -> PlaybackState.STATE_PAUSED
-                },
-                    PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f).build())
-            session.isActive = true
+            onlyPause(session, token, when {
+                next.failed -> PlaybackState.STATE_ERROR
+                next.playing -> PlaybackState.STATE_PLAYING
+                else -> PlaybackState.STATE_PAUSED
+            }, if (next.ad) "Advertisement" else "Getting ready")
             return
         }
         fun send(action: String, seconds: Long = 0) {
@@ -902,8 +922,8 @@ class Transport(private val context: Context, private val browser: Session,
                 override fun onPause() = send("pause")
                 override fun onStop() {
                     if (generation == token && session === media) {
-                        cancelStart()
                         rest()
+                        cancelStart()
                         interrupt()
                     }
                 }

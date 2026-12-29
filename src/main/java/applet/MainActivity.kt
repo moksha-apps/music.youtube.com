@@ -1196,9 +1196,16 @@ class MainActivity : ComponentActivity() {
         unreached = null
         wandered = false
         starting = true
-        request = scope.launch {
+        // Pause works from this moment on, also outside the app. It cancels the request below.
+        transport?.pauseOnly()
+        val since = transport?.mark
+        fun wanted() = foreground && !visiting && owner == expected && since != null && transport?.goesOn(since) == true
+        // A start that was cancelled may still be on its way out.
+        val before = request
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             var opened = false
             try {
+                before?.join()
                 stop?.join()
                 if (!session.silence("main") && siteExposed && !siteMuteConfirmed) return@launch
                 if (!playerReady) {
@@ -1207,16 +1214,14 @@ class MainActivity : ComponentActivity() {
                     session.mount("player", playerRoot, cover, palette.paper.toArgb(), SiteOptions(autoplay = true)) { problem = "Player unavailable. Try again."; stopPlayer() }
                     playerReady = true
                 }
-                if (!foreground || owner != expected || session.accountScope("main") != expected) return@launch
-                if (!foreground || visiting || owner != expected) return@launch
+                if (!wanted() || session.accountScope("main") != expected || !wanted()) return@launch
                 if (!session.place("player", PagePlace.PICTURE)) return@launch
                 if (!session.replacePage("player", destination)) return@launch
                 repeat(16) {
                     delay(500)
-                    if (!foreground || expected != owner) return@launch
+                    if (!wanted()) return@launch
                     if (session.accountScope("player") == expected && session.accountScope("main") == expected) {
-                        if (!foreground || visiting || owner != expected) return@launch
-                        if (!restorePlayerSound(session) || owner != expected) return@launch
+                        if (!wanted() || !restorePlayerSound(session) || !wanted()) return@launch
                         playing = true
                         problem = ""
                         guardPlayback()
@@ -1226,7 +1231,7 @@ class MainActivity : ComponentActivity() {
                                 it?.ad == true || it?.id == id && (it.duration > 0 || it.failed)
                             }
                         }
-                        if (!foreground || visiting || !playing || owner != expected) return@launch
+                        if (!playing || !wanted()) return@launch
                         if (ready?.failed == true) {
                             opened = true
                             return@launch
@@ -1234,7 +1239,7 @@ class MainActivity : ComponentActivity() {
                         if (ready != null && !ready.ad && !ready.playing) {
                             // The song can take seconds to appear, so both pages prove the account again. The page compares it once more.
                             if (session.accountScope("main") != expected || session.accountScope("player") != expected) return@launch
-                            if (!foreground || visiting || !playing || owner != expected) return@launch
+                            if (!playing || !wanted()) return@launch
                             val args = org.json.JSONObject().put("id", id).put("document", playerDocument).put("proof", transport?.proof.orEmpty())
                             withTimeoutOrNull(2500) {
                                 session.tell("player", "startItem", args)
@@ -1243,7 +1248,7 @@ class MainActivity : ComponentActivity() {
                         val running = withTimeoutOrNull(1800) {
                             snapshotFlow { transport?.track }.first { it?.ad == true || it?.id == id && (it.playing || it.failed) }
                         }
-                        if (!foreground || visiting || !playing || owner != expected) return@launch
+                        if (!playing || !wanted()) return@launch
                         // A slow clock is not consent to leave the app. Keep the guarded
                         // player mounted and offer the website explicitly if interaction is needed.
                         opened = if (running?.ad == true || transport?.track?.ad == true)
@@ -1254,13 +1259,18 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (_: ClientFailure) { playing = false }
             finally {
-                starting = false
-                if (!opened) {
+                // Only the latest start speaks for the player.
+                if (request === coroutineContext[Job]) starting = false
+                if (!opened && request === coroutineContext[Job]) {
                     stopPlayer()
                     if (isActive) problem = "Could not start playback. Try the site."
                 }
             }
         }
+        request = job
+        // Cancelled before it could run, it has nothing to clean up but this.
+        job.invokeOnCompletion { if (request === job) starting = false }
+        job.start()
         return true
     }
 
