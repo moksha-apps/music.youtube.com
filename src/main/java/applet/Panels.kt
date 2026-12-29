@@ -120,7 +120,7 @@ import kotlinx.coroutines.*
 }
 
 @Composable internal fun CommentsPage(view: PanelView, visit: () -> Unit, open: (String) -> Unit, copy: (String) -> Unit) {
-    var menu by remember { mutableStateOf<PanelRow?>(null) }
+    val menu = over<PanelRow>()
     if (view.rows.isEmpty()) {
         if (!view.late && !view.failed) Loading { SongBones(6, 36.dp) }
         else Missing(view, "No comments to show", "This song may not have any yet, or its owner turned them off.", Art.Hills, visit)
@@ -142,7 +142,7 @@ import kotlinx.coroutines.*
                             Label(row.count, size = 13, color = muted)
                         }
                     }
-                    Tool(Symbol.More, "Options for this comment", tint = muted) { menu = row }
+                    Tool(Symbol.More, "Options for this comment", tint = muted) { menu.value = row }
                 }
             }
         }
@@ -153,11 +153,11 @@ import kotlinx.coroutines.*
             }
         }
     }
-    Sheet(menu, { menu = null }) { row ->
+    PageSheet(menu) { row ->
         SheetTitle("Comment by ${row.detail.ifBlank { "someone" }}")
-        SheetRow("Copy text", Symbol.Copy) { menu = null; copy(row.text) }
-        if (row.path.startsWith("/")) SheetRow("View profile", Symbol.Person) { menu = null; open(row.path) }
-        SheetRow("Report on the original page", Symbol.Flag, danger = true) { menu = null; visit() }
+        SheetRow("Copy text", Symbol.Copy) { menu.value = null; copy(row.text) }
+        if (row.path.startsWith("/")) SheetRow("View profile", Symbol.Person) { menu.value = null; open(row.path) }
+        SheetRow("Report on the original page", Symbol.Flag, danger = true) { menu.value = null; visit() }
     }
 }
 

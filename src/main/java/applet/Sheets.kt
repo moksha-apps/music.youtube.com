@@ -18,6 +18,7 @@ import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.Offset
@@ -46,12 +47,34 @@ private fun <T : Any> leaving(value: T?, open: Animatable<Float, AnimationVector
     return value ?: last
 }
 
-/** True once a surface has fully arrived. Taps wait for that, and a finger that pulls it afterwards changes nothing. */
+/** Knows whether [value] itself stood on the screen in full. What stood there before it does not count, however fast one follows the other. */
+@Stable
+private class Arrival(val value: Any?) {
+    var drawn by mutableStateOf(false)
+        private set
+    /** Told from the draw step of the surface. */
+    fun draw(open: Float) { if (value != null && open >= 1f && !drawn) drawn = true }
+}
+
 @Composable
-private fun arrived(there: Boolean, open: Animatable<Float, AnimationVector1D>): Boolean {
-    var done by remember(there) { mutableStateOf(false) }
-    LaunchedEffect(there) { if (there) { snapshotFlow { open.value }.first { it >= 1f }; done = true } }
-    return there && done
+private fun arrival(value: Any?): Arrival = remember(value) { Arrival(value) }
+
+/** What a page opens over itself. It goes at once with the page and with the proof it was opened under, also while it closes. */
+@Composable
+internal fun <T : Any> over(): MutableState<T?> {
+    val value = remember(LocalProof.current) { mutableStateOf<T?>(null) }
+    if (!LocalFront.current) SideEffect { value.value = null }
+    return value
+}
+
+@Composable
+internal fun <T : Any> PageSheet(value: MutableState<T?>, content: @Composable ColumnScope.(T) -> Unit) {
+    if (LocalFront.current) key(value) { Sheet(value.value, { value.value = null }, content) }
+}
+
+@Composable
+internal fun PageQuestion(value: MutableState<Question?>) {
+    if (LocalFront.current) key(value) { Confirm(value.value, { value.value === it }) { value.value = null } }
 }
 
 @Composable
@@ -69,11 +92,12 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
     val open = remember { Animatable(0f) }
     var speed by remember { mutableFloatStateOf(0f) }
     val shown = leaving(value, open) { speed.also { speed = 0f } } ?: return
-    val ready = arrived(value != null, open)
+    val arrival = arrival(value)
     val dismiss by rememberUpdatedState { if (value != null) close() }
-    val outside by rememberUpdatedState { if (ready) dismiss() }
     Dialog({ dismiss() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
+        // Taps wait until the whole sheet was seen, and a finger that pulls it afterwards changes nothing.
+        val ready = arrival.drawn && LocalWindowInfo.current.isWindowFocused
         val scope = rememberCoroutineScope()
         var height by remember { mutableIntStateOf(0) }
         // One that is leaving goes on leaving. A finger would stop it halfway, with nothing left to close it.
@@ -107,8 +131,8 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
             }
         }
         Box(Modifier.fillMaxSize()) {
-            Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value) }
-                .pointerInput(Unit) { detectTapGestures { outside() } })
+            Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value); if (shown === value) arrival.draw(open.value) }
+                .pointerInput(ready) { if (ready) detectTapGestures { dismiss() } })
             val shape = RoundedCornerShape(topStart = SheetCorner, topEnd = SheetCorner)
             Column(Modifier.align(Alignment.BottomCenter).departing(value == null).statusBarsPadding().padding(top = 24.dp).widthIn(max = 560.dp).fillMaxWidth()
                 .onSizeChanged { height = it.height }
@@ -211,17 +235,19 @@ fun SheetNote(text: String) = Label(text, Modifier.padding(horizontal = Gutter, 
 data class Question(val title: String, val detail: String, val yes: String, val no: String = "Cancel",
                     val danger: Boolean = false, val refuse: () -> Unit = {}, val plain: Boolean = false, val answer: () -> Unit)
 
+/** Asks one question after the other. An answer counts only for the one that is [asked] right now, once that one was seen in full. */
 @Composable
-fun Confirm(question: Question?, close: () -> Unit) {
+internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true }, close: () -> Unit) {
     val open = remember { Animatable(0f) }
     val shown = leaving(question, open) ?: return
-    val ready = arrived(question != null, open)
-    fun decline() { if (question != null) { close(); shown.refuse() } }
-    val outside by rememberUpdatedState { if (ready) decline() }
-    Dialog(::decline, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val arrival = arrival(question)
+    fun settle(answer: () -> Unit) { if (question != null && arrival.drawn && asked(question)) { close(); answer() } }
+    val decline by rememberUpdatedState { settle(shown.refuse) }
+    Dialog({ decline() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
-        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value) }
-            .pointerInput(Unit) { detectTapGestures { outside() } }.safeDrawingPadding().padding(24.dp), Alignment.Center) {
+        val ready = arrival.drawn && LocalWindowInfo.current.isWindowFocused
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value); if (shown === question) arrival.draw(open.value) }
+            .pointerInput(ready) { if (ready) detectTapGestures { decline() } }.safeDrawingPadding().padding(24.dp), Alignment.Center) {
             Column(Modifier.departing(!ready).widthIn(max = 360.dp).fillMaxWidth()
                 .graphicsLayer { val k = .96f + .04f * open.value; scaleX = k; scaleY = k; alpha = open.value }
                 .clip(Square).background(card).border(1.dp, line, Square).pointerInput(Unit) { detectTapGestures { } }
@@ -231,9 +257,7 @@ fun Confirm(question: Question?, close: () -> Unit) {
                 FlowRow(Modifier.fillMaxWidth().padding(top = 18.dp), Arrangement.spacedBy(8.dp, Alignment.End),
                     itemVerticalAlignment = Alignment.CenterVertically) {
                     if (shown.no.isNotEmpty()) Action(shown.no, tone = Tone.PLAIN, height = 44.dp) { decline() }
-                    Action(shown.yes, tone = if (shown.danger) Tone.DANGER else Tone.MAIN, height = 44.dp) {
-                        if (question != null) { close(); shown.answer() }
-                    }
+                    Action(shown.yes, tone = if (shown.danger) Tone.DANGER else Tone.MAIN, height = 44.dp) { settle(shown.answer) }
                 }
             }
         }

@@ -20,12 +20,21 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         private set
     var sheet: Local?
         get() = open
-        set(value) { if (value !== open) detach()?.close(); open = value }
-    fun show(sheet: Local, operation: Operation) { val old = detach(); open = sheet; work = operation; if (old !== operation) old?.close() }
+        set(value) { if (value !== open) detach()?.close(); if (value != null) risen = value; open = value }
+    fun show(sheet: Local, operation: Operation) { val old = detach(); risen = sheet; open = sheet; work = operation; if (old !== operation) old?.close() }
     /** Takes the operation out of the sheet without ending it. */
     fun detach(): Operation? = work.also { work = null }
     val pages: SnapshotStateList<Local> = mutableStateListOf()
-    var question by mutableStateOf<Question?>(null)
+    private var asked by mutableStateOf<Question?>(null)
+    var question: Question?
+        get() = asked
+        set(value) { if (value != null) spoken = value; asked = value }
+    /** The last question and the last sheet. Either can still fade out after it was closed. */
+    private var spoken: Question? = null
+    private var risen: Local? = null
+    /** Counts sheets taken away with the account they showed something of. */
+    var shut by mutableIntStateOf(0)
+        private set
     /** Counts questions taken away with the account they named, so none of them fades out with its text. */
     var cut by mutableIntStateOf(0)
         private set
@@ -92,7 +101,11 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         playerSheet = null
         full = false
         messages.discardPlayer()
+        losses++
     }
+    /** Counts the times the player's own account was lost, like [proofs] does for the pages. */
+    var losses by mutableIntStateOf(0)
+        private set
     /** Counts the times the site's picture was covered. It comes back only when the player is drawn again after that. */
     var covers by mutableIntStateOf(0)
     /** Counts the times the player's sheets were taken away, so none of them slides out with its content. */
@@ -115,10 +128,12 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     }
 
     fun close(private: Boolean = false) {
+        if (private && risen?.private == true) { risen = null; shut++ }
         if (!private || sheet?.private == true) sheet = null
         if (private) {
             pages.removeAll { it.private }
-            if (question != null && question?.plain != true) { question = null; cut++ }
+            // One that was answered a moment ago still fades out, and its text goes as well.
+            if (spoken?.plain == false) { spoken = null; question = null; cut++ }
             messages.discard()
         } else pages.clear()
         if (!private) { panel = null; if (lift.up) lift.shut() }

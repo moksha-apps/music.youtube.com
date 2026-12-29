@@ -93,9 +93,9 @@ internal fun Transport.queueView(): QueueView {
 
 @Composable internal fun UpNextPage(view: QueueView, deck: QueueDeck, moving: Boolean, list: LazyListState = rememberLazyListState()) {
     var picked by remember { mutableStateOf<Set<String>?>(null) }
-    var options by remember { mutableStateOf(false) }
+    val options = over<Boolean>()
     // The queue as it was when the question opened.
-    var asking by remember { mutableStateOf<QueueView?>(null) }
+    val asking = over<Question>()
     val head = view.rows.firstOrNull { it.current }
     val rest = view.rows.filter { !it.current }
     // The order under the finger. It returns to the real one as soon as that changes.
@@ -185,7 +185,7 @@ internal fun Transport.queueView(): QueueView {
                         Label(view.source.ifBlank { "Your queue" }, weight = FontWeight.Bold, lines = 1)
                     }
                     if (view.save && !mixed) Action("Save", icon = Symbol.Queue, enabled = view.ready, height = 44.dp, action = deck::save)
-                    Tool(Symbol.More, "Queue options") { options = true }
+                    Tool(Symbol.More, "Queue options") { options.value = true }
                 }
                 if (view.chips.isNotEmpty()) ChipRow(Modifier.padding(vertical = 4.dp), view.chips.indexOfFirst { it.on }) {
                     items(view.chips, { it.title }) { chip -> Chip(chip.title, chip.on) { deck.tune(chip) } }
@@ -254,15 +254,17 @@ internal fun Transport.queueView(): QueueView {
             }
         }
     }
-    Sheet(if (options) true else null, { options = false }) {
+    PageSheet(options) {
         SheetTitle("Queue")
-        if (view.save) SheetRow("Save queue as a playlist", Symbol.Queue, value = "Opens player") { options = false; deck.save() }
+        if (view.save) SheetRow("Save queue as a playlist", Symbol.Queue, value = "Opens player") { options.value = null; deck.save() }
         if (view.save && mixed) SheetNote("YouTube Music saves its own order, without the changes made here.")
-        SheetRow("Shuffle what’s next", Symbol.Shuffle, enabled = open && rest.size > 1) { options = false; deck.shuffle() }
-        SheetRow("Select songs", Symbol.Check, enabled = rest.any { it.movable }) { options = false; picked = emptySet() }
-        SheetRow("Clear queue", Symbol.Close, danger = true, enabled = open && rest.isNotEmpty()) { options = false; asking = view }
+        SheetRow("Shuffle what’s next", Symbol.Shuffle, enabled = open && rest.size > 1) { options.value = null; deck.shuffle() }
+        SheetRow("Select songs", Symbol.Check, enabled = rest.any { it.movable }) { options.value = null; picked = emptySet() }
+        SheetRow("Clear queue", Symbol.Close, danger = true, enabled = open && rest.isNotEmpty()) { options.value = null;
+            asking.value = Question("Clear the queue?", "This empties your own list. The current song keeps playing, and YouTube Music may go on with its own songs after it.", "Clear", danger = true) { deck.clear(view) }
+        }
     }
-    Confirm(asking?.let { shown -> Question("Clear the queue?", "This empties your own list. The current song keeps playing, and YouTube Music may go on with its own songs after it.", "Clear", danger = true) { deck.clear(shown) } }) { asking = null }
+    PageQuestion(asking)
 }
 
 @OptIn(ExperimentalFoundationApi::class)

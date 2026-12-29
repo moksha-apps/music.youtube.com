@@ -57,7 +57,7 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
 @Composable internal fun LibraryPage(path: String, page: Page?, trouble: String, list: LazyListState, order: String, grid: Boolean,
                                      display: (String, Boolean) -> Unit, ended: Boolean = false, face: String = "", known: Boolean = true) {
     val host = LocalHost.current
-    var sorting by remember { mutableStateOf<String?>(null) }
+    val sorting = over<String>()
     val site = page?.choosers?.firstOrNull()
     // Only the mixed list, the playlists and the songs can be put in another order. Albums are always covers, and people and shows always rows.
     val mixed = path == "/library" || path == "/library/playlists"
@@ -78,7 +78,7 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
     val lists = remember(rows, podcasts) { if (podcasts) rows.groupBy(::listIn) else emptyMap() }
     val shows = remember(rows, lists) { if (podcasts) rows.filter { row -> episodeLists.none { (id) -> lists[id].orEmpty().any { it === row } } } else rows }
     val sure = known && page != null
-    val sort: @Composable () -> Unit = { if (!sure) Unknown(112) else Chip(site?.title ?: nameOf(order, path), false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting = order } }
+    val sort: @Composable () -> Unit = { if (!sure) Unknown(112) else Chip(site?.title ?: nameOf(order, path), false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting.value = order } }
     Endless(list, page)
     Column(Modifier.fillMaxSize()) {
         TopBar("Library", face)
@@ -135,13 +135,13 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
             }
         }
     }
-    LaunchedEffect(sure) { if (!sure) sorting = null }
-    if (sure) Sheet(sorting, { sorting = null }) { now ->
+    LaunchedEffect(sure) { if (!sure) sorting.value = null }
+    if (sure) PageSheet(sorting) { now ->
         SheetTitle("Sort by")
         fun row(value: String) = nameOf(value, path)
-        ChoiceRow(row("Site order"), now == "Site order") { display("Site order", grid); sorting = null }
-        if (mixed) siteOrders.forEach { name -> ChoiceRow(name, false, "On YouTube Music") { sorting = null; host.elsewhere("Sort by “$name”?", "Your library opens on YouTube Music, with its own order button.", path) } }
-        orders.drop(1).forEach { (value, _) -> ChoiceRow(row(value), value == now) { display(value, grid); sorting = null } }
+        ChoiceRow(row("Site order"), now == "Site order") { display("Site order", grid); sorting.value = null }
+        if (mixed) siteOrders.forEach { name -> ChoiceRow(name, false, "On YouTube Music") { sorting.value = null; host.elsewhere("Sort by “$name”?", "Your library opens on YouTube Music, with its own order button.", path) } }
+        orders.drop(1).forEach { (value, _) -> ChoiceRow(row(value), value == now) { display(value, grid); sorting.value = null } }
     }
 }
 

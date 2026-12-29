@@ -115,7 +115,7 @@ private fun tabOf(path: String) = when {
             else HoldPage(why, accountList(), { pick(it.handle) }, { pick(null) }, { recreate() }, damaged, !changingProfile)
             MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
-        key(stage.cut) { Confirm(stage.question) { stage.question = null } }
+        key(stage.cut) { Confirm(stage.question, { stage.question === it }) { stage.question = null } }
         return
     }
     val session = client
@@ -202,7 +202,10 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
             }
             if (place.path == "#typing" && bottom) Spacer(Modifier.navigationBarsPadding())
         }
-        PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { stage.pull(Grip.PANEL) }, { Mini(desk, now) }, front) { name -> Panel(desk, name) }
+        PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { stage.pull(Grip.PANEL) }, { Mini(desk, now) }, front) { name ->
+            // What a panel opens over itself goes with the player's own proof and with the panel.
+            CompositionLocalProvider(LocalProof provides stage.losses, LocalFront provides (stage.lift.up && stage.panel == name)) { Panel(desk, name) }
+        }
         if (stage.lift.up) MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
 }
@@ -550,7 +553,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     var last by remember { mutableStateOf<Operation?>(null) }
     stage.work?.let { last = it }
     val playerShown = transport?.track != null
-    key(stage.gone) { Sheet(stage.sheet, shut) { sheet ->
+    key(stage.gone, stage.shut) { Sheet(stage.sheet, shut) { sheet ->
         if (sheet.private && !open || !playerShown && sheet.player) return@Sheet
         val work = last
         when (sheet) {
@@ -612,7 +615,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         // The site can take its question back, for example when playback goes on elsewhere.
         try { awaitCancellation() } finally { if (stage.question === asked) stage.question = null }
     }
-    key(stage.cut) { Confirm(stage.question) { stage.question = null } }
+    key(stage.cut) { Confirm(stage.question, { stage.question === it }) { stage.question = null } }
     // Full screen needs a song that is proven right now, like the small picture.
     val full = stage.full && desk?.now()?.video == true
     if (full) Dialog({ stage.full = false }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {

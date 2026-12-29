@@ -35,7 +35,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
 /** The Search tab: what was searched here before, and ways in without a word. */
 @Composable internal fun SearchHome(memory: CatalogMemory, list: LazyListState, face: String, shown: Boolean, type: () -> Unit, search: (String) -> Unit) {
     val host = LocalHost.current
-    var clearing by remember { mutableStateOf<Question?>(null) }
+    val clearing = over<Question>()
     Column(Modifier.fillMaxSize()) {
         TopBar("Search", face, divider = false)
         Divider()
@@ -51,7 +51,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
                     Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Eyebrow("Recent", Modifier.weight(1f))
                         TextLink("Clear") {
-                            clearing = Question("Clear recent searches here?", "This empties the list on this phone. Your search history on YouTube stays as it is.", "Clear") { memory.forget() }
+                            clearing.value = Question("Clear recent searches here?", "This empties the list on this phone. Your search history on YouTube stays as it is.", "Clear") { memory.forget() }
                         }
                     }
                 }
@@ -74,7 +74,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
             }
         }
     }
-    Confirm(clearing) { clearing = null }
+    PageQuestion(clearing)
 }
 
 @Composable private fun PhraseRow(phrase: String, icon: Symbol, modifier: Modifier, end: Symbol, label: String, also: () -> Unit, press: () -> Unit) =

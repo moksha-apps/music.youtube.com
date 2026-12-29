@@ -55,7 +55,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
     var searching by remember(path) { mutableStateOf(false) }
     var term by remember(path) { mutableStateOf("") }
     var order by remember(path) { mutableStateOf("") }
-    var choosing by remember(path) { mutableStateOf<String?>(null) }
+    val choosing = over<String>()
     var filter by remember(path) { mutableStateOf("") }
     val site = page?.choosers?.firstOrNull()
     val first = if (podcast) "Newest first" else "Manual order"
@@ -119,7 +119,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                     if (tracks.size > 1 && !album && !searching && (kind != "Auto playlist" && kind != "Mix" || site != null || heard.isNotEmpty())) item("order") {
                         FlowRow(Modifier.fillMaxWidth().padding(horizontal = Gutter), Arrangement.SpaceBetween) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Chip(site?.title ?: order.ifBlank { first }, false, after = Symbol.Down) { if (site != null) host.choose(site) else choosing = order.ifBlank { first } }
+                                Chip(site?.title ?: order.ifBlank { first }, false, after = Symbol.Down) { if (site != null) host.choose(site) else choosing.value = order.ifBlank { first } }
                                 if (heard.isNotEmpty()) Chip(heard, filter.isNotEmpty()) { filter = if (filter.isEmpty()) heard else "" }
                             }
                             if (own) TextLink("Add songs", icon = Symbol.Plus) { actions.add(page.header) }
@@ -140,12 +140,12 @@ internal fun kindOf(path: String, header: Entry? = null): String {
             }
         }
     }
-    Sheet(choosing, { choosing = null }) { now ->
+    PageSheet(choosing) { now ->
         SheetTitle(if (podcast) "Order" else "Sort songs", "This order is only for this visit.")
         // The page does not say when a song was added, so only the site can sort by it.
         for (choice in if (podcast) listOf(first, "Oldest first") else listOf(first, "Newest added first", "Oldest added first", "Title", "Artist")) {
-            if (choice.contains("added")) ChoiceRow(choice, false, "On YouTube Music") { choosing = null; host.elsewhere("Sort by “$choice”?", "This playlist opens on YouTube Music, with its own order button.", page?.header?.route?.ifBlank { null } ?: path) }
-            else ChoiceRow(choice, choice == now) { order = if (choice == first) "" else choice; choosing = null }
+            if (choice.contains("added")) ChoiceRow(choice, false, "On YouTube Music") { choosing.value = null; host.elsewhere("Sort by “$choice”?", "This playlist opens on YouTube Music, with its own order button.", page?.header?.route?.ifBlank { null } ?: path) }
+            else ChoiceRow(choice, choice == now) { order = if (choice == first) "" else choice; choosing.value = null }
         }
     }
 }
