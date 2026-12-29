@@ -759,10 +759,21 @@ function shelfPath(controls: Element | null) {
 }
 
 /** Why a loaded page gives no rows: the site says so itself, or it shows music links this reader cannot read. */
+const regional = /\bnot available in your (?:area|country|region|location)\b/i;
+const noSongs = /^No songs(?:$| (?:saved )?yet[.!]?$| (?:in|added to) your library[.!]?$)/i;
+
+// A notice keeps its title apart from the sentence below it. Read together they match nothing.
+const wordsOf = (part: any): string => (part?.simpleText ??
+  (Array.isArray(part?.runs) ? part.runs.map((run: any) => run?.text ?? '').join('') : '')).replace(/\s+/g, ' ').trim().slice(0, 300);
+function noticeOf(node: Element | undefined) {
+  const data = node && dataOf(node);
+  return {title: wordsOf(data?.text ?? data?.title), detail: wordsOf(data?.subtext?.messageSubtextRenderer?.text ?? data?.subtext)};
+}
+
 function unreadable(doc: Document): 'region' | 'changed' | '' {
   const shown = (node: Element) => node.getClientRects().length > 0 && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]');
   const messages = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer')).filter(shown);
-  if (messages.some(node => /\bnot available in your (?:area|country|region|location)\b/i.test(clean(node)))) return 'region';
+  if (messages.some(node => regional.test(clean(node)))) return 'region';
   if (messages.length || doc.readyState !== 'complete') return '';
   const links = Array.from(doc.querySelectorAll('ytmusic-browse-response a[href*="watch?"], ytmusic-browse-response a[href*="playlist?"], ytmusic-search-page a[href*="watch?"]'));
   return links.filter(node => shown(node) && clean(node)).length > 2 ? 'changed' : '';
@@ -859,21 +870,27 @@ function catalog(doc: Document) {
   if (!rows.length && !batch) {
     const marker = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer'))
       .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]'));
-    const text = clean(marker);
+    const {title: said, detail} = noticeOf(marker);
+    const text = said || clean(marker);
     const empty = location.pathname === '/search' && /^No results\b/i.test(text) ? 'No results for this search'
       : location.pathname === '/history' && /^(?:No (?:watch |listening )?history|Your history is empty)\b/i.test(text)
         ? 'Nothing in your listening history yet' : '';
     const collections = /^(?:\/library(?:\/(playlists|albums|artists|profiles|subscriptions|podcasts|podcast_channels))?)$/.exec(location.pathname);
     const label = collections?.[1]?.replace('_', ' ');
-    const libraryEmpty = label ? new RegExp('^No ' + label + '(?:$| yet[.!]?$| (?:in|added to) your library[.!]?$)', 'i').test(text)
-      : location.pathname === '/library' && /^Your library is empty[.!]?$/i.test(text);
+    // The site calls the people a listener follows by either name.
+    const names = label === 'profiles' || label === 'subscriptions' ? '(?:profiles|subscriptions)' : label;
+    const libraryEmpty = names ? new RegExp('^No ' + names + '(?:$| yet[.!]?$| (?:in|added to) your library[.!]?$)', 'i').test(text)
+      : location.pathname === '/library' && /^(?:Your library is empty|No content yet)[.!]?$/i.test(text);
     const title = empty || (libraryEmpty ? text : '');
     if (title) rows.push({key:'empty', value: {title, subtitle:'', path:'', image:'', section:'', route, documentKey}});
+    // Any other notice is an answer too. The listener reads it in the site's own words.
+    else if (said && !regional.test(clean(marker)) && !(location.pathname === '/library/songs' && noSongs.test(said)))
+      rows.push({key:'notice', value: {title: said, subtitle: detail, path:'', image:'', section:'', route, documentKey}});
   }
   if (!rows.length && !batch && location.pathname === '/library/songs') {
     const notice = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer, h2, h3'))
       .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]') &&
-        /^No songs(?:$| (?:saved )?yet[.!]?$| (?:in|added to) your library[.!]?$)/i.test(clean(node)));
+        noSongs.test(noticeOf(node).title || clean(node)));
     if (notice) rows.push({ key: 'empty-songs', value: { title: 'No songs saved yet', subtitle: '', path: '',
       image: '', section: '', route, documentKey } });
   }
@@ -912,13 +929,17 @@ function activeItem(doc: Document) {
   return null;
 }
 
+// At phone width the open player shows its own set of buttons, and those of the bar are hidden or have no size.
+// Which set counts is decided by what is visible, never by where it stands.
+const inPlayer = (...parts: string[]) =>
+  parts.flatMap(part => ['ytmusic-player-bar ' + part, 'ytmusic-player-controls ' + part]).join(', ');
 const selectors = {
-  shuffle: 'ytmusic-player-bar .shuffle button, ytmusic-player-bar .expand-shuffle button',
-  repeat: 'ytmusic-player-bar .repeat button',
-  next: 'ytmusic-player-bar .next-button button',
-  previous: 'ytmusic-player-bar .previous-button button',
-  rewind: 'ytmusic-player-bar .rewind-button button',
-  forward: 'ytmusic-player-bar .fast-forward-button button',
+  shuffle: inPlayer('.shuffle button', '.expand-shuffle button'),
+  repeat: inPlayer('.repeat button'),
+  next: inPlayer('.next-button button'),
+  previous: inPlayer('.previous-button button'),
+  rewind: inPlayer('.rewind-button button'),
+  forward: inPlayer('.fast-forward-button button'),
   audio: 'ytmusic-av-toggle button.song-button',
   video: 'ytmusic-av-toggle button.video-button',
 };
@@ -953,8 +974,8 @@ function asksToPlay(target: EventTarget | null) {
   // Without a song in its address nothing says what it would play.
   if (watch && !videoId.test(soleVideo(new URLSearchParams(link!.search)) ?? '')) return false;
   if (target.closest('ytmusic-you-there-renderer button')) return target.closest('button') === stillThere(target.ownerDocument);
-  if (target.closest('ytmusic-player-bar #play-pause-button, ytmusic-player-bar .play-pause-button, ytmusic-player-bar .next-button, ' +
-      'ytmusic-player-bar .previous-button, ytmusic-player .ytp-play-button, ytmusic-player .ytp-large-play-button')) return resting(target.ownerDocument);
+  if (target.closest(inPlayer('#play-pause-button', '.play-pause-button', '.next-button', '.previous-button') +
+      ', ytmusic-player .ytp-play-button, ytmusic-player .ytp-large-play-button')) return resting(target.ownerDocument);
   const round = target.closest<HTMLElement>('ytmusic-play-button-renderer');
   if (round) {
     // The same button pauses what already plays. It means Play only while it shows the name the site gives it for that.
@@ -975,9 +996,9 @@ const playable = (aim: any) => !!(aim?.watchEndpoint || aim?.watchPlaylistEndpoi
 function available(doc: Document) {
   const buttons = new Map<string, HTMLButtonElement>();
   for (const [name, selector] of Object.entries(selectors)) {
+    // One that stands on the page without a size cannot be seen, so it does not make the visible one ambiguous.
     const visible = Array.from(doc.querySelectorAll<HTMLButtonElement>(selector)).filter(b =>
-      b.getClientRects().length && !b.disabled && !b.closest('[hidden],[disabled],[aria-disabled=true]') &&
-      getComputedStyle(b).visibility === 'visible');
+      Array.from(b.getClientRects()).some(box => box.width !== 0 && box.height !== 0) && !b.disabled && exposed(b));
     if (visible.length === 1) buttons.set(name, visible[0]);
   }
   return buttons;
@@ -1186,13 +1207,18 @@ function bufferedAhead(media: HTMLMediaElement) {
 
 function playerRating(doc: Document, id: string) {
   const visible = (node: HTMLElement) => visibleControl(node) && !node.closest('[aria-hidden=true],[inert]');
-  const groups = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-player-bar ytmusic-like-button-renderer')).filter(visible);
+  const groups = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-player-bar ytmusic-like-button-renderer, ytmusic-player-page ytmusic-like-button-renderer'))
+    .filter(group => visible(group) && !group.closest('ytmusic-player-queue-item'));
   if (groups.length !== 1) return;
   const group = groups[0];
-  const bar = group.closest('ytmusic-player-bar');
-  if (!bar) return;
-  const links = Array.from(bar.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')).filter(visible);
-  if (!links.length || !links.every(link => matchesWatch(link.href, id))) return;
+  // The thumbs name their song themselves. Without that, the links beside them have to.
+  const named = dataOf(group)?.target?.videoId;
+  if (named !== undefined ? named !== id : !nearby(group)) return;
+  function nearby(group: Element) {
+    const bar = group.closest('ytmusic-player-bar');
+    const links = Array.from(bar?.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]') ?? []).filter(visible);
+    return links.length > 0 && links.every(link => matchesWatch(link.href, id));
+  }
   const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')).filter(visible);
   function pressed(label: RegExp) {
     const matches = buttons.filter(button => label.test((button.getAttribute('aria-label') || '').trim()));
@@ -1207,7 +1233,7 @@ function playerRating(doc: Document, id: string) {
 }
 
 function songMenu(doc: Document) {
-  return menuLauncher(doc, 'ytmusic-player-bar ytmusic-menu-renderer button',
+  return menuLauncher(doc, inPlayer('ytmusic-menu-renderer button'),
     /^(?:action menu|more actions|more options)$/i);
 }
 
@@ -1849,7 +1875,8 @@ startAgent(definePageModule({
           page.feed('catalog').publish(rows, { complete: rows.length === 0, truncated: rows[0]?.value.more === true });
           last = data;
         }
-      }, 350);
+      // The first rows are worth a quick look. After that the page is read in calmer steps.
+      }, last || lastGuest ? 350 : 120);
     };
     scheduleCatalog = schedule;
     const observer = new MutationObserver(changes => {
