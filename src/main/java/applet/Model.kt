@@ -27,12 +27,16 @@ import org.json.JSONObject
     val episode: Boolean = false, val kind: String = "", val buttons: List<HeaderButton> = emptyList(),
     val route: String = "", val document: String = "", val wide: Boolean = false, val explicit: Boolean = false,
     val more: String = "",
+    /** A song that names the opened album as its own. */
+    val track: Boolean = false,
 ) {
     /** In the opened playlist itself, not among the songs the site suggests below it. */
     val member get() = section == "In this playlist"
     val watch get() = path.startsWith("/watch?") || path.startsWith("/podcast/")
     /** What a tap plays. The first line of a shelf also carries the buttons of that shelf, and those never stand in for the line. */
-    val playable get() = path.takeIf { it.startsWith("/watch?") } ?: actions.firstOrNull { id == "detail" && it.path.startsWith("/watch?") }?.path
+    val playable get() = path.takeIf { it.startsWith("/watch?") } ?: starts.takeIf { id == "detail" }
+    /** What the site's own Play button plays. A radio, a mix or a shuffle never stands in for it. */
+    val starts get() = actions.firstOrNull { (it.title.equals("Play", true) || it.title.equals("Play all", true)) && it.path.startsWith("/watch?") }?.path
     /** An artist in the library has a page of its own, with the songs that were saved. */
     val person get() = path.startsWith("/channel/") || path.startsWith("/@") || path.startsWith("/browse/MPLAUC")
     /** The line above the saved songs that plays them in a mixed order. */
@@ -72,15 +76,16 @@ internal fun entry(id: String, row: JSONObject): Entry {
         episode != null, row.optString("kind"),
         row.optJSONArray("buttons").each { HeaderButton(it.optString("title"), it.optString("token"), it.optBoolean("on")) },
         row.optString("route"), row.optString("documentKey"), row.optBoolean("wide"), explicit,
-        row.optString("sectionPath"))
+        row.optString("sectionPath"), row.optBoolean("track"))
 }
 
 /** The rows of one page, already checked against the document and address that asked for them. */
 @Immutable class Page(val entries: List<Entry> = emptyList(), val filters: List<SiteFilter> = emptyList(),
                       val scopes: List<Link> = emptyList(), val batch: Int = 0, val more: Boolean = false,
-                      val continues: Boolean = false, val partial: Boolean = false, val choosers: List<HeaderButton> = emptyList()) {
+                      val continues: Boolean = false, val partial: Boolean = false, val choosers: List<HeaderButton> = emptyList(),
+                      /** The list of the album that this page proved to be. */ val album: String = "") {
     /** Only the site can load further rows for a guest. */
-    internal fun first() = Page(entries, filters, scopes, batch, false, false, partial, emptyList())
+    internal fun first() = Page(entries, filters, scopes, batch, false, false, partial, emptyList(), album)
     val header = entries.firstOrNull { it.id == "detail" }
     val empty = entries.firstOrNull { it.id == "empty" || it.id == "empty-songs" || it.id == "notice" }
     /** What the site says instead of rows, when this applet has no words of its own for it. */
@@ -101,7 +106,7 @@ internal fun entry(id: String, row: JSONObject): Entry {
 
     /** True when drawing [other] would change nothing. The site often publishes the same page again. */
     internal fun same(other: Page) = batch == other.batch && more == other.more && continues == other.continues && partial == other.partial &&
-        filters == other.filters && scopes == other.scopes && choosers == other.choosers && entries == other.entries
+        filters == other.filters && scopes == other.scopes && choosers == other.choosers && album == other.album && entries == other.entries
 }
 
 /** [by] says whose shelf it is, for the heading of the page behind "More". */
@@ -164,7 +169,7 @@ internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List
     return Page(earlier.filter { it.id !in known } + fresh,
         first.optJSONArray("filters").each { SiteFilter(it.optString("title"), it.optString("token"), it.optBoolean("selected")) },
         links(first.optJSONArray("scopes")), first.optInt("batch"), first.optBoolean("more"), first.optBoolean("continuation"), partial,
-        first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false, it.optBoolean("opens")) })
+        first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false, it.optBoolean("opens")) }, first.optString("album"))
 }
 
 /** A place in the applet. The hint is what the person tapped, so the next page can draw its title and cover at once. */
@@ -187,7 +192,7 @@ private val ALBUM = Regex("/browse/MPREb_[A-Za-z0-9_-]+")
 private val LIST = Regex("OLAK5uy_[A-Za-z0-9_-]+")
 
 /** Whether [path] is an album's own page, which answers with the address of a list. */
-internal fun isAlbum(path: String) = ALBUM.matches(path)
+internal fun isAlbum(path: String) = ALBUM.matches(path.substringBefore('?'))
 
 /**
  * Whether [route] is the site's own address for the page that was asked for as [wanted]. A playlist and a channel keep their ID in both, a
@@ -211,6 +216,9 @@ internal fun answers(wanted: String, route: String, album: String): Boolean {
     }
 }
 
+/** What a page publishes instead of its content. */
+private val Said = setOf("trouble", "notice", "empty", "empty-songs")
+
 /** Follows the catalogue of the current document and drops anything another page published. */
 internal class Browser(private val session: Session, val document: String, val path: String, private val guest: Boolean = false,
                        private val orders: MutableMap<Int, List<String>> = HashMap(), private val arrived: (String) -> Unit = {}) {
@@ -228,8 +236,12 @@ internal class Browser(private val session: Session, val document: String, val p
         val asked = rows.firstOrNull()?.value?.optString("asked").orEmpty()
         val kept = asked.isNotEmpty() && bound.isNotEmpty() && samePage(bound, asked)
         val album = rows.firstOrNull()?.value?.optString("album").orEmpty().takeIf { list.isEmpty() || it == list }.orEmpty()
+        // An album's page counts only while it says which list is the album, at its first address as well. What the page says without
+        // rows, such as a notice, needs no more than the address.
+        val bare = isAlbum(bound) && rows.all { it.id in Said }
+        if (isAlbum(bound) && album.isEmpty() && !bare) return emptyList()
         if (bound.isNotEmpty()) return rows.filter { row ->
-            routes.getOrPut(row.value.optString("route")) { row.value.optString("route").let { samePage(bound, it) || kept && answers(bound, it, album) } }
+            routes.getOrPut(row.value.optString("route")) { row.value.optString("route").let { samePage(bound, it) || kept && (bare || answers(bound, it, album)) } }
         }.also { if (it.isNotEmpty() && album.isNotEmpty()) list = album }
         val route = rows.map { it.value.optString("route") }.distinct().singleOrNull().orEmpty()
         // The page says which mood was pressed in it, and only on a page of moods.

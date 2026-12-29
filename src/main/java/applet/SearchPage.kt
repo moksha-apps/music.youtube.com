@@ -208,7 +208,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     val ways = entry.actions.filter { it.path.startsWith("/watch?") }.distinctBy { it.path }.let { found ->
         // Shuffle and Mix where the site offers them. Otherwise whatever plays this first.
         val mix = found.firstOrNull { it.title.contains("radio", true) || it.title.contains("mix", true) }
-        listOfNotNull(found.firstOrNull { it.title.contains("shuffle", true) } ?: found.firstOrNull { it !== mix }, mix)
+        listOfNotNull(found.firstOrNull { it.title.contains("shuffle", true) } ?: found.firstOrNull { it.path == entry.starts }, mix)
     }
     Row(Modifier.padding(horizontal = Gutter, vertical = 2.dp).fillMaxWidth().give(hold = { host.menu(entry) }) { entry.go(host) }
         .background(card).border(1.dp, edge, Square).padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 4.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {

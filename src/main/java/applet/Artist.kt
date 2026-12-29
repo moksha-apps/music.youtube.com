@@ -40,7 +40,7 @@ private fun Page.byArtist(artist: String): List<Shelf> {
                 val ways = page.header?.actions.orEmpty()
                 val shuffle = ways.firstOrNull { it.title.contains("shuffle", true) }?.path
                 val first = page.rows.firstOrNull { it.playable != null }
-                val play = ways.firstOrNull { !it.title.contains("shuffle", true) && !it.title.contains("mix", true) && !it.title.contains("radio", true) }?.path ?: first?.playable
+                val play = page.header?.starts ?: first?.playable
                 if (play != null) item("ways") {
                     Row(Modifier.fillMaxWidth().padding(Gutter, 12.dp), Arrangement.spacedBy(10.dp)) {
                         Action("Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play, first) }

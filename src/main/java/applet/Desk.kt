@@ -326,7 +326,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     private fun members(entry: Entry): List<Entry> {
         val page = browser?.page?.takeIf { it.header?.route == entry.route } ?: return emptyList()
         val songs = page.rows.filter { it.path.startsWith("/watch?") }
-        return songs.filter { it.member }.ifEmpty { if (kindOf(entry.route, page.header) in setOf("Album", "Single", "EP")) songs.filter { it.section.isEmpty() } else emptyList() }
+        return songs.filter { it.member || it.track }
     }
 
     /** What this phone adds to the site's menu. */

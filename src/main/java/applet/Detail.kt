@@ -59,7 +59,8 @@ internal fun kindOf(path: String, header: Entry? = null): String {
     var filter by remember(path) { mutableStateOf("") }
     val site = page?.choosers?.firstOrNull()
     val first = if (podcast) "Newest first" else "Manual order"
-    val tracks = remember(page) { page?.rows.orEmpty().filter { it.section != "More from YouTube Music" && (it.watch || it.section == "In this playlist") } }
+    val whole = isAlbum(path) || !page?.album.isNullOrEmpty()
+    val tracks = remember(page) { page?.rows.orEmpty().filter { if (whole) it.track else it.section != "More from YouTube Music" && (it.watch || it.section == "In this playlist") } }
     val others = remember(page, tracks) { val own = tracks.toHashSet(); page?.shelves.orEmpty().mapNotNull { shelf -> shelf.entries.filter { it !in own }.takeIf { it.isNotEmpty() }?.let { Shelf(shelf.title, it, key = shelf.key) } } }
     // A missing label says nothing, so "Unplayed" is only offered where the site marks it.
     val states = remember(tracks) { EpisodePage(tracks.filter { it.episode }.map { EpisodeEntry(it.id, it.state, it.date) }).states }
@@ -109,7 +110,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
             item("header") { if (!searching) DetailHeader(header, kind, page?.header, tracks) }
             when {
                 page == null && trouble.isNotEmpty() -> item("trouble") { Trouble(trouble, "This page") }
-                page == null || bare && !waited -> item("bones") { Loading { SongBones(8) } }
+                page == null || bare && (whole || !waited) -> item("bones") { Loading { SongBones(8) } }
                 else -> {
                     if (searching && term.isNotBlank()) item("count") {
                         Eyebrow("${shown.size} ${if (podcast) "episode" else "song"}${if (shown.size == 1) "" else "s"}", Modifier.padding(horizontal = Gutter, vertical = 10.dp))
@@ -173,7 +174,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
         }
         if (proven?.description?.isNotBlank() == true) Folded(proven.description, Modifier.padding(start = Gutter, end = Gutter, bottom = 10.dp))
         if (proven == null) return@Column
-        val play = proven.actions.firstOrNull { !it.title.contains("shuffle", true) && !it.title.contains("mix", true) }?.path ?: tracks.firstOrNull()?.playable
+        val play = proven.starts ?: tracks.firstOrNull()?.playable
         val shuffle = proven.actions.firstOrNull { it.title.contains("shuffle", true) }?.path
         val mix = proven.actions.firstOrNull { it.title.contains("mix", true) || it.title.contains("radio", true) }?.path
         if (play != null) Row(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 4.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp)) {

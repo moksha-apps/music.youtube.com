@@ -8,71 +8,131 @@ let pressed = false;
 // The mood that was pressed here, so that the page it opens can be told from any other one.
 let mood = '';
 let rewritten = '';
-function asked() {
-  const here = location.pathname + location.search;
-  if (pressed || here === opened) return;
-  rewritten ||= here;
-  return here === rewritten ? opened : undefined;
-}
+// Whether the site went on from that address, also when it came back to it later. What was known about the page ends there.
+let departed = false;
 
 // An album is asked for by its own ID and answers with the ID of a list. Only the album's page itself can say that the two
 // belong together. It does so in what the site served for this very document: its canonical address, or the answer to the
-// request for this album ID. Later parts of the page may contradict that, but they never replace it.
-const albumId = /^\/browse\/(MPREb_[A-Za-z0-9_-]+)$/.exec(opened)?.[1] ?? '';
+// request for this album ID. A page opened by the address of such a list has named it already.
+const albumPath = /^\/browse\/MPREb_[A-Za-z0-9_-]+$/;
 const albumList = /^OLAK5uy_[A-Za-z0-9_-]+$/;
+const albumId = albumPath.test(location.pathname) ? location.pathname.slice('/browse/'.length) : '';
+const wantedList = listShown();
 const named = new Set<string>();
 let served = false;
 let albumOwner = '';
-function listNamed(address: string) {
+
+// An album keeps its place when only the query behind it changes.
+const here = () => albumId && location.pathname === '/browse/' + albumId ? opened : location.pathname + location.search;
+function followAddress() {
+  const now = here();
+  if (now !== opened) rewritten ||= now;
+  if (rewritten && now !== rewritten) departed = true;
+}
+function asked() {
+  followAddress();
+  if (pressed || departed || here() === opened) return;
+  return opened;
+}
+
+// The album list that the address shows now.
+function listShown() {
+  const lists = location.pathname === '/playlist' ? new URLSearchParams(location.search).getAll('list')
+    : location.pathname.startsWith('/browse/VL') ? [location.pathname.slice('/browse/VL'.length)] : [];
+  return lists.length === 1 && albumList.test(lists[0]) ? lists[0] : '';
+}
+const showsAlbum = () => albumPath.test(location.pathname) || !!listShown();
+
+function listNamed(address: unknown) {
+  if (typeof address !== 'string') return '';
   try {
     const url = new URL(address, origin);
     const lists = url.searchParams.getAll('list');
-    return url.origin === origin && url.pathname === '/playlist' && lists.length === 1 ? lists[0] : '';
+    return url.origin === origin && url.pathname === '/playlist' && lists.length === 1 && albumList.test(lists[0]) ? lists[0] : '';
   } catch { return ''; }
 }
-function readServed(doc: Document, whole: boolean) {
-  if (!albumId || served || pressed) return;
+
+// The text between two single quotes in a script, and the place behind it.
+function quoted(text: string, from: number): [string, number] | undefined {
+  if (text[from] !== "'") return;
+  for (let end = text.indexOf("'", from + 1); end >= 0; end = text.indexOf("'", end + 1)) {
+    let slashes = 0;
+    while (text[end - 1 - slashes] === '\\') slashes++;
+    // An odd number of them makes the quote a part of the text.
+    if (slashes % 2 === 0) return [text.slice(from + 1, end), end + 1];
+  }
+}
+const escapes: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' };
+const unquoted = (text: string) => text.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([\s\S]))/g,
+  (_, short, long, other) => short || long ? String.fromCharCode(parseInt(short || long, 16)) : escapes[other] ?? other);
+
+// The page carries each answer of the site as text: the path of the request, what it asked for and what came back.
+function* answers(script: string) {
+  const start = 'initialData.push({';
+  for (let at = script.indexOf(start); at >= 0; at = script.indexOf(start, at + 1)) {
+    let place = at + start.length;
+    const part = (before: RegExp) => {
+      const gap = before.exec(script.slice(place, place + 60));
+      const found = gap && quoted(script, place + gap[0].length);
+      if (found) place = found[1];
+      return found?.[0];
+    };
+    const path = part(/^\s*path:\s*(?=')/);
+    const params = path === undefined ? undefined : part(/^\s*,\s*params:\s*JSON\.parse\(\s*(?=')/);
+    const data = params === undefined ? undefined : part(/^\s*\)\s*,\s*data:\s*(?=')/);
+    if (path !== undefined && params !== undefined && data !== undefined) yield { path: unquoted(path), params, data };
+  }
+}
+
+// Reads the names of the list once per answer. The canonical address can come later, and counts for as long as this is the page.
+function readServed(doc: Document) {
+  followAddress();
+  if (!albumId || pressed || departed) return;
   for (const link of doc.querySelectorAll<HTMLLinkElement>('link[rel=canonical]')) {
     const list = listNamed(link.href);
     if (list) named.add(list);
   }
-  if (!whole) return;
+  if (served || !doc.readyState || doc.readyState === 'loading') return;
   served = true;
-  // The page carries the site's answers as text: the request, its ID and then what came back.
-  const plain = (text: string) => text.replace(/\\+x([0-9a-f]{2})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
-    .replace(/\\+u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))).replace(/\\+\//g, '/');
-  for (const script of doc.querySelectorAll('script')) {
-    const parts = (script.textContent ?? '').split('initialData.push(');
-    for (const part of parts.slice(1)) {
-      const data = part.indexOf('data:');
-      const id = /"browseId"\s*:\s*"([^"]+)"/.exec(plain(part.slice(0, Math.min(data, 2000))))?.[1];
-      if (data < 0 || id !== albumId) continue;
-      for (let at = part.indexOf('urlCanonical'); at >= 0; at = part.indexOf('urlCanonical', at + 1)) {
-        const list = listNamed(/^urlCanonical"\s*:\s*"([^"]+)"/.exec(plain(part.slice(at, at + 600)))?.[1] ?? '');
-        if (list) named.add(list);
-      }
-    }
+  for (const script of doc.querySelectorAll('script')) for (const answer of answers(script.textContent ?? '')) {
+    try {
+      if (answer.path !== '/browse' || JSON.parse(unquoted(answer.params))?.browseId !== albumId) continue;
+      // Only what this answer says about itself. An address deeper in it can belong to another album.
+      const list = listNamed(JSON.parse(unquoted(answer.data))?.microformat?.microformatDataRenderer?.urlCanonical);
+      if (list) named.add(list);
+    } catch { /* An answer that can't be read names nothing. */ }
   }
 }
-// The album's list, as long as the address, the header and the songs all agree with what was served, for one owner.
+
+// The album's list, as long as the page never left its address and one owner saw all of it. Without it nothing here is the album.
 function albumOf(doc: Document) {
-  if (!albumId || pressed) return;
-  const owner = principal() || 'guest';
-  albumOwner ||= owner;
-  const list = new URLSearchParams(location.search).get('list') ?? '';
-  if (owner !== albumOwner || named.size !== 1 || !named.has(list) || !albumList.test(list) || listNamed(location.href) !== list) return;
+  readServed(doc);
+  const list = wantedList || (named.size === 1 ? [...named][0] : '');
+  if (!list || departed || pressed && !wantedList) return;
+  const owner = principal();
+  if (owner === null) return;
+  albumOwner ||= owner || 'guest';
+  if ((owner || 'guest') !== albumOwner || (listShown() || list) !== list || !showsAlbum()) return;
+  // A header that plays another album is another album's header. A mix has a list of its own and says nothing about this one.
   const header = pageHeader(doc);
-  const paths = header ? playbackLinks(header).map(link => link.path) : [];
-  for (const item of doc.querySelectorAll(itemSelector))
-    if (item.getClientRects().length && !item.closest('[hidden],ytmusic-player-page,ytmusic-player-queue,ytmusic-carousel-shelf-renderer,ytmusic-grid-renderer'))
-      paths.push(itemLink(item)?.href ?? '');
-  // A mix made from the album has a list of its own and says nothing about this one.
-  for (const path of paths) {
-    const other = path && new URL(path, origin).searchParams.get('list');
+  for (const link of header ? playbackLinks(header) : []) {
+    const other = new URL(link.path, origin).searchParams.get('list');
     if (other && other !== list && !other.startsWith('RD')) return;
   }
   return list;
 }
+// Whether a row is a song of that album: in a list of songs, not among covers, and with the album named in its own link.
+function albumTrack(item: Element, path: string, list: string) {
+  if (item.closest('ytmusic-carousel-shelf-renderer,ytmusic-grid-renderer') || !item.closest('ytmusic-shelf-renderer,ytmusic-playlist-shelf-renderer')) return false;
+  const url = new URL(path, origin);
+  const video = soleVideo(url.searchParams);
+  const own = ownVideo(item);
+  return url.pathname === '/watch' && !!video && url.searchParams.get('list') === list && (own === undefined || own === video);
+}
+const albumAction = ({title, path}: Credit, list: string) => {
+  const other = new URL(path, origin).searchParams.get('list');
+  return other === list || /mix|radio/i.test(title) && !!other?.startsWith('RD');
+};
 // A new watch document has no verified native playback request yet.
 let blocked = true;
 // Keep a refresh bounded even when a radio station loads dozens of entries.
@@ -269,7 +329,7 @@ type Row = {
     episode?: Episode; scopes?: Credit[]; playlistDialog?: {label: string; token: string};
     kind?: string; buttons?: Switch[]; choosers?: {title: string; token: string; opens: boolean}[]; wide?: boolean; sectionPath?: string;
     filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string; opens?: boolean;
-    credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean; asked?: string; mood?: string;
+    credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean; asked?: string; album?: string; track?: boolean; mood?: string;
     title: string; subtitle: string; path: string; image: string; section: string; route: string; documentKey: string;
   };
 };
@@ -964,8 +1024,8 @@ function noticeOf(node: Element | undefined) {
 }
 
 // [after] is how long it has to stay that way first, because rows can follow their links or their page by a moment.
-type Doubt = { kind: 'region' | 'changed' | 'notice' | 'quiet'; after: number; text?: string };
-function unreadable(doc: Document): Doubt | undefined {
+type Doubt = { kind: 'region' | 'changed' | 'notice' | 'quiet' | 'album'; after: number; text?: string };
+function unreadable(doc: Document, album: boolean): Doubt | undefined {
   const shown = (node: Element) => node.getClientRects().length > 0 && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]');
   const messages = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer')).filter(shown);
   if (messages.some(node => regional.test(clean(node)))) return { kind: 'region', after: 0 };
@@ -973,6 +1033,7 @@ function unreadable(doc: Document): Doubt | undefined {
   // The site keeps no title of its own for this notice. What it shows is still its answer.
   const text = messages.map(clean).find(Boolean);
   if (text) return { kind: 'notice', after: 1500, text };
+  if (album) return { kind: 'album', after: 8000 };
   const links = Array.from(doc.querySelectorAll('ytmusic-browse-response a[href*="watch?"], ytmusic-browse-response a[href*="playlist?"], ytmusic-search-page a[href*="watch?"]'));
   if (links.filter(node => shown(node) && clean(node)).length > 2) return { kind: 'changed', after: 8000 };
   const busy = Array.from(doc.querySelectorAll('tp-yt-paper-spinner, tp-yt-paper-spinner-lite, yt-spinner, ytmusic-continuation-item-renderer')).some(shown);
@@ -983,7 +1044,7 @@ function catalog(doc: Document) {
   const rows: Row[] = [];
   const pathname = location.pathname;
   const route = pathname + location.search;
-  const album = /^OLAK5uy_/.test(new URLSearchParams(location.search).get('list') ?? '');
+  const album = albumOf(doc);
   const numbered = pathname === '/charts' || pathname === '/explore' || pathname.startsWith('/browse/') || pathname === '/playlist';
   const scope = principal() + ':' + route;
   if (scope !== batchScope) {
@@ -1004,7 +1065,7 @@ function catalog(doc: Document) {
       menu: playlistMenu(doc)?.token, opens: proven(playlistMenu(doc)),
       description: description && visibleControl(description) ? description.innerText.trim().slice(0, 1600) : '',
       kind: headerKind(header), credits: headerCredits(header), buttons: headerSwitches(header),
-      actions: playbackLinks(header), image: image.startsWith('https://') ? image : ''}});
+      actions: playbackLinks(header).filter(link => !album || albumAction(link, album)), image: image.startsWith('https://') ? image : ''}});
   }
   const episode = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(location.pathname)?.[1];
   if (!batch && episode) {
@@ -1048,14 +1109,17 @@ function catalog(doc: Document) {
     }
     const entry = readEntry(item, title, link, skip > 0);
     if (!entry) continue;
+    const covers = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-grid-renderer');
+    const track = !!album && albumTrack(item, entry.path, album);
+    // A line on an album page that doesn't name the album is not shown as one of its songs, nor anywhere else.
+    if (album && !covers && !track) continue;
     const occurrence = seen.get(entry.key) ?? 0;
     seen.set(entry.key, occurrence + 1);
     if (skip > 0) { skip--; continue; }
     const {path, key, subtitle, image, credits} = entry;
     const shelf = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-shelf-renderer,ytmusic-grid-renderer');
     // An album keeps its songs in an ordinary shelf. It has no suggestions below them, as a playlist does.
-    const section = pathname === '/playlist' && album
-      ? item.closest('ytmusic-carousel-shelf-renderer,ytmusic-grid-renderer') ? headingOf(shelf) : ''
+    const section = track ? '' : album ? headingOf(shelf)
       : pathname === '/playlist'
       ? item.closest('ytmusic-playlist-shelf-renderer') ? 'In this playlist' : 'More from YouTube Music'
       : headingOf(shelf);
@@ -1068,7 +1132,7 @@ function catalog(doc: Document) {
     }
     const number = numbered
       ? clean(item.querySelector('.index, .rank, .track-number')) || rankOf(item) : '';
-    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, episode: entry.episode, actions, sectionPath,
+    rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, episode: entry.episode, actions, sectionPath, track: track || undefined,
       wide: /16_9$/.test(item.getAttribute?.('aspect-ratio') ?? '') || undefined, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), opens: provenMenu(item), image } });
   }
   if (!rows.length && !batch) {
@@ -1111,7 +1175,7 @@ function catalog(doc: Document) {
     if (dialog) rows[0].value.playlistDialog = {label: dialog.label, token: dialog.token};
     const more = rows.length > batchSize + fixed;
     if (more) rows.pop();
-    Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc), asked: asked(), album: albumOf(doc), mood: mood && pathname.startsWith('/moods_and_genres') ? mood : undefined});
+    Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc), asked: asked(), album, mood: mood && pathname.startsWith('/moods_and_genres') ? mood : undefined});
   }
   return rows;
 }
@@ -2175,8 +2239,8 @@ startAgent(definePageModule({
     let doubt = { about: '', since: 0 };
     const trouble = (title: string) => [{ key: 'trouble', value: { title, subtitle: '', path: '', image: '', section: '',
       route: location.pathname + location.search, documentKey, asked: asked(), album: albumOf(doc) } }];
-    const unread = () => {
-      const found = unreadable(doc);
+    const unread = (album = false) => {
+      const found = unreadable(doc, album);
       if (!found) { doubt = { about: '', since: 0 }; return []; }
       const { kind, after, text } = found;
       const about = [kind, text, location.pathname + location.search].join(' ');
@@ -2191,7 +2255,13 @@ startAgent(definePageModule({
     // A page that breaks this reader says so at once. Waiting would look as if the site were slow.
     const reading = () => {
       try {
+        if (showsAlbum() && !albumOf(doc)) return unread(true);
         const read = catalog(doc);
+        // The header alone is not the album. Its songs may still be on their way, but not for ever.
+        if (showsAlbum() && !batch && !read.some(row => row.value.track)) {
+          const found = unread(true);
+          return found.length ? found : read;
+        }
         if (read.length) doubt = { about: '', since: 0 };
         return read.length ? read : unread();
       } catch { return trouble('changed'); }
@@ -2218,10 +2288,12 @@ startAgent(definePageModule({
       }, last || lastGuest ? 350 : 120);
     };
     scheduleCatalog = schedule;
-    readServed(doc, !!doc.readyState && doc.readyState !== 'loading');
-    doc.addEventListener('DOMContentLoaded', () => { readServed(doc, true); schedule(); });
+    readServed(doc);
+    doc.addEventListener('DOMContentLoaded', () => { readServed(doc); schedule(); });
+    // The site can go to another page and come back between two looks.
+    (window as Window & { navigation?: EventTarget }).navigation?.addEventListener('currententrychange', () => { followAddress(); schedule(); });
     const observer = new MutationObserver(changes => {
-      if (!served && !named.size) readServed(doc, false);
+      followAddress();
       if (location.pathname !== '/watch') {
         // For a batch-sized mutation burst, discard the map once. Walking
         // every changed descendant costs more than reading the window again.
