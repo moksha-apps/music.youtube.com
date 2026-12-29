@@ -60,8 +60,8 @@ internal interface QueueDeck {
     fun visit() {}
 }
 
-/** Names the queue, the place and song it has reached, the order chosen here and the songs added here. */
-internal fun Transport.basis(): List<Any?> = listOf(queue.revision, queue.order, queue.page, queue.current, track?.id, queuePlan, waiting.map { it.key })
+/** Names the queue, the place and song it has reached, the lines that can be changed, the order chosen here and the songs added here. */
+internal fun Transport.basis(): List<Any?> = listOf(queue.revision, queue.order, queue.page, queue.current, track?.id, movable, queuePlan, waiting.map { it.key })
 
 /** Joins the site's page of the queue with the songs added here and any order chosen here. */
 internal fun Transport.queueView(): QueueView {
