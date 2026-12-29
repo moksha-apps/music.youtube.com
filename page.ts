@@ -838,7 +838,7 @@ function standsAt(doc: Document, path: unknown): boolean {
   // A song is named by its ID. The list that the site plays it from can follow.
   const free = want.pathname === '/watch' && !want.searchParams.has('list') ? [...incidental, 'list'] : incidental;
   // At an address of the site's own only the part that stands for the asked page is used up. Everything else has to agree there as well.
-  const agree = (used = '') => [...new Set([...want.searchParams.keys(), ...now.keys()])].every(key =>
+  const agree = (used?: string) => [...new Set([...want.searchParams.keys(), ...now.keys()])].every(key =>
     !want.searchParams.has(key) && (key === used || free.includes(key)) ||
     JSON.stringify(want.searchParams.getAll(key)) === JSON.stringify(now.getAll(key)));
   if (want.pathname === location.pathname) return agree();
