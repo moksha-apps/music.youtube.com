@@ -18,6 +18,8 @@ import computer.nirvana.moksha.sdk.*
 import java.security.SecureRandom
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
 
@@ -36,7 +38,7 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("browsers", MODE_PRIVATE) }
     /** Every change without a result yet. It belongs to the app, not to a screen. */
     private val resume by lazy { Resume(prefs) }
-    internal val ledger by lazy { Ledger(prefs, ::replace) }
+    internal val ledger by lazy { Ledger(prefs) { then, next -> change(then) { if (changingProfile) null else next() } } }
     internal var classic by mutableStateOf(false)
     private val palette get() = if (classic) Classic else Moksha
     private fun applyAppearance() {
@@ -218,7 +220,7 @@ class MainActivity : ComponentActivity() {
                             visibleSite = event.context.takeIf { event.visible }
                             soundDialog?.dismiss()
                             if (!event.visible && event.context == "player") interruptedPlayer = false
-                            if (visiting && event.context == "main") { siteExposed = true; expose() }
+                            if (visiting && event.context == "main") { siteExposed = true; scope.launch { expose() } }
                             if (visiting) {
                                 stage?.closePlayer()
                                 catalogMemory = CatalogMemory()
@@ -595,6 +597,16 @@ class MainActivity : ComponentActivity() {
         return false
     }
 
+    /** Stores one change of the accounts after the other, away from the screen. [next] is asked once its turn comes, and says with null
+     * that it no longer applies. [then] follows from a stored change before the next one begins. */
+    private suspend fun change(then: () -> Unit = {}, next: () -> Map<String, Any?>?): Boolean = withContext(NonCancellable) {
+        records.withLock {
+            val values = next() ?: return@withLock false
+            withContext(Dispatchers.IO) { replace(values) }.also { if (it) then() }
+        }
+    }
+    private val records = Mutex()
+
     /** Whether the phone's storage holds what this process reads. After a failed write that is asked again, and what was stored since
      * then counts too, so nothing newer is taken back. */
     private fun settled(): Boolean {
@@ -631,28 +643,31 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Opens the account that was chosen while none was in use. Null makes a new one. What an earlier build left is converted in the
-     * same step. */
-    internal fun pick(handle: String?): Boolean {
-        if (hold != Hold.CHOOSE && hold != Hold.NEW || changingProfile || damaged && handle !in slots) return false
-        if ((handle == null || handle in pending) && oneAtATime(handle)) return false
+     * same step. Until that is stored nothing else can be chosen. [refused] follows when it could not be. */
+    internal fun pick(handle: String?, refused: () -> Unit = {}) {
+        if (hold != Hold.CHOOSE && hold != Hold.NEW || changingProfile || damaged && handle !in slots) return refused()
+        if ((handle == null || handle in pending) && oneAtATime(handle)) return refused()
         val made = if (handle == null) addSlot() else null
         val index = slots.indexOf(handle ?: made)
-        if (index < 0) return false
-        if (!damaged && !replace(conversion + lists(selected = index))) {
-            made?.let(::dropSlot)
-            problemSaving()
-            return false
-        }
-        seat.choice = slots[index] to null
+        if (index < 0) return refused()
         changingProfile = true
-        recreate()
-        return true
+        scope.launch {
+            if (!damaged && !change { conversion + lists(selected = index) }) {
+                made?.let(::dropSlot)
+                changingProfile = false
+                problemSaving()
+                return@launch refused()
+            }
+            ensureActive()
+            seat.choice = slots[index] to null
+            recreate()
+        }
     }
 
     /** What was pressed on the first page of a new app. Its browser profile is made now, and [first] goes on once that is open. */
     internal fun begin(first: First) {
         Kept.first = first
-        if (!pick(null)) Kept.first = null
+        pick(null) { Kept.first = null }
     }
     private fun problemSaving() { stage?.messages?.show("Could not save this. Check the phone’s storage and try again.", plain = true) }
 
@@ -660,27 +675,29 @@ class MainActivity : ComponentActivity() {
 
     /** The account in use is signed in for good. Its unfinished sign-in ends in the same write, and one that belongs to another account
      * stays. If the phone can't store that, both stay as they were, and the next check of this account tries again. */
-    private fun finishSignIn() {
-        val left = pending - current
-        val ended = attempt?.handle ?: current
-        if (!damaged) {
+    private suspend fun finishSignIn() {
+        val account = current
+        fun ended() { unstored = false; pending = pending - account; attempt = null }
+        if (damaged) return ended()
+        val saved = change(::ended) {
+            val ended = attempt?.handle ?: account
             val sign = prefs.getString(Records.SIGN_IN, null)?.takeIf { it.substringBefore(',') != ended }
-            if (!replace(mapOf("pending" to left, Records.SIGN_IN to sign))) { if (!unstored) problemSaving(); unstored = true; return }
+            mapOf("pending" to pending - account, Records.SIGN_IN to sign)
         }
-        unstored = false
-        pending = left
-        attempt = null
+        if (!saved) { if (!unstored) problemSaving(); unstored = true }
     }
     /** Whether the person was told already that a finished sign-in could not be stored. */
     private var unstored = false
     /** Writes down that a person is about to use this browser profile. False when that could not be stored, and then no page is shown. */
-    private fun expose(): Boolean {
+    private suspend fun expose(): Boolean {
         Kept.used += current
         val open = unfinished?.takeIf { !it.opened } ?: return true
         val next = SignIn(open.handle, open.from, open.created, true)
-        if (!damaged && !replace(mapOf(Records.SIGN_IN to next.stored()))) return false
-        attempt = next
-        return true
+        if (damaged) { attempt = next; return true }
+        // Another change can have ended this sign-in meanwhile, written the same, or removed its account.
+        return change({ attempt = next }) {
+            if (attempt === open && open.handle !in prefs.getStringSet(Records.REMOVED, null).orEmpty()) mapOf(Records.SIGN_IN to next.stored()) else null
+        } || attempt !== open
     }
 
     /** The sign-in the phone has on record, unless it is the one for [handle]. */
@@ -745,13 +762,13 @@ class MainActivity : ComponentActivity() {
         scope.launch {
             request?.join()
             stop?.join()
-            val saved = withContext(Dispatchers.IO) {
+            val saved = records.withLock { withContext(Dispatchers.IO) {
                 val names = prefs.all.keys.filter { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") } + Ledger.names(handle)
                 // A sign-in that names this profile ends with it. Otherwise its name would outlast every other record.
                 val sign = prefs.getString(Records.SIGN_IN, null)?.takeIf { handle in it.split(',') }
                 replace((names + listOfNotNull(sign?.let { Records.SIGN_IN })).associateWith { null } +
                     lists(remaining, displayOrder - handle, pending - handle, removed + handle, remaining.indexOf(next)))
-            }
+            } }
             if (!saved) {
                 // Nothing was erased, so the account goes on where it was. Removing it again is up to the person.
                 resumeProfile()
@@ -796,15 +813,24 @@ class MainActivity : ComponentActivity() {
     internal fun accountList() = (displayOrder.filter { it in slots } + slots.filter { it !in displayOrder })
         .map { Account(it, slots.indexOf(it), slots.indexOf(it) == selected, it in pending, (places.indexOf(it).takeIf { at -> at >= 0 } ?: slots.indexOf(it)) + 1) }
 
-    /** False when the new order could not be stored. Then the old one stays. */
-    internal fun reorder(handle: String, to: Int): Boolean {
-        if (damaged || changingProfile) return false
+    /** True while a new order of the accounts is being stored. Until then no row can be moved again. */
+    internal var ordering by mutableStateOf(false)
+        private set
+
+    /** Says false to [done] when the new order could not be stored. Then the old one stays. */
+    internal fun reorder(handle: String, to: Int, done: (Boolean) -> Unit = {}) {
+        if (damaged || changingProfile || ordering) return done(false)
         val order = accountList().map { it.handle }.toMutableList()
-        if (!order.remove(handle)) return false
+        if (!order.remove(handle)) return done(false)
         order.add(to.coerceIn(0, order.size), handle)
-        if (!replace(mapOf("order" to order.joinToString(",")))) { problemSaving(); return false }
-        displayOrder = order
-        return true
+        ordering = true
+        scope.launch {
+            // An account that was added or left meanwhile keeps its own place in the list.
+            val saved = change({ displayOrder = order.filter { it in displayOrder } + (displayOrder - order.toSet()) }) { mapOf("order" to order.joinToString(",")) }
+            ordering = false
+            if (!saved) problemSaving()
+            done(saved)
+        }
     }
 
     /** Null adds an account. */
@@ -973,10 +999,11 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             // Damaged records are never written, and one of them may not even be a text.
-            val before = if (damaged) null else prefs.getString(Records.SIGN_IN, null)
-            // One that belongs to another account stays.
-            val after = sign?.stored() ?: before?.takeIf { it.substringBefore(',') != (attempt?.handle ?: current) }
-            val saved = damaged || withContext(Dispatchers.IO) { replace(lists(selected = index) + (Records.SIGN_IN to after)) }
+            val saved = damaged || change {
+                // One that belongs to another account stays. What is on record is read when this change has its turn.
+                val after = sign?.stored() ?: prefs.getString(Records.SIGN_IN, null)?.takeIf { it.substringBefore(',') != (attempt?.handle ?: current) }
+                lists(selected = index) + (Records.SIGN_IN to after)
+            }
             if (!saved) {
                 made?.let(::dropSlot)
                 resumeProfile()
@@ -1132,6 +1159,7 @@ class MainActivity : ComponentActivity() {
                     owner = key
                     // A profile with an account in it is in use, even if the sign-in could not be finished.
                     expose()
+                    ensureActive()
                     presentSpeech()
                     if (playing && playerReady) {
                         guardPlayback()
@@ -1143,6 +1171,7 @@ class MainActivity : ComponentActivity() {
                     ensureActive()
                     if (flushed && current in pending) {
                         finishSignIn()
+                        ensureActive()
                     }
                     status = if (flushed) "Signed in" else "Signed in for this session"
                     return@launch
@@ -1534,6 +1563,8 @@ class MainActivity : ComponentActivity() {
                 checkOwner()
                 return@launch
             }
+            ensureActive()
+            if (!foreground || client !== session) return@launch
             if (guestPath != null) {
                 val opened = try {
                     session.isGuest(source) && mounted && foreground && !visiting && client === session &&

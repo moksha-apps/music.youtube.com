@@ -110,7 +110,7 @@ private fun tabOf(path: String) = when {
     hold?.let { why ->
         Box(Modifier.fillMaxSize()) {
             if (why == Hold.NEW) Welcome("", !changingProfile, false, { begin(First.SIGN_IN) }, { begin(First.LISTEN) }, { }) { MokshaSettings.show(this@Dashboard) }
-            else HoldPage(why, accountList(), { pick(it.handle) }, { pick(null) }, { recreate() }, damaged)
+            else HoldPage(why, accountList(), { pick(it.handle) }, { pick(null) }, { recreate() }, damaged, !changingProfile)
             MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
         key(stage.cut) { Confirm(stage.question) { stage.question = null } }
@@ -152,7 +152,7 @@ private object Idle : Host
 private enum class Front { WELCOME, OPENING, APP }
 
 @Composable private fun MainActivity.Accounts(stage: Stage, back: () -> Unit) = AccountsPage(accountList(), back,
-    { stage.sheet = Local.AccountMenu(it.handle) }, { switchAccount(null) }, damaged) { account, to -> reorder(account.handle, to) }
+    { stage.sheet = Local.AccountMenu(it.handle) }, { switchAccount(null) }, damaged, ordering) { account, to, done -> reorder(account.handle, to, done) }
 
 /** True while something of an account may be on screen: its proof is live, or the guest looks around and there is none. */
 private val MainActivity.open get() = owner != null || touring && lastOwner == null
@@ -507,7 +507,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         }, { stage.sheet = Local.Switcher }, desk::visit, desk::local)
         is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, back, desk::bySettings)
         Local.Accounts -> Accounts(stage, back)
-        Local.Attempts -> AttemptsPage(desk.attempts, back, desk::look, desk::shelve)
+        Local.Attempts -> AttemptsPage(desk.attempts, back, desk::look, desk.shelving, desk::shelve)
         Local.Clock -> ClockPage(this, transport?.track?.let { if (transport?.sleepsAfter == true) "End of song" else transport?.sleepMinutes?.takeIf { it > 0 }?.let { "$it min left" } ?: "Off" }.orEmpty(), back,
             { stage.playerSheet = PlayerSheet.SLEEP }, ::nothing)
         Local.Help -> HelpPage(this, back, desk::visit, { stage.close(); if (mounted) reloadHome() else recreate() }, ::nothing)

@@ -6,6 +6,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /**
@@ -72,7 +74,7 @@ import androidx.compose.ui.unit.dp
  * The person can put one aside. It then stays as not confirmed: no answer here is proof, and none lets anything be sent again.
  * Only account digests, IDs, the kind of change and its direction are stored.
  */
-@Stable internal class Ledger(saved: SharedPreferences, private val store: (Map<String, Any?>) -> Boolean) {
+@Stable internal class Ledger(saved: SharedPreferences, private val change: suspend (then: () -> Unit, next: () -> Map<String, Any?>?) -> Boolean) {
     private val open = mutableStateListOf<Attempt>()
 
     init {
@@ -86,16 +88,16 @@ import androidx.compose.ui.unit.dp
     /** Those of this very account in this very browser profile, the ones put aside last. */
     fun of(handle: String, owner: String?) = open.filter { it.handle == handle && it.owner == owner }.sortedBy { it.shelved }
     /** Puts exactly this attempt aside, in one step. False when that could not be stored, and then nothing changes. */
-    fun shelve(attempt: Attempt): Boolean {
-        val at = open.indexOf(attempt)
-        if (at < 0 || attempt.shelved) return true
+    suspend fun shelve(attempt: Attempt): Boolean {
         fun lines(shelved: Boolean) = open.filter { it.handle == attempt.handle && it.shelved == shelved }.map { it.line }.toSet()
-        val live = lines(false)
-        val aside = lines(true)
-        if (!store(mapOf(PREFIX + attempt.handle to (live - attempt.line).ifEmpty { null }, SHELVED + attempt.handle to aside + attempt.line))) return false
-        open.removeAt(at)
-        if (attempt.line !in aside) open += Attempt(attempt.handle, attempt.line, true)
-        return true
+        if (attempt.shelved || attempt !in open) return true
+        return change({
+            if (attempt.line !in lines(true)) open += Attempt(attempt.handle, attempt.line, true)
+            open.remove(attempt)
+        }) {
+            if (attempt !in open) null
+            else mapOf(PREFIX + attempt.handle to (lines(false) - attempt.line).ifEmpty { null }, SHELVED + attempt.handle to lines(true) + attempt.line)
+        }
     }
     /** Takes away everything about a removed account. Its stored lines go in the same step as the rest of it. */
     fun forget(handle: String) { open.removeAll { it.handle == handle } }
@@ -110,7 +112,7 @@ import androidx.compose.ui.unit.dp
 }
 
 /** Every change of this account that has no answer. The person looks on the site, and can put one aside. */
-@Composable internal fun AttemptsPage(attempts: List<Attempt>, back: () -> Unit, look: (Attempt) -> Unit, shelve: (Attempt) -> Unit) = Column(Modifier.fillMaxSize()) {
+@Composable internal fun AttemptsPage(attempts: List<Attempt>, back: () -> Unit, look: (Attempt) -> Unit, busy: Boolean = false, shelve: (Attempt) -> Unit) = Column(Modifier.fillMaxSize()) {
     PageBar("Changes to check", back)
     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
         item("top") {
@@ -120,7 +122,7 @@ import androidx.compose.ui.unit.dp
         items(attempts, { "${it.shelved}${it.handle}${it.line}" }) { attempt ->
             Column(Modifier.animateItem()) {
                 SheetRow(attempt.title, detail = attempt.detail, value = if (attempt.shelved) "Not confirmed" else "Check", trailing = { Mark(Symbol.Site, muted, 18) }) { look(attempt) }
-                if (!attempt.shelved) Row(Modifier.padding(horizontal = Gutter)) { TextLink("Put aside") { shelve(attempt) } }
+                if (!attempt.shelved) Row(Modifier.padding(horizontal = Gutter)) { TextLink("Put aside", Modifier.semantics { if (busy) disabled() }) { if (!busy) shelve(attempt) } }
                 Divider()
             }
         }

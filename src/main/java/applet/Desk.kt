@@ -179,8 +179,17 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     /** The changes without an answer of this account in this browser profile. */
     val attempts get() = ledger.of(app.current, app.owner)
     private fun mine(attempt: Attempt) = app.owner != null && attempt.owner == app.owner && attempt.handle == app.current
+    /** True while one is being put aside. No other can be until that is stored. */
+    var shelving by mutableStateOf(false)
+        private set
     fun shelve(attempt: Attempt) {
-        if (mine(attempt) && !ledger.shelve(attempt)) said.show("Could not save that. The change stays in the list.")
+        if (!mine(attempt) || shelving) return
+        shelving = true
+        scope.launch {
+            val saved = ledger.shelve(attempt)
+            shelving = false
+            if (!saved && mine(attempt)) said.show("Could not save that. The change stays in the list.")
+        }
     }
     fun look(attempt: Attempt) {
         if (!mine(attempt)) return

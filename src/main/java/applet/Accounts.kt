@@ -29,15 +29,15 @@ internal enum class Hold { NEW, CHOOSE, UNREADABLE }
 private const val DAMAGED = "Some account records on this phone are damaged. They stay as they are. The accounts listed here still work, but none can be added, moved or removed, and a switch lasts only until the app closes."
 
 /** Stands in for the whole app until an account is chosen. Nothing was opened or changed before it. */
-@Composable internal fun HoldPage(hold: Hold, accounts: List<Account>, open: (Account) -> Unit, add: () -> Unit, retry: () -> Unit, damaged: Boolean = false) =
+@Composable internal fun HoldPage(hold: Hold, accounts: List<Account>, open: (Account) -> Unit, add: () -> Unit, retry: () -> Unit, damaged: Boolean = false, ready: Boolean = true) =
     Column(Modifier.fillMaxSize().background(paper).statusBarsPadding()) {
         if (hold == Hold.CHOOSE) LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             item("top") {
                 if (accounts.isEmpty()) SheetTitle("No account here yet", "Add one to start.")
                 else SheetTitle("Choose an account", "None is open yet, and nothing changes until you choose.")
             }
-            items(accounts, { it.handle }) { account -> AccountRow(account, account.state, { }) { open(account) } }
-            item("add") { if (damaged) SheetNote(DAMAGED) else SheetRow(if (accounts.isEmpty()) "Add an account" else "Add another account", Symbol.Plus, press = add) }
+            items(accounts, { it.handle }) { account -> AccountRow(account, account.state, { }, ready) { open(account) } }
+            item("add") { if (damaged) SheetNote(DAMAGED) else SheetRow(if (accounts.isEmpty()) "Add an account" else "Add another account", Symbol.Plus, enabled = ready, press = add) }
         }
         else Blank("Your accounts can’t be read",
             "The app can’t tell which accounts were removed, so it opens none of them. Nothing was changed or erased, and the sign-ins are still stored.\n\nRestart the phone, open the app and try again. If that doesn’t help, keep the app installed and leave its storage alone. An update may be able to read the list.", Art.Hills) {
@@ -45,8 +45,8 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
         }
     }
 
-@Composable private fun AccountRow(account: Account, detail: String, end: @Composable () -> Unit, press: () -> Unit) = Column {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = press).heightIn(min = 60.dp).padding(start = Gutter, end = 8.dp),
+@Composable private fun AccountRow(account: Account, detail: String, end: @Composable () -> Unit, enabled: Boolean = true, press: () -> Unit) = Column {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = press).heightIn(min = 60.dp).padding(start = Gutter, end = 8.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).background(fog, CircleShape).border(1.dp, line, CircleShape), Alignment.Center) {
             Label("${account.number}", size = 14, weight = FontWeight.Bold, color = if (account.current) accent else soft)
@@ -74,7 +74,7 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
 }
 
 /** Everything about the accounts on this phone, in the order the switcher lists them. */
-@Composable internal fun AccountsPage(accounts: List<Account>, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, damaged: Boolean = false, reorder: (Account, Int) -> Boolean) {
+@Composable internal fun AccountsPage(accounts: List<Account>, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, damaged: Boolean = false, busy: Boolean = false, reorder: (Account, Int, (Boolean) -> Unit) -> Unit) {
     val list = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     // The order under the finger, saved when the finger lifts.
@@ -104,7 +104,7 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
         if (account != null) landings.start(handle, offset)
         held = null
         offset = 0f
-        if (account != null && accounts.indexOf(account) != to && !reorder(account, to)) order = accounts
+        if (account != null && accounts.indexOf(account) != to) reorder(account, to) { stored -> if (!stored) order = accounts }
     }
     // The gesture was taken away before the finger lifted. That chooses nothing, so every row goes back.
     fun cancel(handle: String) {
@@ -121,6 +121,8 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
     val move by rememberUpdatedState(::drag)
     val settle by rememberUpdatedState(::drop)
     val undo by rememberUpdatedState(::cancel)
+    // While one order is being stored, no row can be moved again.
+    val still by rememberUpdatedState(busy)
     Column(Modifier.fillMaxSize()) {
         PageBar("Manage accounts", back)
         LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -132,8 +134,8 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
                 val place = if (lifted || account.handle in landings) Modifier.zIndex(1f).graphicsLayer { translationY = if (lifted) offset else landings.left(account.handle) }.background(card) else Modifier.animateItem()
                 Box(place.semantics {
                     if (!damaged) customActions = buildList {
-                        if (index > 0) add(CustomAccessibilityAction("Move up") { reorder(account, index - 1) })
-                        if (index < order.lastIndex) add(CustomAccessibilityAction("Move down") { reorder(account, index + 1) })
+                        if (index > 0) add(CustomAccessibilityAction("Move up") { !busy && true.also { reorder(account, index - 1) { } } })
+                        if (index < order.lastIndex) add(CustomAccessibilityAction("Move down") { !busy && true.also { reorder(account, index + 1) { } } })
                     }
                 }) {
                     AccountRow(account, account.state, {
@@ -141,7 +143,7 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
                             if (order.size > 1 && !damaged) Box(Modifier.pointerInput(account.handle) {
                                 detectDragGestures({
                                     // One row at a time. A second finger waits for the first.
-                                    if (held == null) { held = account.handle; offset = landings.take(account.handle); haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    if (held == null && !still) { held = account.handle; offset = landings.take(account.handle); haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                                 }, { settle(account.handle) }, { undo(account.handle) }) { change, by ->
                                     change.consume()
                                     move(account.handle, by.y)
