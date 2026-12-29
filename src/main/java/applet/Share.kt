@@ -29,7 +29,7 @@ internal fun Shared.address(timed: Boolean) =
     if (!timed || seconds <= 0) link else link + (if ('?' in link) "&t=" else "?t=") + seconds
 
 /** Copies a link, hands it to another app, or draws it. Nothing is sent from here. */
-@Composable internal fun ShareSheet(item: Shared, said: (String) -> Unit, close: () -> Unit) {
+@Composable internal fun ShareSheet(item: Shared, said: (String) -> Unit, sure: () -> Boolean, close: () -> Unit) {
     val context = LocalContext.current
     val artwork = LocalArtwork.current
     val scope = rememberCoroutineScope()
@@ -73,7 +73,10 @@ internal fun Shared.address(timed: Boolean) =
         saving = true
         scope.launch {
             val cover = artwork.picture(item.image)
-            val saved = withContext(Dispatchers.IO) { context.keep(poster(context, cover, item.title, item.detail)) }
+            val picture = withContext(Dispatchers.IO) { poster(context, cover, item.title, item.detail) }
+            // The account can be gone by now. Then nothing is written outside the app.
+            if (!sure()) return@launch
+            val saved = withContext(Dispatchers.IO) { context.keep(picture) }
             saving = false
             said(if (saved != null) "Saved to Pictures" else "Couldn’t save the picture")
             if (saved != null) close()

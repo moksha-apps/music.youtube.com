@@ -124,11 +124,10 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
         "Lyrics" -> LyricsPage(view, track, { openPlayer() }) { lines, save, done ->
             val turn = desk.turn(player = true)
             scope.launch {
-                val file = withContext(Dispatchers.IO) {
-                    val picture = lyricCard(this@Panel, lines, track.title, track.artist)
-                    if (save) keep(picture) else lend(picture)
-                }
-                // The account can be gone by the time the picture is drawn. Then nothing leaves the app.
+                val picture = withContext(Dispatchers.IO) { lyricCard(this@Panel, lines, track.title, track.artist) }
+                // The account can be gone by the time the picture is drawn. Then nothing is written or leaves the app.
+                if (!desk.still(turn)) return@launch done(false)
+                val file = withContext(Dispatchers.IO) { if (save) keep(picture) else lend(picture) }
                 if (!desk.still(turn)) return@launch done(false)
                 val gone = file != null && (save || send(file))
                 done(gone)
@@ -333,7 +332,10 @@ private fun Tab?.rank() = this?.ordinal ?: 9
                         " The Google account and its playlists stay on YouTube.", "Remove", danger = true, plain = true) { if (account.current) forgetCurrent() else forgetOther(account.handle) }
                 }
             }
-            is Local.Share -> ShareSheet(sheet.item, { stage.messages.show(it) }, shut)
+            is Local.Share -> {
+                val turn = remember(sheet, desk) { desk?.turn(sheet.player) }
+                ShareSheet(sheet.item, { stage.messages.show(it) }, { turn != null && desk?.turn(sheet.player) == turn }, shut)
+            }
             Local.HistoryOptions -> {
                 SheetTitle("Watch history")
                 SheetRow("Pause or clear history", Symbol.Pause, value = "In Settings") { desk?.local(Local.Settings) }
