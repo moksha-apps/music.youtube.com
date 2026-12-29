@@ -147,7 +147,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
 @Composable private fun MainActivity.Mini(desk: Desk, now: Now, modifier: Modifier = Modifier, found: (Rect) -> Unit = {}) =
     MiniPlayer(now.track, now.checking, now.stall.ifEmpty { now.notice }, false, { space ->
         Cover(now.track?.image.orEmpty(), space.onGloballyPositioned { found(it.boundsInRoot()) })
-    }, { desk.expand() }, { if (it == "next") desk.deck.next() else desk.deck.send(it) }, desk::cast, { stopAll() }, modifier)
+    }, { desk.expand() }, { if (it == "next") desk.deck.next() else desk.deck.send(it) }, desk::cast, { stopAll() }, modifier, now.coming)
 
 @Composable private fun MainActivity.Panel(desk: Desk, name: String) {
     val live = transport ?: return

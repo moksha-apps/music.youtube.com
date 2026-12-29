@@ -1244,6 +1244,8 @@ class MainActivity : ComponentActivity() {
         starting = true
         // Pause works from this moment on, also outside the app. It cancels the request below.
         transport?.pauseOnly()
+        // From here on it counts how long the song takes.
+        transport?.begin()
         val since = transport?.mark
         fun wanted() = foreground && !visiting && owner == expected && since != null && transport?.goesOn(since) == true
         // A start that was cancelled may still be on its way out.
@@ -1292,9 +1294,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         val running = withTimeoutOrNull(1800) {
-                            snapshotFlow { transport?.track }.first { it?.ad == true || it?.id == id && (it.playing || it.failed) }
+                            snapshotFlow { transport?.track }.first { it?.ad == true || it?.id == id && !it.ad && (it.playing || it.failed) }
                         }
                         if (!playing || !wanted()) return@launch
+                        // An ad has its own time, which the player counts from the press.
                         // Neither a slow clock nor an ad is consent to leave the app. The guarded player
                         // stays open, says what it waits for and offers the website or Stop.
                         opened = true

@@ -391,14 +391,14 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
             track != null && live.sleepAtEnd == track.id, track == null,
             // Without a song that is proven right now there is no picture either.
-            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers, stalled(live))
+            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers, stalled(live), app.starting || live?.coming == true)
     }
     /** What the music waits for, in words. Empty while nothing holds it up. */
     private fun stalled(live: Transport?): String {
         val track = live?.track
         return when (live?.stall) {
             null -> ""
-            Transport.Stall.START -> if (track == null || track.pauseOnly) "This song is taking longer than usual." else "This song is ready. Press play to start it."
+            Transport.Stall.START -> if (track == null || track.pauseOnly) "This song is taking longer than usual." else "This song is ready, but it hasn’t started."
             Transport.Stall.AD -> if (track?.playing == true) "This ad is taking longer than usual." else "An ad is waiting. It can only go on in YouTube Music’s own player."
         }
     }

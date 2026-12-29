@@ -49,6 +49,10 @@ internal const val MOST = 100
 
 /** How long ads may hold the music up before the person is asked. */
 private const val AD_LIMIT = 90_000L
+/** How long a song may take to be heard without an ad, counted from the press. */
+private const val START_LIMIT = 20_000L
+/** How long an ad, or the song after it, may stand still. */
+private const val STILL_LIMIT = 3_000L
 
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
@@ -146,36 +150,87 @@ class Transport(private val context: Context, private val browser: Session,
     internal enum class Stall { START, AD }
     internal var stall by mutableStateOf<Stall?>(null)
         private set
+
+    /**
+     * Music that was asked for, or was playing, and isn't heard yet. It begins with the press, runs on the clock through ads and rows
+     * without a name, and ends when a song plays or fails, or when the person cancels it. [from] is the song that was playing at the
+     * press, because its own rows say nothing about the next one.
+     */
+    private class Wait(val from: String) {
+        val since = SystemClock.elapsedRealtime()
+        /** An ad came first, so it may take longer. */
+        var ad = false
+        /** Since when an ad, or the song after it, only waits. */
+        var still = 0L
+    }
+    private var wait by mutableStateOf<Wait?>(null)
     private var patience: Job? = null
-    private var adSince = 0L
-    private fun forgetStall() { patience?.cancel(); patience = null; adSince = 0; stall = null }
+    /** Whether music is on its way. Every control offers Pause until then, because the site can start it at any moment. */
+    internal val coming get() = wait != null
 
-    /** The start that was asked for hasn't been confirmed. */
-    internal fun startUnsure() { if (!stopped && track?.let { it.playing || it.ad || it.failed } != true) stall = Stall.START }
-
-    /** Gives an ad a limited time, a paused one less, because nothing here can go on with it. */
-    private fun attend(next: Track, before: Track?) {
-        if (stopped) return forgetStall()
-        if (!next.ad) {
-            patience?.cancel()
-            patience = null
-            // A row without a name doesn't say that the ad is over.
-            if (next.id.isBlank()) return
-            adSince = 0
-            stall = if (stall == null || next.playing || next.failed) null else Stall.START
-            return
-        }
-        val now = SystemClock.elapsedRealtime()
-        if (adSince == 0L) adSince = now
-        if (stall == Stall.START) stall = null
-        if (patience != null && before?.ad == true && before.playing == next.playing) return
+    private fun expect(from: String = ""): Wait {
         patience?.cancel()
-        val wait = if (next.playing) (adSince + AD_LIMIT - now).coerceAtLeast(0) else 3_000
-        if (next.playing && wait > 0) stall = null
+        stall = null
+        return Wait(from).also { wait = it; watch(it); present() }
+    }
+    /** A song was pressed and its player opens. */
+    internal fun begin() { expect() }
+
+    /** Ends the wait. With [only], just that one. */
+    private fun settle(only: Wait? = null) {
+        if (only != null && only !== wait) return
+        patience?.cancel()
+        patience = null
+        stall = null
+        if (wait == null) return
+        wait = null
+        present()
+    }
+
+    /** The start that was asked for hasn't been confirmed. An ad gets its own time first. */
+    internal fun startUnsure() {
+        if (wait != null && track?.ad != true) stall = Stall.START
+    }
+
+    /** Tells the person when the time is up. Every row can change how long that is, but none begins the time again. */
+    private fun watch(turn: Wait) {
+        patience?.cancel()
         patience = scope.launch {
-            delay(wait)
-            if (!stopped && track?.ad == true) stall = Stall.AD
+            while (isActive) {
+                val until = minOf(turn.since + if (turn.ad) AD_LIMIT else START_LIMIT, if (turn.still > 0) turn.still + STILL_LIMIT else Long.MAX_VALUE)
+                val left = until - SystemClock.elapsedRealtime()
+                if (left <= 0) break
+                delay(left)
+            }
+            if (wait !== turn) return@launch
+            val live = track
+            // The song from before plays on, so nothing is held up.
+            if (live != null && live.playing && !live.pauseOnly) settle(turn)
+            else stall = if (live?.ad == true) Stall.AD else Stall.START
         }
+    }
+
+    /** Follows what holds the music up. */
+    private fun attend(next: Track, before: Track?) {
+        if (next.failed || still.isNotEmpty()) return settle()
+        val silent = next.ad || next.id.isBlank()
+        val turn = wait ?: run {
+            // Music that was playing stops for an ad, for a row without a name or for a song that doesn't start.
+            val broken = !stopped && (silent && (before?.playing == true || gap?.playing == true || next.playing) ||
+                !silent && !next.playing && before?.playing == true && before.id != next.id)
+            if (broken) expect() else return
+        }
+        if (!silent && next.playing && next.id != turn.from) return settle()
+        if (next.ad) turn.ad = true
+        val holds = turn.ad && next.id.isNotBlank() && !next.playing && !next.buffering
+        if (!holds) turn.still = 0 else if (turn.still == 0L) turn.still = SystemClock.elapsedRealtime()
+        // What was said before still holds, unless the ad goes on within its time.
+        if (stall != null) stall = when {
+            !next.ad -> Stall.START
+            next.playing && SystemClock.elapsedRealtime() < turn.since + AD_LIMIT -> null
+            else -> Stall.AD
+        }
+        if (stall == null) watch(turn)
     }
     /** The count that something starting by itself has to keep. Null while the listener wants quiet. */
     internal val mark: Int? get() = pauses.takeIf { !stopped }
@@ -186,7 +241,7 @@ class Transport(private val context: Context, private val browser: Session,
         gap = null
         stopped = true
         pauses++
-        forgetStall()
+        settle()
         // Nothing is about to play any more, so Android's own controls say the same.
         if (track == null) media?.let { notice.clear(); it.setPlaybackState(quiet(PlaybackState.STATE_PAUSED)) }
     }
@@ -331,7 +386,7 @@ class Transport(private val context: Context, private val browser: Session,
     internal fun goesOn(since: Int) = mark == since
 
     /** The person can move on in the site's own player, so a move that began here no longer counts. */
-    internal fun dropMove() { stopGuide(); gap = null }
+    internal fun dropMove() { stopGuide(); gap = null; settle() }
 
     /** The player is paused because its account could not be checked in time. Nothing starts by itself after that. */
     internal fun giveUp() = rest()
@@ -498,15 +553,18 @@ class Transport(private val context: Context, private val browser: Session,
     /** Waits for something. The time of an ad counts separately, and a move waits for ads only so long in all. */
     private suspend fun within(limit: Long, ready: () -> Boolean): Boolean {
         var left = limit
+        var last = SystemClock.elapsedRealtime()
         while (!ready()) {
             if (left <= 0) return false
             delay(80)
+            val now = SystemClock.elapsedRealtime()
             val turn = due
-            if (track?.ad != true || turn == null) left -= 80
+            if (track?.ad != true || turn == null) left -= now - last
             else {
-                turn.patience -= 80
+                turn.patience -= now - last
                 if (turn.patience <= 0) return false
             }
+            last = now
         }
         return true
     }
@@ -540,7 +598,8 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** The move can't go on. An ad says nothing about the order, so the order stays for the songs after it. */
     private fun lost() {
-        if (track?.ad == true) say("An ad is holding up your queue. Your order is kept.", "") {} else astray()
+        // A row without a name after an ad doesn't say that the ad is over.
+        if (track?.ad == true || track?.id.isNullOrBlank() && wait?.ad == true) say("An ad is holding up your queue. Your order is kept.", "") {} else astray()
     }
 
     private fun astray() {
@@ -661,6 +720,7 @@ class Transport(private val context: Context, private val browser: Session,
         }
         endRequest()
         resetPlayback()
+        settle()
         forgetGap()
         stayed = null
     }
@@ -677,7 +737,6 @@ class Transport(private val context: Context, private val browser: Session,
         track?.takeIf { !it.pauseOnly }?.let(::keep)
         generation++
         error = ""
-        forgetStall()
         guide?.cancel()
         guide = null
         aim = null
@@ -707,6 +766,7 @@ class Transport(private val context: Context, private val browser: Session,
             it.release()
         }
         media = null
+        told = null
     }
 
     fun pauseOnly() {
@@ -728,6 +788,7 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** Gives Android a session that names nothing and can only pause, also while the next song is still on its way. */
     private fun onlyPause(session: MediaSession, token: Int, state: Int, status: String) {
+        told = null
         fun press() { if (generation == token && session === media) command("pause") }
         session.setMetadata(null)
         session.setCallback(object : MediaSession.Callback() {
@@ -841,10 +902,13 @@ class Transport(private val context: Context, private val browser: Session,
         if (action == "play" && item.playing) return
         if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
         if (startsPlayback) startCheck?.cancel()
+        val turn = if (startsPlayback) expect(if (item.playing) item.id else "") else null
         // The person wants this very song, so how the one before it ended no longer matters.
         if (action == "play") gap = null
         val selection = if (action == "queuePlay") queueRequest ?: return else null
         if (selection != null && selection.token != entry?.optString("token")) return
+        // Until the page was asked, nothing can start.
+        var asked = false
         val operation = scope.launch {
             try {
                 fun current() = token == generation && currentOwner() == expected &&
@@ -876,7 +940,9 @@ class Transport(private val context: Context, private val browser: Session,
                 }
                 ensureActive()
                 if (selection != null) due?.apply { sent = true; sentAt = SystemClock.elapsedRealtime() }
+                asked = true
                 val accepted = browser.tell("player", "transport", args)
+                if (!accepted && turn != null) settle(turn)
                 // A Pause since then has cancelled this job.
                 ensureActive()
                 if (startsPlayback && accepted) stopped = false
@@ -892,12 +958,12 @@ class Transport(private val context: Context, private val browser: Session,
                 if (action == "play" && accepted && token == generation) startCheck = scope.launch {
                     delay(2500)
                     val live = track
-                    if (token == generation && live?.id == item.id && !live.playing && !live.ad)
-                        error = "Playback has not started. Open the player to continue."
+                    if (token == generation && wait === turn && live?.id == item.id && !live.playing) startUnsure()
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (token == generation) error = "Could not confirm playback." }
         }
+        if (turn != null) operation.invokeOnCompletion { if (!asked) settle(turn) }
         if (startsPlayback) starting = operation
     }
 
@@ -929,8 +995,6 @@ class Transport(private val context: Context, private val browser: Session,
         val past = gap ?: known
         if (next.id.isBlank() || next.ad) {
             if (known != null) keep(known)
-            // The timer for the end of a song pauses, so it doesn't have to wait for what comes next.
-            if (known != null && sleepAtEnd == known.id && known.over) { track = next; finished(known) }
         } else if (past?.id == next.id) {
             // A gap inside the song that already played.
             gap = null
@@ -938,17 +1002,20 @@ class Transport(private val context: Context, private val browser: Session,
             val unseen = gap != null || known == null
             // Next, Previous or a song in the queue was pressed here, so leaving it was a choice and not an end.
             val chosen = known?.id != next.id && left.isNotEmpty() && (left == past.id || left == known?.id)
-            // The site can move on before it reports the end. That counts as the end only when the song was seen to be over, and out of
-            // sight only when the next one is still at its start.
-            val ended = past.over && !(unseen && next.position > 10)
-            // The timer can't wait for certainty. Where the end may have gone by, it pauses.
-            val asleep = sleepAtEnd == past.id && (unseen || past.duration <= 0)
+            // The site can move on before it reports the end. That counts as the end only when the song was seen to be over and the next
+            // one is heard from its start. A song that only stands there proves nothing.
+            val ended = past.over && next.playing && next.position <= 10
+            // Another song plays, so the one with the timer is over, however that happened.
+            val asleep = sleepAtEnd == past.id && next.playing
             if (known?.id != next.id) left = ""
             if (chosen) gap = null
             else if (ended || asleep) { gap = null; track = next; finished(past) }
             // Something else plays, and how much time went by proves nothing.
-            else if (next.playing) { gap = null; if (unseen && past.playing) { track = next; offer(past) } }
-            else if (unseen) keep(past)
+            else if (next.playing) {
+                gap = null
+                if (past.playing && (unseen || past.duration > 0 && past.duration - past.position < 15)) { track = next; offer(past) }
+            }
+            else keep(past)
         }
         // The song that follows may already be on its way in a new player. This row belongs to the old one.
         if (generation != token) return
@@ -962,15 +1029,23 @@ class Transport(private val context: Context, private val browser: Session,
         resume()
         if (before != null && before.buffering && !next.buffering || next.playing && before?.playing != true) wake()
         if (generation != token) return
-        val session = media ?: MediaSession(context, "Music").also { created ->
-            media = created
-        }
-        val buttons = next.mediaButtons()
+        if (next.pauseOnly) endRequest()
+        present()
+    }
+
+    // The song that Android's own controls name. Null while they name nothing and can only pause.
+    private var told: Track? = null
+
+    /** Gives Android's own controls what the player shows. While music is on its way they can only pause, like those in the app. */
+    private fun present() {
+        val next = track ?: return
+        val token = generation
+        val session = media ?: MediaSession(context, "Music").also { media = it }
+        val buttons = if (coming && !next.playing) null else next.mediaButtons()
         if (buttons == null) {
-            endRequest()
             onlyPause(session, token, when {
                 next.failed -> PlaybackState.STATE_ERROR
-                next.playing -> PlaybackState.STATE_PLAYING
+                next.playing || coming -> PlaybackState.STATE_PLAYING
                 else -> PlaybackState.STATE_PAUSED
             }, if (next.ad) "Advertisement" else "Getting ready")
             return
@@ -986,8 +1061,10 @@ class Transport(private val context: Context, private val browser: Session,
                 action == "pause" || action == "play" || action in live.controls -> command(action)
             }
         }
+        val before = told
+        told = next
         if (before?.id != next.id || before.artist != next.artist || before.title != next.title ||
-            before.duration != next.duration || before.pauseOnly) {
+            before.duration != next.duration) {
             session.setMetadata(MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, next.title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, next.artist)

@@ -80,7 +80,7 @@ internal enum class Tab(val title: String, val path: String, val symbol: Symbol)
 
 /** The song in the player, resting above the tabs. */
 @Composable internal fun MiniPlayer(track: Track?, checking: Boolean, notice: String, casting: Boolean, cover: @Composable (Modifier) -> Unit,
-                                    expand: () -> Unit, press: (String) -> Unit, cast: () -> Unit, stop: () -> Unit, modifier: Modifier = Modifier) {
+                                    expand: () -> Unit, press: (String) -> Unit, cast: () -> Unit, stop: () -> Unit, modifier: Modifier = Modifier, coming: Boolean = false) {
     val far = animateFloatAsState(track?.let { if (it.duration > 0) it.position.toFloat() / it.duration else 0f }?.coerceIn(0f, 1f) ?: 0f,
         tween(500, easing = LinearEasing), label = "progress")
     val line = Peach
@@ -113,8 +113,9 @@ internal enum class Tab(val title: String, val path: String, val symbol: Symbol)
             PlayPause(false, Cream, 22) { press("play") }
             Tool(Symbol.Close, "Remove this song", tint = Cream, press = stop)
         } else {
-            val go = if (track.playing) "pause" else "play"
-            PlayPause(track.playing, Cream, 22, !track.pauseOnly || track.playing) { press(go) }
+            // Music that is on its way can be stopped, also while its row has no name or stands still.
+            val sounds = track.playing || coming && !track.failed
+            PlayPause(sounds, Cream, 22, !track.pauseOnly || sounds) { press(if (sounds) "pause" else "play") }
             if (!track.episode) Tool(Symbol.Next, "Next", tint = Cream, enabled = "next" in track.controls && !track.pauseOnly) { press("next") }
             else Tool(Symbol.Forward, "Forward 15 seconds", tint = Cream, enabled = !track.pauseOnly) { press("forward") }
         }

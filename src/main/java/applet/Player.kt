@@ -38,7 +38,12 @@ import kotlin.math.roundToInt
                               /** Grows whenever the picture was covered from outside. */
                               val covers: Int = 0,
                               /** What the music waits for. Empty while nothing holds it up. */
-                              val stall: String = "")
+                              val stall: String = "",
+                              /** Whether a song was asked for and isn't heard yet. Until then every button cancels it. */
+                              val coming: Boolean = false) {
+    /** Whether the buttons offer Pause. */
+    val sounds get() = track?.playing == true || coming && track?.failed != true
+}
 
 /** Everything the player's buttons do. */
 internal interface Deck {
@@ -332,22 +337,24 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
         }
         if (track != null && track.duration > 0 && !track.failed) Timeline(track, Modifier.padding(horizontal = 24.dp), !track.ad) { deck.seek(it) }
         else Spacer(Modifier.height(44.dp))
-        if (track?.ad == true) AdRow(track, deck)
+        if (track?.ad == true) AdRow(track, deck, now.sounds)
         // A failed song leaves by itself in a moment, so Pause has something to stop.
-        else Buttons(track, deck, now.failure != null && !now.stays && deck.mark != null)
+        else Buttons(now, deck, now.failure != null && !now.stays && deck.mark != null)
     }
 }
 
 /** Says what the music waits for and leaves the choice to the person. */
 @Composable private fun Stalled(now: Now, deck: Deck, gone: Boolean) {
     // The row of a paused ad has its own button for the player.
-    val opens = now.track?.ad != true || now.track.playing
+    val opens = now.track?.ad != true || now.sounds
+    val ready = now.track?.let { !it.pauseOnly && !it.playing } == true
     Column(Modifier.departing(gone).fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)) {
         Label(now.stall, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, 15, Cream)
         if (now.sleepAt > 0 || now.sleepAtEnd) Label("Opening the player turns your sleep timer off.", Modifier.padding(top = 2.dp), 13, Haze)
         FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(4.dp)) {
-            if (opens) TextLink("Open player", Modifier.offset(x = (-8).dp), Peach, action = deck::visit)
-            TextLink("Stop", if (opens) Modifier else Modifier.offset(x = (-8).dp), Peach, action = deck::stop)
+            if (ready) TextLink("Start it", Modifier.offset(x = (-8).dp), Peach) { deck.send("play") }
+            if (opens) TextLink("Open player", if (ready) Modifier else Modifier.offset(x = (-8).dp), Peach, action = deck::visit)
+            TextLink("Stop", if (ready || opens) Modifier else Modifier.offset(x = (-8).dp), Peach, action = deck::stop)
         }
     }
 }
@@ -371,7 +378,7 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
     }
 }
 
-@Composable private fun AdRow(track: Track, deck: Deck) {
+@Composable private fun AdRow(track: Track, deck: Deck, sounds: Boolean) {
     val promo = track.promo
     val can = !promo?.token.isNullOrEmpty()
     FlowRow(Modifier.fillMaxWidth().padding(24.dp, 14.dp, 24.dp, 16.dp).heightIn(min = 72.dp), Arrangement.SpaceBetween, Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
@@ -381,7 +388,7 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
             Label("Visit advertiser", size = 15, color = Cream, weight = FontWeight.Bold)
         }
         // An ad can be paused here. Only the site's own player can go on with it.
-        if (track.playing) PlayPause(true, Cream, 24) { deck.send("pause") }
+        if (sounds) PlayPause(true, Cream, 24) { deck.send("pause") }
         else Action("Go on in the player", tone = Tone.GOLD, action = deck::visit)
         if (can || !promo?.countdown.isNullOrBlank()) Box(Modifier.clip(Square).background(if (can) Peach else Cream.copy(.85f)).clickable(enabled = can, role = Role.Button) { deck.send("skipAd") }
             .heightIn(min = 46.dp).padding(horizontal = 20.dp), Alignment.Center) {
@@ -394,7 +401,8 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
 internal fun on(label: String) = label.lowercase() in setOf("shuffle on", "shuffle: on", "repeat all", "repeat: all", "repeat on") || one(label)
 internal fun one(label: String) = label.lowercase() in setOf("repeat one", "repeat: one")
 
-@Composable private fun Buttons(track: Track?, deck: Deck, skips: Boolean = false) {
+@Composable private fun Buttons(now: Now, deck: Deck, skips: Boolean = false) {
+    val track = now.track
     val ready = track != null && !track.pauseOnly
     fun can(action: String) = ready && action in track.controls
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -408,7 +416,7 @@ internal fun one(label: String) = label.lowercase() in setOf("repeat one", "repe
             Tool(Symbol.Shuffle, if (mixed) "Turn shuffle off" else "Shuffle", tint = if (mixed) Peach else Cream, enabled = can("shuffle")) { deck.send("shuffle") }
             Tool(Symbol.Previous, "Previous", tint = Cream, enabled = can("previous")) { deck.send("previous") }
         }
-        Big(track, deck, skips)
+        Big(now, deck, skips)
         if (track?.episode == true) {
             Tool(Symbol.Forward, "Forward 15 seconds", tint = Cream, enabled = ready) { deck.seek((track.position + 15).coerceAtMost(track.duration)) }
             Tool(Symbol.Moon, "Sleep timer", tint = Cream, enabled = ready, press = deck::sleep)
@@ -423,8 +431,9 @@ internal fun one(label: String) = label.lowercase() in setOf("repeat one", "repe
 
 internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toString() else "%.2f".format(java.util.Locale.ROOT, speed).trimEnd('0')) + "×"
 
-@Composable private fun Big(track: Track?, deck: Deck, skips: Boolean) {
-    val playing = track?.playing == true || skips
+@Composable private fun Big(now: Now, deck: Deck, skips: Boolean) {
+    val track = now.track
+    val playing = now.sounds || skips
     var guess by remember(playing, track?.id) { mutableStateOf(playing) }
     LaunchedEffect(guess) { if (guess != playing) { delay(3_000); guess = playing } }
     val source = remember { MutableInteractionSource() }
@@ -435,7 +444,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
         }.semantics { contentDescription = if (track == null || guess) "Pause" else "Play" }, Alignment.Center) {
         when {
             track == null -> PlayPauseMark(true, Plate, 32)
-            track.buffering && guess -> Spinner(Plate)
+            guess && (track.buffering || now.coming && !track.playing && now.stall.isEmpty()) -> Spinner(Plate)
             else -> PlayPauseMark(guess, Plate, 32)
         }
     }
@@ -479,7 +488,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
             if (track != null) Label(track.artist, size = 13, color = Haze, lines = 1)
         }
         if (track != null) {
-            PlayPause(track.playing, Cream, 24, !track.pauseOnly || track.playing) { deck.send(if (track.playing) "pause" else "play") }
+            PlayPause(now.sounds, Cream, 24, !track.pauseOnly || now.sounds) { deck.send(if (now.sounds) "pause" else "play") }
             if (!track.episode) Tool(Symbol.Next, "Next", tint = Cream, enabled = "next" in track.controls && !track.pauseOnly) { deck.next() }
         }
         Tool(Symbol.Down, "Back to the player", tint = Cream, press = back)
@@ -521,7 +530,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
                     Tool(Symbol.Captions, "Captions", tint = Cream, press = captions)
                     Tool(Symbol.Settings, "Quality", tint = Cream, press = quality)
                 }
-                Box(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 440.dp)) { Buttons(track, deck) }
+                Box(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 440.dp)) { Buttons(now, deck) }
                 Row(Modifier.padding(horizontal = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { if (track.duration > 0) Timeline(track, enabled = !track.ad) { deck.seek(it) } }
                     Tool(Symbol.Full, "Leave full screen", tint = Cream, press = close)
