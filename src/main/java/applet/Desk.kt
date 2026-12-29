@@ -39,12 +39,18 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             asked = value
             left?.invoke()
         }
-    /** What the open question took over from the sheet before it. It runs once when the question goes away in any way but a yes. */
+    /** What the open question took over from the sheet before it. It runs once when the question goes away without an answer that leads on. */
     private var leaving: (() -> Unit)? = null
     /** Leaves [cleanup] to the open question. */
     fun entrust(cleanup: () -> Unit) { if (asked == null) cleanup() else leaving = cleanup }
-    /** The answer is yes. What the question held belongs to that answer now. */
-    fun accept() { leaving = null; question = null }
+    /** The answer leads on. What the question held belongs to the next question it asks, and without one to where it leads. */
+    fun accept(answer: () -> Unit) {
+        val held = leaving
+        leaving = null
+        question = null
+        answer()
+        if (asked != null && leaving == null) leaving = held
+    }
     /** The last question and the last sheet. Either can still fade out after it was closed. */
     private var spoken: Question? = null
     private var risen: Local? = null
@@ -304,8 +310,6 @@ private const val FILTER = 8_000L
         if (settings === operation) settings = null
         stage.close()
         if (operation.player) app.openPlayer() else visit()
-        // The way there can ask something more. Without a yes to that one nobody goes to look, so the menu closes after all.
-        if (stage.question != null) stage.entrust(operation::close)
     }
     /** The same for a page whose address is known. */
     private fun finish(route: String) { stage.close(); app.visitPlace(route) }
@@ -433,7 +437,7 @@ private const val FILTER = 8_000L
         val shown = android.os.Build.VERSION.SDK_INT >= 34 && runCatching { android.media.MediaRouter2.getInstance(app).showSystemOutputSwitcher() }.getOrDefault(false)
         if (!shown && !app.system(android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS))) said.show("Choose the speaker in Android’s settings.")
     }
-    fun ask(title: String, detail: String, yes: String, no: String = "Cancel", danger: Boolean = false, refuse: () -> Unit = {}, answer: () -> Unit) {
+    fun ask(title: String, detail: String, yes: String, no: String = "Cancel", danger: Boolean = false, refuse: (() -> Unit)? = null, answer: () -> Unit) {
         // What leads to the site says in the same breath that the sleep timer ends there.
         val ends = yes.startsWith("Open") && app.timed
         stage.question = Question(title, if (ends) "$detail Your sleep timer turns off." else detail, yes, no, danger, refuse) { if (ends) app.warned(answer) else answer() }

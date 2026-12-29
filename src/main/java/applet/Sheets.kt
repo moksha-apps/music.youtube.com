@@ -249,17 +249,17 @@ fun SheetAction(text: String, enabled: Boolean = true, tone: Tone = Tone.MAIN, p
 @Composable
 fun SheetNote(text: String) = Label(text, Modifier.padding(horizontal = Gutter, vertical = 10.dp), 13, muted)
 
-/** A question that needs an answer before anything happens. */
+/** A question that needs an answer before anything happens. With [refuse] the other button is an answer as well, and not a way out. */
 data class Question(val title: String, val detail: String, val yes: String, val no: String = "Cancel",
-                    val danger: Boolean = false, val refuse: () -> Unit = {}, val plain: Boolean = false, val answer: () -> Unit)
+                    val danger: Boolean = false, val refuse: (() -> Unit)? = null, val plain: Boolean = false, val answer: () -> Unit)
 
 /**
  * Asks one question after the other. An answer counts only for the one that is [asked] right now, once that one was seen in full. Back and
  * a tap beside it are no answer. They only take the question away, from the first moment on and also when it was never drawn. [accept]
- * takes it away for a yes.
+ * takes it away and gives the answer.
  */
 @Composable
-internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true }, accept: (() -> Unit)? = null, close: () -> Unit) {
+internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true }, accept: ((() -> Unit) -> Unit)? = null, close: () -> Unit) {
     val open = remember { Animatable(0f) }
     val shown = leaving(question, open) ?: return
     val arrival = arrival(question)
@@ -269,7 +269,10 @@ internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true 
         BackOf(question) { dismiss() }
         val presses = apart()
         val ready = arrival.drawn && LocalWindowInfo.current.isWindowFocused
-        fun settle(leave: () -> Unit, answer: () -> Unit) { if (question != null && ready && asked(question)) { leave(); answer() } }
+        fun settle(answer: (() -> Unit)?) {
+            if (question == null || !ready || !asked(question)) return
+            if (answer == null) close() else if (accept != null) accept(answer) else { close(); answer() }
+        }
         CompositionLocalProvider(LocalPresses provides presses) { Box(Modifier.fillMaxSize().guarded(presses).drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value); if (shown === question) arrival.draw(open.value) }
             .pointerInput(question) { detectTapGestures { dismiss() } }.safeDrawingPadding().padding(24.dp), Alignment.Center) {
             Column(Modifier.departing(!ready).widthIn(max = 360.dp).fillMaxWidth()
@@ -280,8 +283,8 @@ internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true 
                 Label(shown.detail, Modifier.padding(top = 8.dp, end = 4.dp).weight(1f, false).verticalScroll(rememberScrollState()), 14, soft)
                 FlowRow(Modifier.fillMaxWidth().padding(top = 18.dp), Arrangement.spacedBy(8.dp, Alignment.End),
                     itemVerticalAlignment = Alignment.CenterVertically) {
-                    if (shown.no.isNotEmpty()) Action(shown.no, tone = Tone.PLAIN, height = 44.dp) { settle(close, shown.refuse) }
-                    Action(shown.yes, tone = if (shown.danger) Tone.DANGER else Tone.MAIN, height = 44.dp) { settle(accept ?: close, shown.answer) }
+                    if (shown.no.isNotEmpty()) Action(shown.no, tone = Tone.PLAIN, height = 44.dp) { settle(shown.refuse) }
+                    Action(shown.yes, tone = if (shown.danger) Tone.DANGER else Tone.MAIN, height = 44.dp) { settle(shown.answer) }
                 }
             }
         } }
