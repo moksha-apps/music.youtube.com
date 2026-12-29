@@ -60,7 +60,8 @@ class MainActivity : ComponentActivity() {
     private var opening: Job? = null
     internal var status by mutableStateOf("Connecting…")
     internal var mounted by mutableStateOf(false)
-    private var foreground = false
+    internal var foreground = false
+        private set
     private var visibleSite by mutableStateOf<String?>(null)
     internal val visiting get() = visibleSite != null
     private var interruptedPlayer = false
@@ -96,6 +97,8 @@ class MainActivity : ComponentActivity() {
     internal var path by mutableStateOf("/")
     /** What is on screen. [path] is the address the site itself is on, which can lag behind or serve several places. */
     internal var place by mutableStateOf(Place("/"))
+    /** Counts the arrivals. The same page has the same [place] when the person comes back to it, but it is another visit. */
+    internal var visits by mutableIntStateOf(0)
         private set
     internal val history = mutableStateListOf<Place>()
     /** Which way the last change went: 1 deeper, -1 back, 0 sideways. */
@@ -1198,6 +1201,7 @@ class MainActivity : ComponentActivity() {
         verifyPlayerReturn = false
         stopPlayer()
         way = 0
+        visits++
         place = Place("/", serial = ++serial)
         load("/")
     }
@@ -1240,6 +1244,7 @@ class MainActivity : ComponentActivity() {
         // A mood that never got an address can't be opened again. The list it was chosen from can.
         val next = if (goal.path.startsWith("#mood") && !kept) Place(MOODS, serial = ++serial) else goal
         way = direction
+        visits++
         place = next
         when (next.path) { "/" -> tab = Tab.HOME; "/explore" -> tab = Tab.EXPLORE; "#search" -> tab = Tab.SEARCH; "/library", catalogMemory.collection -> tab = Tab.LIBRARY }
         // Search has no address of its own, and a page the site is still on needs no reload.
@@ -1257,20 +1262,34 @@ class MainActivity : ComponentActivity() {
 
     internal fun tour() { if (signedOut) touring = true }
 
-    /** Presses a mood or filter on the site. A mood becomes a page of its own. */
-    internal fun choose(token: String, title: String, page: Boolean, done: (Boolean) -> Unit) {
-        val session = client ?: return
-        val expected = owner ?: return
+    /**
+     * Presses a mood or filter on the site. A mood becomes a page of its own. [on] is what a filter has to become, and the site presses
+     * nothing when it is that already. [still] says whether the person is still on the page it was chosen on. [done] hears false when the
+     * site refused, null when nobody knows, and nothing at all once the person left.
+     */
+    internal fun choose(token: String, title: String, page: Boolean, on: Boolean?, still: () -> Boolean, done: (Boolean?) -> Unit) {
+        val session = client ?: return done(null)
+        val expected = owner ?: return done(null)
         val source = document
-        if (navigation?.isActive == true) return
+        val from = path
+        if (navigation?.isActive == true) return done(null)
         navigation = scope.launch {
+            var asked = false
             val accepted = try {
-                if (session.accountScope("main") != expected || owner != expected || document != source) return@launch
-                val args = org.json.JSONObject().put("token", token).put("title", title).put("document", source)
-                session.tell("main", "mood", args)
-            } catch (_: ClientFailure) { false }
-            if (expected != lastOwner || !foreground || visiting) return@launch
-            if (accepted && page) {
+                if (session.accountScope("main") != expected || owner != expected || document != source) null
+                else {
+                    if (!still()) return@launch
+                    val args = org.json.JSONObject().put("token", token).put("title", title).put("document", source)
+                    if (on != null) args.put("on", on)
+                    asked = true
+                    session.tell("main", "mood", args)
+                }
+            } catch (_: ClientFailure) { null }
+            // The site may have opened the mood behind a page the person went back to. Then it is read again before anything is pressed there.
+            if (page && asked && accepted != false && (accepted == null || !still()) && path == from) path = "#left"
+            if (!still()) return@launch
+            if (accepted == true && page) {
+                visits++
                 history.add(place)
                 way = 1
                 path = "#mood"

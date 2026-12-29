@@ -12,7 +12,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @Immutable data class Link(val title: String, val path: String)
-@Immutable data class SiteFilter(val title: String, val token: String, val selected: Boolean)
+/** [known] is false when the site doesn't say whether it is on. That is not the same as off. */
+@Immutable data class SiteFilter(val title: String, val token: String, val selected: Boolean, val known: Boolean = true)
 /** A control the site shows in a page header, such as Subscribe. Pressing it needs the matching token. */
 @Immutable data class HeaderButton(val title: String, val token: String, val on: Boolean,
                                    /** False for a control the site does not show to be a drop-down. It is left to the person, on the site. */
@@ -174,7 +175,7 @@ internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List
     val first = items.firstOrNull()?.value ?: return Page()
     val known = fresh.mapTo(HashSet()) { it.id }
     return Page(earlier.filter { it.id !in known } + fresh,
-        first.optJSONArray("filters").each { SiteFilter(it.optString("title"), it.optString("token"), it.optBoolean("selected")) },
+        first.optJSONArray("filters").each { SiteFilter(it.optString("title"), it.optString("token"), it.optBoolean("selected"), it.optBoolean("known", true)) },
         links(first.optJSONArray("scopes")), first.optInt("batch"), first.optBoolean("more"), first.optBoolean("continuation"), partial,
         first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false, it.optBoolean("opens")) }, first.optString("album"))
 }

@@ -219,7 +219,7 @@ private val KINDS = listOf("All", "Songs", "Videos", "Artists", "Albums")
                     val all = page.filters.none { it.title.equals("All", true) }
                     ChipRow(Modifier.padding(vertical = 6.dp), page.filters.indexOf(chosen) + if (all) 1 else 0) {
                         // The site has no "All" of its own. The search as it was first opened, without a kind, is certain to show everything.
-                        if (all) item("all") { Chip("All", chosen == null) { if (chosen != null) { choose("All"); host.retry() } } }
+                        if (all) item("all") { Chip("All", chosen == null && page.filters.all { it.known }) { if (chosen != null) { choose("All"); host.retry() } } }
                         items(page.filters, { it.title }) { Chip(it.title, it.selected) { if (!it.selected) { choose(it.title); host.filter(it) } } }
                     }
                 }

@@ -177,17 +177,26 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     var site by mutableStateOf<Browser?>(null)
     var adopt: () -> Unit = {}
     private val standing get() = site != null && site === browser
-    /** Brings the site back to the page in front when it is elsewhere, and goes on with what it shows there. */
-    private fun there(then: (Page) -> Unit) {
-        if (standing) return browser?.page?.let(then) ?: Unit
-        val at = app.place.serial
+    /** One visit to the page in front, by one person. Whatever was chosen there ends with it, also when the same page comes back later. */
+    private inner class Visit {
+        private val turn = app.visits
+        private val serial = app.place.serial
+        private val who = app.owner
+        private val above = stage.pages.toList()
+        /** Also true while the account of that person is being checked again. */
+        val stands get() = turn == app.visits && serial == app.place.serial && above == stage.pages.toList() && app.foreground && !app.visiting &&
+            who != null && (app.owner ?: app.lastOwner) == who
+    }
+    /** Brings the site back to the page in front when it is elsewhere, and goes on with what it shows there, unless the [visit] ended. */
+    private fun there(visit: Visit, then: (Page) -> Unit) {
+        if (standing) return browser?.page?.let(then) ?: late()
         if (site?.page == null) app.reload(renew = false)
         scope.launch {
-            val page = withTimeoutOrNull(20_000) { snapshotFlow { if (app.place.serial != at) null to true else site?.page to false }.first { it.second || it.first != null }.first }
-            if (app.place.serial != at || page == null) return@launch
-            then(page)
+            withTimeoutOrNull(20_000) { snapshotFlow { !visit.stands || app.owner != null && site?.page != null }.first { it } }
+            if (visit.stands) site?.page?.takeIf { app.owner != null }?.let(then) ?: late()
         }
     }
+    private fun late() = said.show("YouTube Music didn’t answer. Pull down to load this page again.")
     /** Presses can only name a row the site still has. */
     private fun live(entry: Entry) = entry.menu.isNotEmpty() && entry.document == app.document && standing
     private val memory get() = app.catalogMemory
@@ -267,7 +276,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     override fun rest() {
         if (standing) return next()
         val had = browser?.page?.entries?.size ?: 0
-        there { scope.launch {
+        there(Visit()) { scope.launch {
             val page = site ?: return@launch
             // The rows on screen stay until the site has at least as many.
             while ((page.page?.entries?.size ?: 0) <= had && page.turn()) { }
@@ -279,9 +288,12 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     override fun mood(entry: Entry) {
         if (guest) return ask("Open ${entry.title} on YouTube Music?", "Sign in to browse moods here.", "Open page") { visit() }
         if (busyPage()) return
-        there { page ->
-            val now = page.rows.firstOrNull { it.path.startsWith("mood:") && it.title == entry.title && it.section == entry.section } ?: return@there refused("This mood changed. Pull down to refresh the page.")
-            app.choose(now.path.removePrefix("mood:"), now.title, true) { if (!it) refused("This mood changed. Pull down to refresh the page.") }
+        val visit = Visit()
+        there(visit) { page ->
+            val moods = page.rows.filter { it.path.startsWith("mood:") && it.title == entry.title && it.section == entry.section }
+            // The very button, while its page is still open. A name leads to another one only when nothing else has it.
+            val now = moods.firstOrNull { it.path == entry.path } ?: moods.singleOrNull() ?: return@there refused("This mood changed. Pull down to refresh the page.")
+            app.choose(now.path.removePrefix("mood:"), now.title, true, null, visit::stands) { if (it == null) late() else if (!it) refused("This mood changed. Pull down to refresh the page.") }
         }
     }
     /** Says so when the page is still on its way or follows another press. */
@@ -289,11 +301,19 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     override fun filter(filter: SiteFilter) {
         if (guest) return ask("Sign in for ${filter.title}?", "The filters work once you sign in.", "Sign in") { signIn() }
         if (busyPage()) return
+        val unsure = "YouTube Music doesn’t say whether ${filter.title} is on. Choose it on the page."
+        if (!filter.known) return refused(unsure)
         val on = !filter.selected
-        there { page ->
-            val now = page.filters.firstOrNull { it.title == filter.title } ?: return@there refused("That filter changed. Try it again.")
-            adopt()
-            if (now.selected != on) app.choose(now.token, now.title, false) { if (!it) refused("That filter changed. Try it again.") }
+        val visit = Visit()
+        there(visit) { page ->
+            val named = page.filters.filter { it.title == filter.title }
+            val now = named.firstOrNull { it.token == filter.token } ?: named.singleOrNull() ?: return@there refused("That filter changed. Pull down to refresh the page.")
+            if (!now.known) return@there refused(unsure)
+            // The rows on screen stay until the site has the ones that were asked for.
+            val source = site
+            fun take() { if (site === source) adopt() }
+            if (now.selected == on) take()
+            else app.choose(now.token, now.title, false, on, visit::stands) { if (it == null) late() else if (it) take() else refused("That filter changed. Pull down to refresh the page.") }
         }
     }
     override fun cast() {
@@ -360,8 +380,10 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     override fun choose(button: HeaderButton) {
         val route = browser?.page?.entries?.firstOrNull()?.route ?: return
         if (!button.opens) return handoff("Change “${button.title}”?", "This page opens on YouTube Music, with the same button.") { finish(route) }
-        there { page ->
-            val now = page.choosers.firstOrNull { it.title == button.title && it.opens } ?: return@there refused("That list changed. Pull down to refresh the page.")
+        val old = browser?.page ?: return
+        there(Visit()) { page ->
+            val named = page.choosers.filter { it.title == button.title && it.opens }
+            val now = (named.firstOrNull { it.token == button.token } ?: named.singleOrNull())?.takeIf { page.covers(old) } ?: return@there refused("That list changed. Pull down to refresh the page.")
             adopt()
             stage.show(if (route.substringBefore('?') == "/charts") Local.Options("Charts for", find = "Find a country") else Local.Options(now.title), main.start { ask("pagePress", JSONObject().put("document", app.document).put("route", route).put("token", now.token).put("title", now.title)) })
         }

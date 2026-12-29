@@ -763,6 +763,18 @@ function searchScopes(doc: Document) {
   return Array.from(scopes, ([title, path]) => path ? [{title, path}] : []).flat();
 }
 
+// A chip without any mark is off only when the site marks another chip of the same strip. Otherwise nobody knows.
+function chipState(chip: HTMLElement, button: HTMLElement): boolean | undefined {
+  const marks = [button.getAttribute('aria-pressed'), button.getAttribute('aria-selected'),
+    chip.getAttribute('aria-pressed'), chip.getAttribute('aria-selected')];
+  if (chip.hasAttribute('selected') || marks.includes('true')) return true;
+  if (marks.includes('false')) return false;
+  const marked = chip.closest('ytmusic-chip-cloud-renderer')?.querySelector?.(
+    ':is(ytmusic-chip-cloud-chip-renderer,yt-chip-cloud-chip-renderer):is([selected],[aria-selected=true],[aria-pressed=true]),' +
+    ':is(ytmusic-chip-cloud-chip-renderer,yt-chip-cloud-chip-renderer) :is([aria-selected=true],[aria-pressed=true])');
+  return marked ? false : undefined;
+}
+
 function homeFilters(doc: Document) {
   const list: Filter[] = [];
   for (const chip of doc.querySelectorAll<HTMLElement>(homeChips)) {
@@ -773,9 +785,8 @@ function homeFilters(doc: Document) {
     if (button instanceof HTMLAnchorElement && button.hasAttribute('href') && button.origin !== origin) continue;
     const token = filters.get(button) ?? crypto.randomUUID();
     filters.set(button, token);
-    const selected = chip.hasAttribute('selected') || button.getAttribute('aria-pressed') === 'true' ||
-      button.getAttribute('aria-selected') === 'true';
-    list.push({title, token, selected});
+    const state = chipState(chip, button);
+    list.push({title, token, selected: state === true, known: state !== undefined});
     if (list.length === 24) break;
   }
   return list;
@@ -1902,6 +1913,8 @@ startAgent(definePageModule({
               !visibleControl(button) || !visibleControl(chip) ||
               chip.closest('ytmusic-player-page,ytmusic-player-bar,[inert],[aria-hidden=true]')) continue;
           if (button instanceof HTMLAnchorElement && button.hasAttribute('href') && button.origin !== origin) return false;
+          // The press is a toggle, so it counts only when it leads to what was asked for.
+          if (typeof args.on === 'boolean' && chipState(chip, button) !== !args.on) return false;
           pressed = true;
           button.click();
           scheduleCatalog();
