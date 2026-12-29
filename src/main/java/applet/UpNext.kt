@@ -23,12 +23,16 @@ import org.json.JSONObject
 @Immutable internal data class QueueRow(val key: String, val title: String, val detail: String, val image: String, val index: Int = -1,
                                         val current: Boolean = false, val playable: Boolean = true, val options: Boolean = false, /** The site says that the button opens a menu. */ val opens: Boolean = false, val entry: Entry? = null,
                                         /** The song itself. Empty when the site does not say which one this is. */
-                                        val path: String = entry?.path.orEmpty(), val added: Added? = null)
+                                        val path: String = entry?.path.orEmpty(), val added: Added? = null,
+                                        /** The site's page this line was read from. */
+                                        val revision: String = "",
+                                        /** Whether it can be moved and removed right now. */
+                                        val movable: Boolean = added != null)
 
 @Immutable internal class QueueView(val rows: List<QueueRow> = emptyList(), val source: String = "", val chips: List<HeaderButton> = emptyList(),
                                     val autoplay: Boolean? = null, val save: Boolean = false, val ready: Boolean = false, val loading: Boolean = false,
                                     val page: Int = 0, val last: Int = 0, val changed: Boolean = false,
-                                    /** False while another page of the queue is shown. An order needs the current song to start from. */
+                                    /** False while the page shown can't change the order, for example because the current song is on another one. */
                                     val here: Boolean = true,
                                     /** The site stopped answering for the queue. */
                                     val stuck: Boolean = false)
@@ -36,8 +40,8 @@ import org.json.JSONObject
 internal interface QueueDeck {
     fun play(row: QueueRow) {}
     fun menu(row: QueueRow) {}
-    /** Puts [row] where [target] is. Both always belong to the same group. */
-    fun move(row: QueueRow, target: QueueRow) {}
+    /** Puts [row] where [target] is. Both always belong to the same group. False when nothing moved. */
+    fun move(row: QueueRow, target: QueueRow) = false
     fun remove(rows: List<QueueRow>) {}
     /** Opens the site's player, where songs can be saved to a playlist. */
     fun save() {}
@@ -58,9 +62,11 @@ internal fun Transport.queueView(): QueueView {
     val feed = queue
     val info = feed.summary
     val song = track
+    val open = movable
     fun line(row: JSONObject) = QueueRow("site:${row.optInt("index")}:${feed.revision}", row.optString("title").ifBlank { "Unavailable song" },
         listOf(row.optString("artist"), row.optString("duration")).filter { it.isNotBlank() }.joinToString(" · "), row.optString("image"),
-        row.optInt("index"), row.optBoolean("selected"), row.optBoolean("playable"), row.optBoolean("options"), row.optBoolean("opens"), path = row.optString("video").let { if (it.isEmpty()) "" else "/watch?v=$it" })
+        row.optInt("index"), row.optBoolean("selected"), row.optBoolean("playable"), row.optBoolean("options"), row.optBoolean("opens"), path = row.optString("video").let { if (it.isEmpty()) "" else "/watch?v=$it" },
+        revision = feed.revision, movable = open != null && row.optInt("index") in open)
     val current = feed.current
     val plan = planned
     val site = when {
@@ -75,7 +81,7 @@ internal fun Transport.queueView(): QueueView {
         info?.optString("source").orEmpty(),
         if (chips == null) emptyList() else (0 until chips.length()).mapNotNull { chips.optJSONObject(it) }.map { HeaderButton(it.optString("title"), it.optString("token"), it.optBoolean("on")) },
         when (info?.optString("autoplay")) { "true" -> true; "false" -> false; else -> null },
-        info?.optString("save").orEmpty().isNotEmpty(), feed.ready, feed.rows.isEmpty() && !feed.empty && !feed.stuck, feed.page, feed.last, plan != null, plan != null || feed.row(current) != null, feed.stuck)
+        info?.optString("save").orEmpty().isNotEmpty(), feed.ready, feed.rows.isEmpty() && !feed.empty && !feed.stuck, feed.page, feed.last, plan != null, open != null, feed.stuck)
 }
 
 @Composable internal fun UpNextPage(view: QueueView, deck: QueueDeck, moving: Boolean, list: LazyListState = rememberLazyListState()) {
@@ -101,7 +107,7 @@ internal fun Transport.queueView(): QueueView {
         val items = list.layoutInfo.visibleItemsInfo
         val mine = items.firstOrNull { it.key == row.key } ?: return
         val middle = mine.offset + mine.size / 2 + offset
-        val over = items.firstOrNull { it.key != row.key && byKey[it.key]?.let { other -> (other.entry == null) == (row.entry == null) } == true &&
+        val over = items.firstOrNull { it.key != row.key && byKey[it.key]?.let { other -> other.movable && (other.entry == null) == (row.entry == null) } == true &&
             middle.toInt() in it.offset..(it.offset + it.size) } ?: return
         val from = order.indexOfFirst { it.key == row.key }
         val to = order.indexOfFirst { it.key == over.key }
@@ -113,10 +119,13 @@ internal fun Transport.queueView(): QueueView {
     fun drop() {
         val row = byKey[held]
         // The place it was let go in, which can be the one it started from.
-        val at = rest.getOrNull(order.indexOfFirst { it.key == held })
+        val to = order.indexOfFirst { it.key == held }
+        val from = rest.indexOfFirst { it.key == held }
+        // A song that can't be played has no place in the order, so the nearest one that has counts.
+        val at = (if (to > from) to downTo from else to..from).firstNotNullOfOrNull { place -> rest.getOrNull(place)?.takeIf { it.movable } }
         held = null
         offset = 0f
-        if (row != null && at != null && at.key != row.key) deck.move(row, at)
+        if (row != null && at != null && at.key != row.key && !deck.move(row, at)) order = rest
     }
     // A running gesture keeps its first lambda, so it reaches the current ones through these.
     val move by rememberUpdatedState(::drag)
@@ -125,13 +134,13 @@ internal fun Transport.queueView(): QueueView {
     Column(Modifier.fillMaxSize()) {
         AnimatedContent(selecting, transitionSpec = { Motion.still() }, label = "queue head") { on ->
             if (on) {
-                val count = picked?.size ?: 0
+                val count = rest.count { it.key in picked.orEmpty() }
                 Column {
                     Row(Modifier.fillMaxWidth().heightIn(min = 57.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Tool(Symbol.Close, "Stop selecting") { picked = null }
                         Label("$count selected", Modifier.weight(1f).padding(start = 4.dp), 16, weight = FontWeight.Bold)
                         Tool(Symbol.Queue, "Save to playlist", enabled = count > 0, press = deck::save)
-                        Tool(Symbol.Trash, "Remove from the queue", tint = alarm, enabled = count > 0 && (open || rest.all { it.key !in picked.orEmpty() || it.entry != null })) {
+                        Tool(Symbol.Trash, "Remove from the queue", tint = alarm, enabled = rest.any { it.key in picked.orEmpty() } && rest.all { it.movable || it.key !in picked.orEmpty() }) {
                             deck.remove(rest.filter { it.key in picked.orEmpty() })
                             picked = null
                         }
@@ -159,7 +168,7 @@ internal fun Transport.queueView(): QueueView {
                 val lifted = held == row.key
                 val rise = androidx.compose.animation.core.animateFloatAsState(if (lifted) 1f else 0f, Motion.press(), label = "lift")
                 val place = if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset; scaleX = 1f + .02f * rise.value; scaleY = scaleX } else Modifier.animateItem()
-                val grip = if (selecting || !open) null else Modifier.pointerInput(row.key) {
+                val grip = if (selecting || !row.movable) null else Modifier.pointerInput(row.key) {
                     detectDragGestures({ held = row.key; offset = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
                         change.consume()
                         move(row, by.y)
@@ -167,12 +176,11 @@ internal fun Transport.queueView(): QueueView {
                 }
                 val at = order.indexOf(stale)
                 fun shift(by: Int): Boolean {
-                    val other = order.getOrNull(at + by)?.takeIf { (it.entry == null) == (row.entry == null) } ?: return false
-                    deck.move(row, other)
-                    return true
+                    val other = order.getOrNull(at + by)?.takeIf { it.movable && (it.entry == null) == (row.entry == null) } ?: return false
+                    return deck.move(row, other)
                 }
                 Line(row, picked?.contains(row.key), lifted, moving, view.ready, place.semantics {
-                    if (open) customActions = listOf(CustomAccessibilityAction("Move up") { shift(-1) }, CustomAccessibilityAction("Move down") { shift(1) },
+                    if (row.movable) customActions = listOf(CustomAccessibilityAction("Move up") { shift(-1) }, CustomAccessibilityAction("Move down") { shift(1) },
                         CustomAccessibilityAction("Remove") { deck.remove(listOf(row)); true })
                 }, {
                     val set = picked
@@ -214,7 +222,7 @@ internal fun Transport.queueView(): QueueView {
         if (view.save) SheetRow("Save queue as a playlist", Symbol.Queue, value = "Opens player") { options = false; deck.save() }
         if (view.save && mixed) SheetNote("YouTube Music saves its own order, without the changes made here.")
         SheetRow("Shuffle what’s next", Symbol.Shuffle, enabled = open && rest.size > 1) { options = false; deck.shuffle() }
-        SheetRow("Select songs", Symbol.Check, enabled = rest.isNotEmpty()) { options = false; picked = emptySet() }
+        SheetRow("Select songs", Symbol.Check, enabled = rest.any { it.movable }) { options = false; picked = emptySet() }
         SheetRow("Clear queue", Symbol.Close, danger = true, enabled = open && rest.isNotEmpty()) { options = false; asking = true }
     }
     Confirm(if (asking) Question("Clear the queue?", "The current song keeps playing.", "Clear", danger = true) { deck.clear() } else null) { asking = false }
@@ -224,10 +232,10 @@ internal fun Transport.queueView(): QueueView {
 @Composable private fun Line(row: QueueRow, checked: Boolean?, lifted: Boolean, moving: Boolean, ready: Boolean, modifier: Modifier, press: () -> Unit, menu: () -> Unit,
                              grip: Modifier? = null, hold: () -> Unit = {}) {
     val back by animateColorAsState(if (row.current) current() else if (lifted) card else Color.Transparent, Motion.press(), label = "row")
-    val usable = checked != null || !row.current && ready && row.playable
+    val usable = if (checked != null) row.movable || checked else !row.current && ready && row.playable
     val haptic = LocalHapticFeedback.current
     Row(modifier.fillMaxWidth().background(back).combinedClickable(enabled = usable, role = if (checked == null) Role.Button else Role.Checkbox,
-        onLongClick = if (row.current) null else ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold() }), onClick = press)
+        onLongClick = if (!row.movable) null else ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold() }), onClick = press)
         .heightIn(min = 64.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (checked != null) Box(Modifier.size(46.dp), Alignment.Center) { CheckBox(checked) }
         else if (row.current) Spacer(Modifier.width(Gutter))

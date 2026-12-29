@@ -131,7 +131,7 @@ class Transport(private val context: Context, private val browser: Session,
     /** Songs added here with Play next and Add to queue. They play before the site's own queue. */
     internal var waiting: List<Added>
         get() = if (held()) songs else emptyList()
-        set(value) { if (held()) songs = value }
+        private set(value) { if (held()) songs = value }
     private var songs by mutableStateOf<List<Added>>(emptyList())
     // Set before the first song comes in. The songs are neither shown nor played while anybody else, or nobody, is proven.
     private var holder by mutableStateOf<Holder?>(null)
@@ -156,18 +156,51 @@ class Transport(private val context: Context, private val browser: Session,
     // Which list of songs an Undo belongs to. Stop and another account begin a new one.
     private var batch = Any()
 
-    /** What one removal took out, and the queue it was taken from. [site] counts the songs of the site's queue. */
-    internal class Taken(val batch: Any, val before: List<Added>, val gone: List<Added>, val site: Int, val old: QueuePlan?, val made: QueuePlan?) {
-        val all get() = gone.size + site
+    /** The order that the page on screen can change. Null while it can't: another page, another account, or a move under way. */
+    private fun base(): QueuePlan? {
+        if (owner == null || owner != currentOwner() || track?.pauseOnly != false || !queue.ready || due != null) return null
+        if (queuePlan != null) return planned
+        // It starts at the current song, which the site itself never marks as playable. Without that song there is nothing to follow from.
+        if (queue.row(queue.current) == null) return null
+        return QueuePlan.start(queue.revision, queue.page,
+            listOf(queue.current) + queue.rows.filter { it.optBoolean("playable") }.map { it.optInt("index") }.filter { it > queue.current })
     }
 
-    /** Takes [gone] out of the songs added here and lets [change] do the same with [site] songs of the site's queue. */
-    internal fun take(gone: List<Added>, site: Int, change: () -> Unit): Taken {
+    /** The places of the site's queue that can be moved or removed now. Null when this page can't change the order at all. */
+    internal val movable get() = base()?.let { plan -> plan.order.drop(plan.order.indexOf(queue.current) + 1).toSet() }
+
+    /** Changes the order on screen. Null when this page can't. Otherwise the number of songs that really left it, and whether it changed. */
+    internal fun alter(change: QueuePlan.() -> QueuePlan): Pair<Int, Boolean>? {
+        val start = base() ?: return null
+        val made = start.change()
+        if (made === start) return 0 to false
+        arrange(made)
+        return start.order.size - made.order.size to true
+    }
+
+    /** Puts one added song where [target] is. False when either has left the list. */
+    internal fun move(song: Added, target: Added): Boolean {
+        val to = waiting.indexOf(target)
+        if (to < 0 || song !in waiting || song === target) return false
+        waiting = waiting.toMutableList().apply { remove(song); add(to.coerceAtMost(size), song) }
+        return true
+    }
+    internal fun mixWaiting() { waiting = waiting.shuffled() }
+
+    /** What one removal really took out, and the queue it was taken from. [site] counts the songs of the site's queue. */
+    internal class Taken(val batch: Any, val before: List<Added>, val gone: List<Added>, val site: Int, val old: QueuePlan?, val made: QueuePlan?) {
+        val all get() = gone.size + site
+        val changed get() = old !== made
+    }
+
+    /** Takes [gone] out of the songs added here and lets [change] do the same with the site's queue. */
+    internal fun take(gone: List<Added>, change: (QueuePlan.() -> QueuePlan)?): Taken {
         val before = waiting
         val old = queuePlan
-        waiting = before - gone.toSet()
-        change()
-        return Taken(batch, before, gone, if (queuePlan === old) 0 else site, old, queuePlan)
+        val out = before.filter { it in gone }
+        waiting = before - out.toSet()
+        val site = change?.let(::alter)?.first ?: 0
+        return Taken(batch, before, out, site, old, queuePlan)
     }
 
     /**
@@ -185,7 +218,7 @@ class Transport(private val context: Context, private val browser: Session,
             now.add(if (ahead != null) ahead + 1 else behind ?: now.size, song)
         }
         waiting = now
-        val same = taken.site > 0 && queuePlan === taken.made
+        val same = taken.changed && queuePlan === taken.made && due == null
         if (same) arrange(taken.old)
         return back.size + if (same) taken.site else 0
     }
