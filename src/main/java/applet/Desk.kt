@@ -185,7 +185,11 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     val main = Lane(session, "main", scope, { app.document.takeIf { app.owner != null } }, { app.owner }) {
         if (app.renew()) said.show("YouTube Music had something else open, so this page loads again.", plain = true)
     }
-    val player = Lane(session, "player", scope, { app.playerDocument.takeIf { it.isNotEmpty() } }, { app.owner })
+    // The player is never loaded again for a menu, because the music would stop.
+    val player = Lane(session, "player", scope, { app.playerDocument.takeIf { it.isNotEmpty() } }, { app.owner }) {
+        stage.sheet = null
+        said.show("YouTube Music’s player still has a menu open. Close it there first.", "Open player", player = true) { app.openPlayer() }
+    }
     /** Shared with everything else that changes the account, and kept when this desk is made again. */
     val ledger = app.ledger
     /** Grows whenever everything in progress is dropped. A job from before may not say anything any more. */

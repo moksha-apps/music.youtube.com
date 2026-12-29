@@ -22,8 +22,8 @@ internal fun choice(row: JSONObject) = Choice(row.optString("kind"), row.optStri
 
 /** One of the site's two pages. Only one operation at a time has a menu or dialog open on it. */
 internal class Lane(val session: Session, val context: String, val scope: CoroutineScope, val document: () -> String?, val owner: () -> String?,
-                    /** The site has something open that nobody here can answer for, so its page has to be loaded again. */
-                    val retire: () -> Unit = {}) {
+                    /** The site has something open that nobody here can answer for. */
+                    val retire: () -> Unit) {
     private val open = LinkedHashSet<Operation>()
     private var last: Operation? = null
 
@@ -74,8 +74,13 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
         if (!live) return fail()
         job = lane.scope.launch {
             // Another menu may still be closing, or a dialog may still be on its way.
+            var tries = 0
             val ready = withTimeoutOrNull(9_000) {
-                while (live && send("begin") { put("item", item) } != true) delay(150)
+                while (live && send("begin") { put("item", item) } != true) {
+                    // Nothing here closes a menu of the player. One that the site doesn't close itself by now stays.
+                    if (player && ++tries > 9 && send("blocked") == true) return@withTimeoutOrNull false
+                    delay(150)
+                }
                 live
             } == true
             if (!ready) {

@@ -659,11 +659,11 @@ function dismiss(doc: Document, asked: Operation) {
   return true;
 }
 
-function beginOperation(args: Record<string, any>, doc: Document, owner: string) {
+function beginOperation(args: Record<string, any>, doc: Document, owner: string, player: boolean) {
   if (typeof args.operation !== 'string' || !operationId.test(args.operation) || operation?.id === args.operation) return false;
   settle(popupChoices(doc).rows);
   // What the last one left open is closed. Anything else is somebody else's, and nothing opens over it.
-  if (popups(doc).length) { if (operation?.owner === owner) dismiss(doc, operation); return false; }
+  if (popups(doc).length) { if (!player && operation?.owner === owner) dismiss(doc, operation); return false; }
   if (operation && operation.owner === owner && Date.now() < operation.until) return false;
   let video = '';
   let lists = new Set<string>();
@@ -777,19 +777,20 @@ function watchPopup(key: string, signal: AbortSignal, publish: (rows: Choice[]) 
   read();
 }
 
-// One press for one gesture, and only on a line that shows something. A used token never presses twice.
-function pressPopup(args: Record<string, any>, doc: Document) {
+// One press for one gesture, and only on a line that shows something. A used token never presses twice. The [player] of the site listens
+// for Escape itself, so none is ever sent there, and what is open stays open until the person or the site closes it.
+function pressPopup(args: Record<string, any>, doc: Document, player = false) {
   const owner = principal();
   const leaves = args.action === 'end' || args.action === 'close';
   if (!owner || args.document !== documentKey) return leaves;
-  if (args.action === 'begin') return beginOperation(args, doc, owner);
+  if (args.action === 'begin') return beginOperation(args, doc, owner, player);
   if (args.action === 'blocked') return popups(doc).length > 0;
   // One that was replaced has nothing left to close. False says that something is in the way that this one can't answer for.
   if (!operation || operation.id !== args.operation || operation.owner !== owner) return leaves;
   if (leaves) {
     operation.closed = true;
     if (args.action === 'end') operation.until = 0;
-    return dismiss(doc, operation);
+    return player || dismiss(doc, operation);
   }
   if (args.action !== 'press' || operation.closed || !args.token) return false;
   const {rows, targets} = popupRows(doc, args.operation);
@@ -1984,7 +1985,7 @@ startAgent(definePageModule({
       return true;
     },
     popup: (args, doc) => pressPopup(args, doc),
-    playerPopup: (args, doc) => !doc.hidden && pressPopup(args, doc),
+    playerPopup: (args, doc) => !doc.hidden && pressPopup(args, doc, true),
     // Opens one of the page's drop-downs.
     pagePress: (args, doc) => {
       const route = location.pathname + location.search;
