@@ -113,8 +113,10 @@ internal fun entry(id: String, row: JSONObject): Entry {
         filters == other.filters && scopes == other.scopes && choosers == other.choosers && album == other.album && entries == other.entries
 
     /** True when this page starts with every row of [other], so it can take its place and nothing moves. */
-    internal fun covers(other: Page) = entries.size >= other.entries.size && filters.map { it.title to it.selected } == other.filters.map { it.title to it.selected } &&
-        other.entries.indices.all { at -> entries[at].let { it.id == other.entries[at].id && it.title == other.entries[at].title && it.path == other.entries[at].path && it.section == other.entries[at].section } }
+    internal fun covers(other: Page) = entries.size >= other.entries.size && agrees(other)
+    /** True when both show the same rows in the same order under the same filter, as far as the shorter one goes. */
+    internal fun agrees(other: Page) = filters.map { Triple(it.title, it.selected, it.known) } == other.filters.map { Triple(it.title, it.selected, it.known) } &&
+        (0 until minOf(entries.size, other.entries.size)).all { at -> entries[at].let { it.id == other.entries[at].id && it.title == other.entries[at].title && it.path == other.entries[at].path && it.section == other.entries[at].section } }
 }
 
 /** [by] says whose shelf it is, for the heading of the page behind "More". */

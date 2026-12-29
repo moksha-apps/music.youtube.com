@@ -275,13 +275,28 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     override fun next() { val page = browser ?: return; if (standing) scope.launch { page.turn() } }
     override fun rest() {
         if (standing) return next()
-        val had = browser?.page?.entries?.size ?: 0
-        there(Visit()) { scope.launch {
-            val page = site ?: return@launch
-            // The rows on screen stay until the site has at least as many.
-            while ((page.page?.entries?.size ?: 0) <= had && page.turn()) { }
-            if (site === page && page !== browser && (page.page?.entries?.size ?: 0) >= had) adopt()
-        } }
+        val old = browser?.page ?: return
+        val visit = Visit()
+        there(visit) {
+            val source = site ?: return@there
+            fun live() = visit.stands && app.owner != null && site === source
+            // The rows on screen stay until the site has all of them, in the same order, and more after them.
+            fun longer() = source.page?.let { it.covers(old) && it.entries.size > old.entries.size } == true
+            fun agrees() = source.page?.agrees(old) == true
+            scope.launch {
+                while (live() && agrees() && !longer() && source.turn()) { }
+                // Nothing changes under a finger.
+                snapshotFlow { browser?.held != true || !visit.stands }.first { it }
+                if (!live()) return@launch
+                val now = source.page
+                when {
+                    longer() -> if (browser !== source) adopt()
+                    now == null || !agrees() -> said.show("This page changed on YouTube Music. Refresh it to see the rest.", "Refresh") { if (visit.stands) app.reload() }
+                    !now.more && !now.continues -> said.show("YouTube Music has no more rows here.")
+                    else -> late()
+                }
+            }
+        }
     }
     override fun more(shelf: Shelf) { if (shelf.more.isNotEmpty()) open(shelf.more, shelf.by ?: Entry("", shelf.title)) else local(Local.ShelfOf(shelf)) }
     override fun turnTo(path: String, hint: Entry?) = app.go(path, hint, replace = true, way = 0)

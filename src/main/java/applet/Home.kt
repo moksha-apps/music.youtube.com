@@ -65,7 +65,10 @@ private val Whole = Modifier.fillMaxHeight()
     val near by remember(list) {
         derivedStateOf { list.layoutInfo.run { totalItemsCount > 0 && (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 6 } }
     }
-    LaunchedEffect(near, going, page?.entries?.size) { if (near && going) host.next() }
+    // Only the page in front may ask. One that is covered keeps its place in the list and would ask for rows of another page.
+    val front = LocalFront.current
+    val seen = LocalSeen.current
+    LaunchedEffect(near, going, front, page?.entries?.size) { if (near && going && front && seen()) host.next() }
 }
 
 internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
