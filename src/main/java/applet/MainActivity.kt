@@ -629,13 +629,17 @@ class MainActivity : ComponentActivity() {
             val saved = withContext(Dispatchers.IO) {
                 val library = prefs.all.filterKeys { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") }
                 val attempts = Ledger.names(handle).associateWith { prefs.getStringSet(it, null)?.toSet() }
+                // A sign-in that names this profile ends with it. Otherwise its name would outlast every other record.
+                val sign = prefs.getString(Records.SIGN_IN, null)?.takeIf { handle in it.split(',') }
                 val edit = prefs.edit()
+                if (sign != null) edit.remove(Records.SIGN_IN)
                 library.keys.forEach { edit.remove(it) }
                 attempts.keys.forEach { edit.remove(it) }
                 val ok = edit.profiles(remaining, displayOrder - handle, pending - handle, removed + handle, remaining.indexOf(next)).commit()
                 // A failed write can still change what this process reads. Take it back.
                 if (!ok) {
                     val rollback = prefs.edit().profiles()
+                    if (sign != null) rollback.putString(Records.SIGN_IN, sign)
                     library.forEach { (key, value) -> if (value is String) rollback.putString(key, value) }
                     attempts.forEach { (key, lines) -> if (lines != null) rollback.putStringSet(key, lines) }
                     rollback.apply()

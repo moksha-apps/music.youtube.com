@@ -32,8 +32,11 @@ internal enum class Start { OPEN, FIRST, CHOOSE, UNREADABLE }
 /**
  * Reads the profile records of this build and of earlier ones.
  *
- * A removed profile is named only in [REMOVED]. It is in no other list, so it can't be selected, continued or opened, and nothing
- * erases it until a person asks for that again. Earlier builds kept three records of removals, and all of them end up there.
+ * A removed profile is named only in [REMOVED]. It is in no other list, so it can't be selected, continued, opened or erased, and
+ * no screen mentions it. Earlier builds kept three records of removals, and all of them end up there.
+ *
+ * A profile named by the order, the pending set or a sign-in must also be in the list or among the removed ones. Otherwise the list
+ * lost it, and that name may be the last trace of an account. Then nothing is opened and nothing is written.
  */
 internal object Records {
     const val SIGN_IN = "signin.2"
@@ -45,7 +48,8 @@ internal object Records {
     /** [changes] has to be stored before anything of [choices] is used. Null takes a name away. [odd] holds entries of the list that no one can read. */
     class Found(val start: Start, val choices: ProfileChoices, val odd: List<String> = emptyList(), val changes: Map<String, Any?> = emptyMap())
 
-    fun read(values: Map<String, *>): Found {
+    fun read(stored: Map<String, *>): Found {
+        val values = stored.filterValues { it != null }
         val list = values["slots"]
         val sets = (earlier + REMOVED).filter { it in values }.map { values[it] as? Set<*> }
         val unreadable = Found(Start.UNREADABLE, ProfileChoices(emptyMap<String, Any>()))
@@ -60,6 +64,7 @@ internal object Records {
         if (entries.isNotEmpty() && odd.size == entries.size) return unreadable
 
         val removed = sets.flatMap { it.orEmpty() }.filterIsInstance<String>().toSet()
+        if (!explained(values, entries, removed)) return unreadable
         val changes = HashMap<String, Any?>()
         var sign = values[SIGN_IN] as? String
         if ("attempt" in values) {
@@ -78,14 +83,28 @@ internal object Records {
             changes["selected"] = choices.chosen
             earlier.forEach { changes[it] = null }
         }
-        val known = ((values["order"] as? String).orEmpty().split(',') + (values["pending"] as? Set<*>).orEmpty().filterIsInstance<String>()).filter(handle::matches)
         return Found(when {
-            // An empty list that other records contradict lost its entries.
-            choices.slots.isEmpty() && known.any { it !in removed } -> return unreadable
             choices.slots.isEmpty() -> Start.FIRST
             choices.chosen == null -> Start.CHOOSE
             else -> Start.OPEN
         }, choices, odd, changes)
+    }
+
+    /** Whether the other records have their own type and name only profiles that [entries] or [removed] know. A missing record names none. */
+    private fun explained(values: Map<String, *>, entries: List<String>, removed: Set<String>): Boolean {
+        val names = ArrayList<String>()
+        for (key in listOf("order", "attempt", SIGN_IN)) {
+            val text = (values[key] ?: continue) as? String ?: return false
+            if (text.isBlank()) continue
+            val parts = text.split(',')
+            if (key == "order") names += parts.filter(String::isNotBlank)
+            // A sign-in names the profile it is for and the one it was begun from.
+            else if (parts.size < 3) return false
+            else names += parts.take(2)
+        }
+        val pending = values["pending"]
+        if (pending != null) (pending as? Set<*> ?: return false).forEach { names += it as? String ?: return false }
+        return names.all { it in entries || it in removed }
     }
 }
 
