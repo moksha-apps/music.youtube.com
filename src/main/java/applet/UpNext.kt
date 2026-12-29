@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** One line of Up next. [index] is the site's position; added songs have none. */
@@ -101,6 +102,9 @@ internal fun Transport.queueView(): QueueView {
     var order by remember(rest.map { it.key }) { mutableStateOf(rest) }
     var held by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
+    var landing by remember { mutableStateOf<Landing?>(null) }
+    val scope = rememberCoroutineScope()
+    fun top(key: String?) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.offset
     val haptic = LocalHapticFeedback.current
     val byKey = rest.associateBy { it.key }
     val selecting = picked != null
@@ -130,9 +134,17 @@ internal fun Transport.queueView(): QueueView {
         val from = rest.indexOfFirst { it.key == held }
         // A song that can't be played has no place in the order, so the nearest one that has counts.
         val at = (if (to > from) to downTo from else to..from).firstNotNullOfOrNull { place -> rest.getOrNull(place)?.takeIf { it.movable } }
+        var left = offset
+        if (row != null && at != null && at.key != row.key && !deck.move(row, at)) {
+            // It goes back to where it started, so the way there is longer.
+            val now = top(row.key)
+            val then = top(order.getOrNull(from)?.key)
+            if (now != null && then != null) left += now - then
+            order = rest
+        }
+        if (row != null) Landing(row.key, left).let { landing = it; scope.launch { it.left.animateTo(0f, Motion.settle()); if (landing === it) landing = null } }
         held = null
         offset = 0f
-        if (row != null && at != null && at.key != row.key && !deck.move(row, at)) order = rest
     }
     // A running gesture keeps its first lambda, so it reaches the current ones through these.
     val move by rememberUpdatedState(::drag)
@@ -174,9 +186,10 @@ internal fun Transport.queueView(): QueueView {
                 val row = byKey[stale.key] ?: stale
                 val lifted = held == row.key
                 val rise = androidx.compose.animation.core.animateFloatAsState(if (lifted) 1f else 0f, Motion.press(), label = "lift")
-                val place = if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset; scaleX = 1f + .02f * rise.value; scaleY = scaleX } else Modifier.animateItem()
+                val fall = landing?.takeIf { it.key == row.key }
+                val place = if (lifted || fall != null) Modifier.zIndex(1f).graphicsLayer { translationY = if (lifted) offset else fall?.left?.value ?: 0f; scaleX = 1f + .02f * rise.value; scaleY = scaleX } else Modifier.animateItem()
                 val grip = if (selecting || !row.movable) null else Modifier.pointerInput(row.key) {
-                    detectDragGestures({ held = row.key; offset = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
+                    detectDragGestures({ held = row.key; offset = landing?.takeIf { it.key == row.key }?.left?.value ?: 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
                         change.consume()
                         move(row, by.y)
                     }

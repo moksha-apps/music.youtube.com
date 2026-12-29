@@ -230,6 +230,10 @@ internal fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier
     }
 }
 
+/** A dragged row on its way from where the finger let go to its place in the list. */
+@Stable
+internal class Landing(val key: String, from: Float) { val left = Animatable(from) }
+
 /** Text so large that a line with a button beside it needs two rows. */
 @Composable
 internal fun large() = LocalDensity.current.fontScale > 1.5f

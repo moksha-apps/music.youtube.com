@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 
 /** One sign-in on this phone. Names stay on the site, so each account goes by its number here. */
 @Immutable internal data class Account(val handle: String, val slot: Int, val current: Boolean, val waiting: Boolean) {
@@ -79,6 +80,8 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
     var order by remember(accounts) { mutableStateOf(accounts) }
     var held by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
+    var landing by remember { mutableStateOf<Landing?>(null) }
+    val scope = rememberCoroutineScope()
     fun drag(handle: String, delta: Float) {
         offset += delta
         val rows = list.layoutInfo.visibleItemsInfo
@@ -94,6 +97,7 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
     fun drop() {
         val to = order.indexOfFirst { it.handle == held }
         val account = order.getOrNull(to)
+        if (account != null) Landing(account.handle, offset).let { landing = it; scope.launch { it.left.animateTo(0f, Motion.settle()); if (landing === it) landing = null } }
         held = null
         offset = 0f
         if (account != null && accounts.indexOf(account) != to) reorder(account, to)
@@ -107,7 +111,8 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
             item("top") { Eyebrow("On this phone", Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp)) }
             itemsIndexed(order, { _, it -> it.handle }) { index, account ->
                 val lifted = held == account.handle
-                val place = if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset }.background(card) else Modifier.animateItem()
+                val fall = landing?.takeIf { it.key == account.handle }
+                val place = if (lifted || fall != null) Modifier.zIndex(1f).graphicsLayer { translationY = if (lifted) offset else fall?.left?.value ?: 0f }.background(card) else Modifier.animateItem()
                 Box(place.semantics {
                     customActions = buildList {
                         if (index > 0) add(CustomAccessibilityAction("Move up") { reorder(account, index - 1); true })
@@ -117,7 +122,7 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
                     AccountRow(account, account.state, {
                         Row {
                             if (order.size > 1) Box(Modifier.pointerInput(account.handle) {
-                                detectDragGestures({ held = account.handle; offset = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
+                                detectDragGestures({ held = account.handle; offset = landing?.takeIf { it.key == account.handle }?.left?.value ?: 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
                                     change.consume()
                                     move(account.handle, by.y)
                                 }
