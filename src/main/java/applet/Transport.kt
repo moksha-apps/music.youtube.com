@@ -37,6 +37,9 @@ internal fun Track.shareLink(): String? =
     private companion object { var count = 0 }
 }
 
+/** One start that failed: the song, the account it was asked for and the player it was asked from. */
+@Immutable internal data class Failure(val id: String, val owner: String, val run: Int)
+
 /** How many added songs can wait. */
 internal const val MOST = 100
 
@@ -190,6 +193,9 @@ class Transport(private val context: Context, private val browser: Session,
         waiting = waiting.filter { it !== song }
         launching = null
     }
+
+    /** The failed start on screen. Null while anything else plays or the account isn't certain. */
+    internal val failure get() = track?.takeIf { it.failed }?.let { song -> owner?.takeIf { it == currentOwner() }?.let { Failure(song.id, it, generation) } }
 
     /** Leaves a song the site can't play where it is and goes on with the next one added here. False when there is none. */
     internal fun skipFailed(): Boolean = takeWaiting()

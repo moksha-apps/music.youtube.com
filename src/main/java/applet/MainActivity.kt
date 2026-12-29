@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Android can end this app while its own screen for speech is open.
         speechOwner = savedInstanceState?.getString("listening")
+        carried = Spot.of(savedInstanceState?.getStringArray("spot"))
         scope.launch { snapshotFlow { transport?.track }.collect(::mark) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val found = Records.read(prefs.all)
@@ -644,6 +645,7 @@ class MainActivity : ComponentActivity() {
             }
             ledger.forget(handle)
             Kept.forget(handle)
+            carried = null
             client?.close()
             client = null
             // This is the process that was asked, so it may erase now. If Android still holds the data, only a new question goes on.
@@ -671,6 +673,7 @@ class MainActivity : ComponentActivity() {
                 }.apply()
                 ledger.forget(handle)
                 Kept.forget(handle)
+                carried = null
                 stage?.messages?.show("The removed account’s data is erased.", plain = true)
             } finally { erasing = false }
         }
@@ -719,13 +722,34 @@ class MainActivity : ComponentActivity() {
         applyAppearance()
     }
 
-    internal fun stopAll() { wish = null; unreached = null; resume.retire(current, owner ?: lastOwner); transport?.forgetWaiting(); request?.cancel(); stopPlayer() }
+    internal fun stopAll() {
+        wish = null
+        unreached = null
+        if (carried?.owner == (owner ?: lastOwner)) carried = null
+        resume.retire(current, owner ?: lastOwner)
+        transport?.forgetWaiting()
+        request?.cancel()
+        stopPlayer()
+    }
+
+    /** Closes a player whose song could not start. The last position, the songs added here and the account stay as they are. */
+    internal fun stopFailed() { wish = null; request?.cancel(); stopPlayer() }
 
     /** The song to come back to while no player is open. It waits, paused, and only Play starts it. */
     internal val resting get() = if (playing || starting || visiting) null else resume.of(current, owner)
     /** Set while the player goes back to a spot. Until it is there, what it shows does not replace that spot. */
     private var returning: Job? = null
     private var wandered = false
+
+    /** A position an earlier build left in Android's saved state. It waits there until the account it names proves itself. */
+    private var carried: Spot? = null
+
+    /** Takes that position over for [key]. One that this build wrote itself is always newer. */
+    private fun carry(key: String) {
+        val old = carried?.takeIf { it.owner == key } ?: return
+        carried = null
+        if (resume.of(current, key) == null) resume.keep(current, old, true)
+    }
 
     /** The song that was asked for and has not been heard yet. The last position stays until it is. */
     private var wish: Spot? = null
@@ -949,6 +973,7 @@ class MainActivity : ComponentActivity() {
                     lastOwner = key
                     ensureActive()
                     document = arrived
+                    carry(key)
                     if (restorePaused && pausedOwner == key) {
                         stop?.join()
                         ensureActive()
@@ -1414,6 +1439,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         speechOwner?.let { outState.putString("listening", it) }
+        carried?.let { outState.putStringArray("spot", arrayOf(it.owner, it.id, it.path, "${it.second}", "${it.length}")) }
     }
 
     override fun onDestroy() {

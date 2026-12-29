@@ -5,6 +5,13 @@ import androidx.compose.runtime.*
 /** A song and its position, to come back to. It never starts by itself. */
 @Immutable internal data class Spot(val owner: String, val id: String, val path: String, val second: Long = 0, val length: Long = 0,
                                     val title: String = "", val artist: String = "", val image: String = "") {
+    companion object {
+        /** Reads the five texts that an earlier build kept in Android's saved state. */
+        fun of(saved: Array<String>?): Spot? {
+            if (saved?.size != 5 || saved[0].isEmpty() || !Regex("[A-Za-z0-9_-]{11}").matches(saved[1]) || !saved[2].startsWith("/watch?")) return null
+            return Spot(saved[0], saved[1], saved[2], saved[3].toLongOrNull()?.coerceAtLeast(0) ?: 0, saved[4].toLongOrNull()?.coerceAtLeast(0) ?: 0)
+        }
+    }
 }
 
 /** Things that outlive a screen, but not the app's process. Each belongs to one account and is only shown to that account. */

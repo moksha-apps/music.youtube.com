@@ -30,11 +30,15 @@ import kotlin.math.roundToInt
 
 /** What the player shows. Null [track] means the account is still being checked. */
 @Immutable internal class Now(val track: Track?, val rating: String = "", val links: List<Link> = emptyList(), val notice: String = "",
-                              val sleepAt: Long = 0, val sleepAtEnd: Boolean = false, val checking: Boolean = false, val video: Boolean = false)
+                              val sleepAt: Long = 0, val sleepAtEnd: Boolean = false, val checking: Boolean = false, val video: Boolean = false,
+                              /** The start that failed, while [track] is a song the site can’t play. */
+                              val failure: Failure? = null)
 
 /** Everything the player's buttons do. */
 internal interface Deck {
     fun send(action: String) {}
+    /** Leaves the song that failed to start. Does nothing when another start took its place. */
+    fun skip(failure: Failure) {}
     fun next() {}
     fun seek(second: Long) {}
     /** Opens the site's player at this song, where it can be rated. */
@@ -216,7 +220,7 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
 
 @Composable private fun Stage(now: Now, deck: Deck, swipe: Modifier, placed: (LayoutCoordinates) -> Unit) {
     val track = now.track
-    if (track?.failed == true) return Unavailable(deck)
+    if (now.failure != null) return key(now.failure) { Unavailable(now.failure, deck) }
     val shape = if (now.video && track != null && track.videoWidth > 0 && track.videoHeight > 0)
         (track.videoWidth.toFloat() / track.videoHeight).coerceIn(.6f, 2.4f) else 1f
     // The square is as large as the space allows, never wider than the column.
@@ -238,16 +242,16 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
     }
 }
 
-@Composable private fun Unavailable(deck: Deck) {
+@Composable private fun Unavailable(failure: Failure, deck: Deck) {
     var left by remember { mutableIntStateOf(5) }
     var stay by remember { mutableStateOf(false) }
-    LaunchedEffect(stay) { if (!stay) { while (left > 0) { delay(1_000); left-- }; deck.send("skipFailed") } }
+    LaunchedEffect(stay) { if (!stay) { while (left > 0) { delay(1_000); left-- }; deck.skip(failure) } }
     Column(Modifier.fillMaxWidth().border(1.dp, Cream.copy(.3f), Square).padding(28.dp)) {
         Mark(Symbol.Warning, Peach, 28)
         Label("This song isn’t available", Modifier.padding(top = 14.dp, bottom = 8.dp), 21, Cream, FontWeight.Bold)
         Label(if (stay) "YouTube Music can’t play it here." else "YouTube Music can’t play it here. Skipping in $left ${if (left == 1) "second" else "seconds"}.", size = 15, color = Haze)
         Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Action("Skip now", tone = Tone.GOLD, height = 44.dp) { deck.send("skipFailed") }
+            Action("Skip now", tone = Tone.GOLD, height = 44.dp) { deck.skip(failure) }
             if (!stay) TextLink("Stay", tint = Cream) { stay = true }
         }
     }

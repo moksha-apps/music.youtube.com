@@ -361,7 +361,7 @@ import org.json.JSONObject
         val track = live?.track
         if (track == null) app.resting?.let { return Now(resting(it)) }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
-            track != null && live.sleepAtEnd == track.id, track == null, stage.video)
+            track != null && live.sleepAtEnd == track.id, track == null, stage.video, live?.failure)
     }
     /** A song that waits without a player. It has a Play button and nothing that would need one. */
     private fun resting(spot: Spot) = Track(spot.id, spot.title.ifEmpty { "Your last song" }, spot.artist.ifEmpty { "Paused at ${timestamp(spot.second)}" }, false, spot.second, spot.length, false, false,
@@ -383,13 +383,17 @@ import org.json.JSONObject
             val live = transport ?: return
             when (action) {
                 "next" -> next()
-                "skipFailed" -> if (!live.skipFailed()) stopMusic()
                 "repeat" -> live.command(action, onRefused = { said.show("The player didn’t change.") }, onAccepted = {
                     scope.launch { if (withTimeoutOrNull(2_000) { snapshotFlow { one(live.track?.repeatLabel.orEmpty()) }.first { it } } == true) said.show("Repeating this song") }
                 })
                 "shuffle", "skipAd" -> live.command(action, onRefused = { said.show("The player didn’t change.") })
                 else -> live.command(action)
             }
+        }
+        override fun skip(failure: Failure) {
+            val live = transport ?: return
+            // Five seconds may have passed. Another song, account or player is not the one that failed.
+            if (live.failure == failure && !live.skipFailed()) app.stopFailed()
         }
         override fun next() { transport?.next() }
         override fun seek(second: Long) { transport?.command("seek", seconds = second) }
