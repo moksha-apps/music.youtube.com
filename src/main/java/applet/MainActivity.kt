@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs by lazy { getSharedPreferences("browsers", MODE_PRIVATE) }
     /** Every change without a result yet. It belongs to the app, not to a screen. */
+    private val resume by lazy { Resume(prefs) }
     internal val ledger by lazy { Ledger(prefs) }
     internal var classic by mutableStateOf(false)
     private val palette get() = if (classic) Classic else Moksha
@@ -88,7 +89,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Android can end this app while its own screen for speech is open.
         speechOwner = savedInstanceState?.getString("listening")
-        if (Kept.spot == null) Kept.spot = Spot.of(savedInstanceState?.getStringArray("spot"))
         scope.launch { snapshotFlow { transport?.track }.collect(::mark) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val upgrade = Records.upgrade(prefs.all)
@@ -558,7 +558,7 @@ class MainActivity : ComponentActivity() {
             request?.join()
             stop?.join()
             val saved = withContext(Dispatchers.IO) {
-                val library = prefs.all.filterKeys { it.startsWith("library.$handle.") }
+                val library = prefs.all.filterKeys { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") }
                 val attempts = prefs.getStringSet(Ledger.PREFIX + handle, null)?.toSet()
                 val edit = prefs.edit()
                 library.keys.forEach { edit.remove(it) }
@@ -584,8 +584,7 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             ledger.forget(handle)
-            // Without a known account nothing tells its drafts from the others, so all of them go.
-            Kept.forget(lastOwner)
+            Kept.forget(handle)
             client?.close()
             client = null
             recreate()
@@ -598,7 +597,7 @@ class MainActivity : ComponentActivity() {
         val current = slots[selected]
         val remaining = slots - handle
         val order = displayOrder - handle
-        val names = prefs.all.filterKeys { it.startsWith("library.$handle.") || it == Ledger.PREFIX + handle }
+        val names = prefs.all.filterKeys { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") || it == Ledger.PREFIX + handle }
         val edit = prefs.edit()
         names.keys.forEach { edit.remove(it) }
         val saved = edit.putString("slots", remaining.joinToString(",")).putString("order", order.joinToString(","))
@@ -617,6 +616,7 @@ class MainActivity : ComponentActivity() {
         }
         if (attempt?.handle == handle || attempt?.from == handle) note(null)
         ledger.forget(handle)
+        Kept.forget(handle)
         displayOrder = order
         pending = pending - handle
         kept = kept - handle
@@ -675,24 +675,37 @@ class MainActivity : ComponentActivity() {
         applyAppearance()
     }
 
-    internal fun stopAll() { Kept.spot = null; transport?.forgetWaiting(); request?.cancel(); stopPlayer() }
+    internal fun stopAll() { wish = null; unreached = null; resume.retire(slots[selected], owner ?: lastOwner); transport?.forgetWaiting(); request?.cancel(); stopPlayer() }
 
     /** The song to come back to while no player is open. It waits, paused, and only Play starts it. */
-    internal val resting get() = if (playing || starting || visiting) null else Kept.spot?.takeIf { it.owner == owner }
+    internal val resting get() = if (playing || starting || visiting) null else resume.of(slots[selected], owner)
     /** Set while the player goes back to a spot. Until it is there, what it shows does not replace that spot. */
     private var returning: Job? = null
     private var wandered = false
+
+    /** The song that was asked for and has not been heard yet. The last position stays until it is. */
+    private var wish: Spot? = null
+    /** A position the player did not get back to. What plays before it does not replace it. */
+    private var unreached: Spot? = null
 
     /** Notes the song and position the player shows. Ads and unread songs change nothing. */
     private fun mark(track: Track?) {
         val who = owner ?: return
         if (track == null || track.pauseOnly || !playing || visiting || returning?.isActive == true) return
+        val before = resume.of(slots[selected], who)
+        // Another song counts once it plays. One that the person left paused on the site was their choice.
+        val wished = wish?.takeIf { it.owner == who && it.id == track.id }
+        if ((before?.id != track.id || wished != null) && !track.playing && !wandered) return
+        if (unreached.let { it != null && it.owner == who && it.id == track.id && track.position < it.second }) return
+        unreached = null
         wandered = false
-        val before = Kept.spot?.takeIf { it.owner == who }
         // The next song of the same playlist keeps that playlist.
-        val list = before?.path?.let { android.net.Uri.parse(it).getQueryParameter("list") }.orEmpty()
-        val path = if (before?.id == track.id) before.path else "/watch?v=" + track.id + if (list.isEmpty()) "" else "&list=" + android.net.Uri.encode(list)
-        Kept.spot = Spot(who, track.id, path, track.position, track.duration, track.title, track.artist, track.image)
+        val from = (wished ?: before)?.path
+        val list = from?.let { android.net.Uri.parse(it).getQueryParameter("list") }.orEmpty()
+        val path = if (wished != null) wished.path else if (before?.id == track.id) before.path
+            else "/watch?v=" + track.id + if (list.isEmpty()) "" else "&list=" + android.net.Uri.encode(list)
+        wish = null
+        resume.keep(slots[selected], Spot(who, track.id, path, track.position, track.duration, track.title, track.artist, track.image), !track.playing)
     }
 
     /** Brings the player to [spot]. A [paused] player with another song in it is closed, and the spot waits for Play instead. */
@@ -702,7 +715,11 @@ class MainActivity : ComponentActivity() {
             // An ad can come first.
             val there = withTimeoutOrNull(120_000) { snapshotFlow { transport?.track }.first { it != null && !it.pauseOnly && (it.id != spot.id || it.duration > 0) } }
             fun near(second: Long?) = second != null && kotlin.math.abs(second - spot.second) <= 4
-            if (there == null) return@launch
+            if (there == null) {
+                unreached = spot
+                if (!paused) stage?.messages?.show("YouTube Music didn’t go back to ${timestamp(spot.second)}.", player = true)
+                return@launch
+            }
             if (there.id != spot.id) { if (paused) stopPlayer(); return@launch }
             if (near(there.position)) return@launch
             transport?.command("seek", seconds = spot.second)
@@ -710,6 +727,7 @@ class MainActivity : ComponentActivity() {
             // Another song or position by now was chosen by the person, or the account is being checked again.
             val now = transport?.track
             if (back != null || now?.id != spot.id || kotlin.math.abs(now.position - there.position) > 8) return@launch
+            unreached = spot
             // The old position is worth more than a wrong one, so a paused player gives way to it.
             if (paused) stopPlayer() else stage?.messages?.show("YouTube Music didn’t go back to ${timestamp(spot.second)}.")
         }
@@ -719,7 +737,6 @@ class MainActivity : ComponentActivity() {
     internal fun goOn(spot: Spot) {
         if (spot != resting) return
         if (play(spot.path)) {
-            Kept.spot = spot
             if (spot.second > 0) returnTo(spot, false)
         }
     }
@@ -839,7 +856,7 @@ class MainActivity : ComponentActivity() {
                     }
                     stopPlayer()
                     pausedOwner = null
-                    Kept.spot = null
+                    wish = null
                     transport?.forgetWaiting()
                     catalogMemory = CatalogMemory()
                     history.clear()
@@ -899,8 +916,8 @@ class MainActivity : ComponentActivity() {
                             runCatching { session.place("player", PagePlace.PICTURE) }.getOrDefault(false)) {
                             ensureActive()
                             playing = true
-                            val spot = Kept.spot?.takeIf { it.owner == key }
-                            if (spot != null && !wandered) returnTo(spot, true)
+                            val spot = resume.of(slots[selected], key)
+                            if (spot != null && wish == null && !wandered) returnTo(spot, true)
                         }
                     }
                     restorePaused = false
@@ -1119,8 +1136,8 @@ class MainActivity : ComponentActivity() {
         if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return false
         transport?.otherChosen()
         stopPlayer(keep)
-        // From here on this is the song to come back to, even if the app is left before it starts.
-        Kept.spot = Spot(expected, id, destination)
+        wish = Spot(expected, id, destination)
+        unreached = null
         wandered = false
         starting = true
         request = scope.launch {
@@ -1352,7 +1369,6 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         speechOwner?.let { outState.putString("listening", it) }
-        Kept.spot?.let { outState.putStringArray("spot", it.saved()) }
     }
 
     override fun onDestroy() {
