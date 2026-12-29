@@ -343,10 +343,9 @@ internal class Browser(private val session: Session, val document: String, val p
                             slow.cancel()
                             if (bound.isEmpty()) rows.first().value.optString("route").takeIf { it != MOODS }?.let { bound = it; arrived(it) }
                             val batch = rows.first().value.optInt("batch")
-                            val told = filters(rows)
-                            // Later rows of another filter follow nothing that is here. The site starts that list again from its first row.
-                            if (batch > 0 && page != null && told.isNotEmpty() && told.filter { it.selected }.map { it.title } != drawn.filter { it.selected }.map { it.title }) return@collect
-                            val filters = if (batch > 0 && told.isEmpty()) drawn else told
+                            val filters = filters(rows)
+                            // Later rows count only under the very filters of the first ones. Otherwise the site starts that list again from its first row.
+                            if (batch > 0 && page != null && filters != drawn) return@collect
                             if (batch == 0) batches.clear()
                             val parts = (0 until batch).map { batches[it].orEmpty() }
                             val old = page

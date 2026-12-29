@@ -1129,11 +1129,12 @@ function catalog(doc: Document) {
     batch = 0;
     batchChips = '';
   }
-  // Another filter makes another list at the same address, so its later rows never follow the earlier ones of the list before.
+  // Another filter makes another list at the same address, so its later rows never follow the earlier ones of the list before. Every
+  // chip counts with its token and its mark. Without the same ones nobody knows whose rows come next, and the list starts again.
   const chips = pathname === '/' || pathname === '/search' ? homeFilters(doc) : [];
-  const chosen = JSON.stringify(chips.filter(chip => chip.selected).map(chip => chip.title));
-  if (chips.length && chosen !== batchChips) {
-    batchChips = chosen;
+  const marks = JSON.stringify(chips);
+  if (marks !== batchChips) {
+    batchChips = marks;
     batch = 0;
   }
   const seen = new Map<string, number>();
