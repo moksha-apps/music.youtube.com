@@ -132,8 +132,15 @@ internal object Records {
 }
 
 internal class LibraryChoices(value: Any?, allowed: Set<String>) {
-    private val parts = (value as? String)?.split('|')?.takeIf { it.size == 3 }.orEmpty()
-    val collection = parts.getOrNull(0)?.takeIf { it in allowed } ?: "/library"
-    val order = parts.getOrNull(1)?.takeIf { it == "A to Z" || it == "Z to A" } ?: "Site order"
+    private val parts = (value as? String)?.split('|')?.takeIf { it.size == 3 && (it[0] == "/library" || it[0] in allowed) && it[1] in orders && it[2] in layouts }.orEmpty()
+    /** False for a value that is there and that this app did not write like this. It says nothing about what the person chose. */
+    val readable = value == null || parts.isNotEmpty()
+    val collection = parts.getOrNull(0) ?: "/library"
+    val order = parts.getOrNull(1) ?: "Site order"
     val grid = parts.getOrNull(2) == "grid"
+
+    companion object {
+        private val orders = setOf("Site order", "A to Z", "Z to A")
+        private val layouts = setOf("grid", "list")
+    }
 }

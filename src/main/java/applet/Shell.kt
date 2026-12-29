@@ -503,11 +503,14 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             }, ended, screen.kind.name, screen.kind::choose)
         }
         base == "/library" || base in collections -> {
-            // A choice counts only on the page it was made on, under the proof it was made under.
+            // A choice counts only during the visit it was made in, under the proof it was made under.
             val proof = desk.stage.proofs
+            val turn = visits
+            fun live() = this@Body.open && memory === catalogMemory && proof == desk.stage.proofs && turn == visits && place === this@Body.place
             LibraryPage(base, page, trouble, list, if (bare) "Site order" else memory.order, !bare && memory.grid, { order, grid ->
-                memory.display(base, order, grid, this@Body.open && memory === catalogMemory && proof == desk.stage.proofs && place === this@Body.place && screen.page != null)
-            }, ended, known = open && memory.restored)
+                if (!memory.display(order, grid, live = live() && screen.page != null))
+                    desk.stage.messages.show("This choice lasts until you close the app. The saved ones can’t be read.")
+            }, ended, known = open && memory.restored) { memory.display(route = it, live = live()) }
         }
         // The site keeps an artist's discography under a channel address, so this comes before the artist's own page.
         place.hint?.kind == ARTIST_SHELF -> (hint ?: Entry("", "", kind = ARTIST_SHELF)).let {

@@ -43,7 +43,9 @@ internal class CatalogMemory {
         private set
     private var preferences: SharedPreferences? = null
     private var libraryKey: String? = null
-    /** True once this account's own choices were read. Until then nobody knows them, so none is shown and none is written. */
+    /** False when the stored choices can't be read. They then stay exactly as they are, and new ones count until the app closes. */
+    private var saves = false
+    /** True once it is known what this account chose, if anything. Until then no choice is shown and none is written. */
     var restored by mutableStateOf(false)
         private set
 
@@ -65,22 +67,27 @@ internal class CatalogMemory {
         if (key == libraryKey) return
         preferences = prefs
         libraryKey = key
-        val saved = LibraryChoices(prefs.all[key], collections.keys)
-        collection = saved.collection
-        order = saved.order
-        grid = saved.grid
+        val saved = try { LibraryChoices(prefs.all[key], collections.keys) } catch (_: RuntimeException) { null }
+        saves = saved?.readable == true
+        collection = saved?.collection ?: "/library"
+        order = saved?.order ?: "Site order"
+        grid = saved?.grid == true
         restored = true
     }
 
-    /** Stores a choice the person just made. [live] is false when the page it was made on is no longer the proven one in front. */
-    fun display(route: String, sort: String, asGrid: Boolean, live: Boolean) {
+    /**
+     * Changes the one choice the person just made and leaves the others as they are. [live] is false when the page it was made on is no
+     * longer the proven one in front. False when the choice only holds until the app closes.
+     */
+    fun display(sort: String? = null, asGrid: Boolean? = null, route: String? = null, live: Boolean): Boolean {
         val key = libraryKey
-        if (key == null || !restored || !live) return
-        if (route == collection && sort == order && asGrid == grid) return
-        if (route != "/library" && route !in collections) return
-        collection = route
-        order = sort
-        grid = asGrid
-        preferences?.edit()?.putString(key, "$route|$sort|" + if (asGrid) "grid" else "list")?.apply()
+        if (key == null || !restored || !live) return true
+        if (route != null && route != "/library" && route !in collections) return true
+        if ((route ?: collection) == collection && (sort ?: order) == order && (asGrid ?: grid) == grid) return true
+        route?.let { collection = it }
+        sort?.let { order = it }
+        asGrid?.let { grid = it }
+        if (saves) preferences?.edit()?.putString(key, "$collection|$order|" + if (grid) "grid" else "list")?.apply()
+        return saves
     }
 }
