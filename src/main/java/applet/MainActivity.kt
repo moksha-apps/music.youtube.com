@@ -592,14 +592,27 @@ class MainActivity : ComponentActivity() {
         return handle
     }
 
+    /** Takes back a profile that [addSlot] made for a choice that could not be stored. No browser was ever opened in it. */
+    private fun dropSlot(handle: String) {
+        slots = slots - handle
+        displayOrder = displayOrder - handle
+        pending = pending - handle
+        Kept.made -= handle
+    }
+
     /** Opens the account that was chosen while none was in use. Null makes a new one. */
     internal fun pick(handle: String?) {
         if (hold != Hold.CHOOSE || changingProfile || damaged && handle !in slots) return
         if ((handle == null || handle in pending) && oneAtATime(handle)) return
-        val index = slots.indexOf(handle ?: addSlot() ?: return problemSaving())
+        val made = if (handle == null) addSlot() ?: return problemSaving() else null
+        val index = slots.indexOf(handle ?: made)
         if (index < 0) return
         if (damaged) Kept.aside = slots[index] to null
-        else if (!prefs.edit().profiles(selected = index).commit()) { prefs.edit().profiles(selected = -1).apply(); return problemSaving() }
+        else if (!prefs.edit().profiles(selected = index).commit()) {
+            made?.let(::dropSlot)
+            prefs.edit().profiles(selected = -1).apply()
+            return problemSaving()
+        }
         changingProfile = true
         recreate()
     }
@@ -646,8 +659,8 @@ class MainActivity : ComponentActivity() {
         // Only a profile made for this attempt, in this run of the app, that nobody has used may be erased. Any other one stays in the list,
         // and so does one whose browser is opening right now.
         val unused = !late && !damaged && sign.created && !sign.opened && owner == null && sign.handle in Kept.made && sign.handle !in Kept.used
-        note(null)
-        if (unused) forgetCurrent(handle) else switchTo(slots.indexOf(handle))
+        // The sign-in ends in the same write as the change, so it goes on if that write fails.
+        if (unused) forgetCurrent(handle) else switchTo(slots.indexOf(handle), null)
     }
 
     /**
@@ -763,12 +776,13 @@ class MainActivity : ComponentActivity() {
         if (open != null && target != null && target != open.handle) return abandon(open, target)
         confirmSwitch {
             val from = current
-            val handle = target ?: addSlot() ?: return@confirmSwitch problemSaving()
+            val made = if (target == null) addSlot() ?: return@confirmSwitch problemSaving() else null
+            val handle = target ?: made ?: return@confirmSwitch
             val known = if (damaged) null else ProfileChoices(prefs.all + ("attempt" to prefs.getString(Records.SIGN_IN, null))).attempt
             // Going on with a sign-in keeps what is written about it.
-            if (handle in pending && known?.handle == handle) attempt = known
-            else note(if (handle in pending && from !in pending) SignIn(handle, from, target == null) else null)
-            switchTo(slots.indexOf(handle))
+            val sign = if (handle in pending && known?.handle == handle) known
+                else if (handle in pending && from !in pending) SignIn(handle, from, made != null) else null
+            switchTo(slots.indexOf(handle), sign, made)
         }
     }
 
@@ -882,7 +896,12 @@ class MainActivity : ComponentActivity() {
         requestedOrientation = if (on) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
 
-    private fun switchTo(index: Int) {
+    /**
+     * Selects the profile at [index]. [sign] is the sign-in that goes on there, or null when none does, and [made] the profile that
+     * was added for this very switch. All of it is stored in one write. If that fails, the sign-in and the selection from before are
+     * still there, and only [made] is taken back.
+     */
+    private fun switchTo(index: Int, sign: SignIn?, made: String? = null) {
         invalidateOwner()
         navigation?.cancel()
         loading = false
@@ -904,27 +923,22 @@ class MainActivity : ComponentActivity() {
             ensureActive()
             if (client !== previous) {
                 changingProfile = false
+                if (made != null) { dropSlot(made); prefs.edit().profiles().apply() }
                 return@launch
             }
-            if (damaged) Kept.aside = slots.getOrNull(index)?.let { it to attempt }
-            val saved = damaged || withContext(Dispatchers.IO) {
-                val ok = prefs.edit().profiles(selected = index).commit()
-                if (!ok) prefs.edit().profiles().apply()
-                ok
-            }
+            if (damaged) Kept.aside = slots.getOrNull(index)?.let { it to sign }
+            val before = prefs.getString(Records.SIGN_IN, null)
+            // One that belongs to another account stays.
+            val after = sign?.stored() ?: before?.takeIf { it.substringBefore(',') != (attempt?.handle ?: current) }
+            val saved = damaged || withContext(Dispatchers.IO) { prefs.edit().profiles(selected = index).putString(Records.SIGN_IN, after).commit() }
             if (!saved) {
+                // A failed write can still change what this process reads. Take it back.
+                made?.let(::dropSlot)
+                prefs.edit().profiles().putString(Records.SIGN_IN, before).apply()
                 changingProfile = false
                 mounted = previous != null
                 if (previous == null) { late = false; broken = true }
                 checkOwner()
-                attempt?.takeIf { it.created && it.handle != current }?.let { sign ->
-                    // No browser was ever opened for this slot.
-                    slots = slots - sign.handle
-                    displayOrder = displayOrder - sign.handle
-                    pending = pending - sign.handle
-                    prefs.edit().profiles().apply()
-                }
-                note(null)
                 status = "Could not save this selection. Check device storage and retry."
                 return@launch
             }
