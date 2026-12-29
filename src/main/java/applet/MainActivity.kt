@@ -31,9 +31,7 @@ class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs by lazy { getSharedPreferences("browsers", MODE_PRIVATE) }
     /** Every change without a result yet. It belongs to the app, not to a screen. */
-    internal val ledger by lazy { Ledger(prefs) { slots[selected] } }
-    /** The uncertain change the person went to look at. */
-    internal var review by mutableStateOf<Review?>(null)
+    internal val ledger by lazy { Ledger(prefs) }
     internal var classic by mutableStateOf(false)
     private val palette get() = if (classic) Classic else Moksha
     private fun applyAppearance() {
@@ -1213,14 +1211,6 @@ class MainActivity : ComponentActivity() {
 
     internal fun visit() = visitDestination(null)
 
-    /** Opens the site at the item of an uncertain change. Only a page that really came up lets the person settle it afterwards. */
-    internal fun review(next: Review) {
-        if (openingSite || !mounted || visiting || owner != next.owner) return
-        val path = next.path.takeUnless { it.startsWith("#") }.orEmpty()
-        review = next.copy(path = path)
-        visitPlace(path)
-    }
-
     /** Opens the visible site at one playlist, album or artist of this account, for a person to finish something there. */
     internal fun visitPlace(path: String) {
         if (path.isEmpty() || path.startsWith("#") || owner == null) return visit()
@@ -1287,16 +1277,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
             siteExposed = true
-            if (runCatching { session.showWebsite("main") }.getOrDefault(false)) review = review?.takeIf { it.path == place }?.copy(seen = true)
-            else {
+            if (!runCatching { session.showWebsite("main") }.getOrDefault(false)) {
                 ensureActive()
                 checkOwner()
                 status = "Could not open the site. Try again."
             }
         }.invokeOnCompletion {
             openingSite = false
-            // A page that never came up settles nothing.
-            if (review?.seen == false) review = null
         }
     }
 

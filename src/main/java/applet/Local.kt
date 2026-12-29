@@ -24,6 +24,7 @@ internal sealed interface Local {
     data class ShelfOf(val shelf: Shelf) : Local { override val page get() = true }
     data object Settings : Local { override val page get() = true; override val private get() = false }
     data class Section(val title: String) : Local { override val page get() = true }
+    data object Attempts : Local { override val page get() = true }
     data object Accounts : Local { override val page get() = true; override val private get() = false }
     data object Clock : Local { override val page get() = true; override val private get() = false }
     data object Help : Local { override val page get() = true; override val private get() = false }

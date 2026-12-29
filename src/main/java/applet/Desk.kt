@@ -126,11 +126,12 @@ import org.json.JSONObject
     override val casting get() = false
 
     fun refused(what: String = "YouTube Music didn’t take that.", player: Boolean = false) = said.show(what, "Open page", player = player, run = ::visit)
-    /** Asks for the result once the person is back from the site. Only their yes ends the attempt. */
-    fun reviewed(review: Review) {
-        if (review.owner != app.owner) return
-        ask("Did you see the result?", "You were on YouTube Music to check a change that had no answer. If you saw how it ended, you can use that button again.", "I saw it", "Not yet") { ledger.clear(review.owner, review.what) }
+    /** Ends one uncertain change on the person's word. */
+    fun settle(attempt: Attempt) {
+        if (attempt.owner != app.owner) return
+        if (!ledger.settle(attempt)) said.show("Could not save that. The change stays in the list.")
     }
+    fun look(attempt: Attempt) { if (attempt.owner == app.owner) finish(attempt.path) }
     /** Says that a button leads to the site before it does. Nothing here changes the account yet. */
     private fun handoff(title: String, detail: String, player: Boolean = false, refuse: () -> Unit = {}, go: () -> Unit) =
         ask(title, "This can’t be done here yet. $detail", if (player) "Open player" else "Open page", refuse = refuse, answer = go)

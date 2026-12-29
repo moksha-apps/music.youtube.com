@@ -35,7 +35,7 @@ private fun mark(title: String) = title.lowercase().let {
 @Composable private fun Part(title: String) = Eyebrow(title, Modifier.padding(start = Gutter, top = 20.dp, bottom = 6.dp))
 
 /** The site's own settings first, then what belongs to this phone. */
-@Composable internal fun SettingsPage(signedIn: Boolean, account: Account?, count: Int, rows: List<Choice>?, lost: Boolean, back: () -> Unit,
+@Composable internal fun SettingsPage(signedIn: Boolean, account: Account?, count: Int, rows: List<Choice>?, lost: Boolean, unsure: Int, back: () -> Unit,
                                       section: (Choice) -> Unit, switch: () -> Unit, visit: () -> Unit, open: (Local) -> Unit) = Column(Modifier.fillMaxSize()) {
     PageBar("Settings", back)
     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -49,6 +49,7 @@ private fun mark(title: String) = title.lowercase().let {
         }
         if (signedIn) {
             item("site") { Part("On YouTube Music") }
+            if (unsure > 0) item("unsure") { SheetRow("Changes to check", Symbol.Clock, value = "$unsure", trailing = { Mark(Symbol.Right, muted, 18) }) { open(Local.Attempts) } }
             item("channel") { SheetRow("Channel", Symbol.Person, value = "Opens page", trailing = { Mark(Symbol.Site, muted, 18) }, press = visit) }
             item("premium") { SheetRow("Music Premium", Symbol.Crown, value = "Opens page", trailing = { Mark(Symbol.Site, muted, 18) }, press = visit) }
         }

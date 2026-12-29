@@ -45,13 +45,6 @@ private fun tabOf(path: String) = when {
     val session = client
     val desk = remember(session) { session?.let { Desk(this, stage, it, scope) } }
     DisposableEffect(desk) { this@Dashboard.desk = desk; onDispose { desk?.stop(); if (this@Dashboard.desk === desk) this@Dashboard.desk = null } }
-    // Back from looking at an uncertain change. The question waits until the account has proved itself again.
-    LaunchedEffect(review, owner, visiting, desk) {
-        val seen = review?.takeIf { it.seen } ?: return@LaunchedEffect
-        if (visiting || owner == null || desk == null) return@LaunchedEffect
-        review = null
-        desk.reviewed(seen)
-    }
     LaunchedEffect(problem) { if (problem.isNotEmpty()) { stage.messages.show(problem, plain = true); problem = "" } }
     val fresh = slots[selected] in pending && !touring && owner == null
 
@@ -303,13 +296,14 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     fun nothing() = stage.messages.show("This phone has no screen for that.")
     when (local) {
         is Local.ShelfOf -> ShelfPage(local.shelf, back)
-        Local.Settings -> SettingsPage(owner != null, accountList().firstOrNull { it.current }, slots.size, remote?.rows, remote?.lost == true, back, { tab ->
+        Local.Settings -> SettingsPage(owner != null, accountList().firstOrNull { it.current }, slots.size, remote?.rows, remote?.lost == true, desk.ledger.of(owner).size, back, { tab ->
             if (!tab.on) desk.turnTo(tab)
             desk.local(Local.Section(tab.title))
         }, { stage.sheet = Local.Switcher }, desk::visit, desk::local)
         is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, back, desk::bySettings)
         Local.Accounts -> AccountsPage(accountList(), if (deleting.isNotEmpty()) "An account’s data is still being erased. It finishes the next time the app opens." else "", back,
             { stage.sheet = Local.AccountMenu(it.slot) }, { switchAccount(null) }) { account, to -> reorder(account.handle, to) }
+        Local.Attempts -> AttemptsPage(desk.ledger.of(owner), back, desk::look, desk::settle)
         Local.Clock -> ClockPage(this, transport?.track?.let { if (transport?.sleepAtEnd?.isNotEmpty() == true) "End of song" else transport?.sleepMinutes?.takeIf { it > 0 }?.let { "$it min left" } ?: "Off" }.orEmpty(), back,
             { stage.playerSheet = PlayerSheet.SLEEP }, ::nothing)
         Local.Help -> HelpPage(this, back, desk::visit, { stage.close(); if (mounted) reloadHome() else recreate() }, ::nothing)
