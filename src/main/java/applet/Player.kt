@@ -105,7 +105,8 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
     val tuck = animateFloatAsState(if (panel != null) 1f else 0f, if (panel != null) Motion.page() else Motion.leave(), label = "panel")
     // A Back gesture draws the panel a little way down before it closes.
     val tucked = remember { derivedStateOf { tuck.value * (1f - .12f * pulled()) } }
-    val folding by remember { derivedStateOf { tucked.value > 0f } }
+    // Below this the panel can't be seen, and what can't be seen isn't there: it would still take the player's touches.
+    val folding by remember { derivedStateOf { tucked.value > .3f } }
     val folded by remember { derivedStateOf { tucked.value >= 1f } }
     val swipe = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -118,23 +119,27 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
     DisposableEffect(Unit) { onDispose { frame(null) } }
     // The large player is really there: up, not behind a panel, and on a screen that is on.
     val seen by remember { derivedStateOf { lift.up && lift.far.value > .9f && tucked.value < .1f } }
+    // The mini player fades out before the large one fades in, so only one of them is ever there.
+    val small by remember { derivedStateOf { lift.far.value < .25f } }
+    val firm by remember { derivedStateOf { lift.up && lift.far.value > .3f } }
     val drag = Modifier.draggable(rememberDraggableState { lift.drag(it / height) }, Orientation.Vertical,
         onDragStopped = { lift.release(it / height) })
     Box(Modifier.fillMaxSize().onSizeChanged { height = it.height.coerceAtLeast(1); width = it.width.coerceAtLeast(1) }.graphicsLayer { translationY = (1f - lift.far.value) * bar().top }
         .drawWithContent {
             val from = bar().height
             clipRect(bottom = from + (size.height - from) * (lift.far.value * 1.5f).coerceAtMost(1f)) { this@drawWithContent.drawContent() }
-        }.departing(!lift.up).background(Night).onGloballyPositioned { spots.root = it }
-        .still()) {
+        }.hushed(!lift.up).background(Night).onGloballyPositioned { spots.root = it }
+        .still().then(if (panel == null || !lift.up) drag else Modifier)) {
+        if (small) Box(Modifier.graphicsLayer { alpha = (1f - lift.far.value * 4f).coerceIn(0f, 1f) }.departing(true)) { miniature() }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((lift.far.value - .25f) / .6f).coerceIn(0f, 1f) }) {
-            if (!folded) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (tucked.value * 1.8f).coerceAtMost(1f) }.departing(panel != null).then(drag)) {
+            if (!folded) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (tucked.value * 1.8f).coerceAtMost(1f) }.departing(panel != null)) {
                 FullPlayer(now, deck, seen && front && panel == null, lift::shut, open, Modifier.pointerSwipe(now.track, swipe, scope, { width }) { forward ->
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val song = live.track
                     if (song != null) if (forward) deck.next() else deck.send("previous")
                 }) { found -> spots.root?.let { spots.full = it.localBoundingBoxOf(found, false) } }
             }
-            if (folding) Column(Modifier.fillMaxSize().graphicsLayer { alpha = ((tucked.value - .3f) / .7f).coerceIn(0f, 1f) }.departing(panel == null)) {
+            if (folding || panel != null) Column(Modifier.fillMaxSize().graphicsLayer { alpha = ((tucked.value - .3f) / .7f).coerceIn(0f, 1f) }.departing(panel == null)) {
                 PanelHead(now, deck, drag, { open(null) }) { found -> spots.root?.let { spots.head = it.localBoundingBoxOf(found, false) } }
                 val names = tabs.filter { it in now.track?.tabs.orEmpty() }
                 var last by remember { mutableStateOf(panel.orEmpty()) }
@@ -148,7 +153,8 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
                 }
             }
         }
-        Box(Modifier.graphicsLayer { alpha = (1f - lift.far.value * 4f).coerceIn(0f, 1f) }) { miniature() }
+        // On its way in or out nothing can be pressed by accident, but a finger still catches the sheet.
+        if (!firm) Box(Modifier.fillMaxSize().still())
         // The travelling cover. Its size changes in layout only while it moves.
         val track = now.track
         val hidden = now.video && settled || track?.failed == true && !folding

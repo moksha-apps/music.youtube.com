@@ -254,8 +254,19 @@ internal fun Modifier.departing(gone: Boolean): Modifier = composed {
     val now by rememberUpdatedState(gone)
     pointerInput(Unit) {
         awaitPointerEventScope { while (true) { val event = awaitPointerEvent(PointerEventPass.Initial); if (now) event.changes.forEach { it.consume() } } }
-    }.onPreviewKeyEvent { now && it.key != Key.Back }.then(if (gone) Modifier.clearAndSetSemantics { } else Modifier)
+    }.hushed(gone)
 }
+
+/** Tells whether a finger rests on this, without taking anything from what it touches. */
+internal fun Modifier.handled(tell: (Boolean) -> Unit): Modifier = composed {
+    val now by rememberUpdatedState(tell)
+    DisposableEffect(Unit) { onDispose { now(false) } }
+    pointerInput(Unit) { awaitPointerEventScope { while (true) now(awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) } }
+}
+
+/** Takes keys, focus and the screen reader away from what lies hidden, and leaves touch to whatever covers it. */
+internal fun Modifier.hushed(hidden: Boolean): Modifier = if (!hidden) this else
+    focusProperties { onEnter = { cancelFocusChange() } }.focusGroup().onPreviewKeyEvent { it.key != Key.Back }.clearAndSetSemantics { }
 
 /** Text so large that a line with a button beside it needs two rows. */
 @Composable
