@@ -2,12 +2,77 @@ import { definePageModule, feed, startAgent, value } from '@moksha/page';
 
 const documentKey = crypto.randomUUID();
 // The address this document was asked for. The site often writes another one over it once it knows the page: an album
-// opens as /browse/… and continues as /playlist?list=…. Until something here is pressed, both name the same page.
+// opens as /browse/… and continues as /playlist?list=…. It may do that once, and only until something here is pressed.
 const opened = location.pathname + location.search;
 let pressed = false;
 // The mood that was pressed here, so that the page it opens can be told from any other one.
 let mood = '';
-const asked = () => !pressed && location.pathname + location.search !== opened ? opened : undefined;
+let rewritten = '';
+function asked() {
+  const here = location.pathname + location.search;
+  if (pressed || here === opened) return;
+  rewritten ||= here;
+  return here === rewritten ? opened : undefined;
+}
+
+// An album is asked for by its own ID and answers with the ID of a list. Only the album's page itself can say that the two
+// belong together. It does so in what the site served for this very document: its canonical address, or the answer to the
+// request for this album ID. Later parts of the page may contradict that, but they never replace it.
+const albumId = /^\/browse\/(MPREb_[A-Za-z0-9_-]+)$/.exec(opened)?.[1] ?? '';
+const albumList = /^OLAK5uy_[A-Za-z0-9_-]+$/;
+const named = new Set<string>();
+let served = false;
+let albumOwner = '';
+function listNamed(address: string) {
+  try {
+    const url = new URL(address, origin);
+    const lists = url.searchParams.getAll('list');
+    return url.origin === origin && url.pathname === '/playlist' && lists.length === 1 ? lists[0] : '';
+  } catch { return ''; }
+}
+function readServed(doc: Document, whole: boolean) {
+  if (!albumId || served || pressed) return;
+  for (const link of doc.querySelectorAll<HTMLLinkElement>('link[rel=canonical]')) {
+    const list = listNamed(link.href);
+    if (list) named.add(list);
+  }
+  if (!whole) return;
+  served = true;
+  // The page carries the site's answers as text: the request, its ID and then what came back.
+  const plain = (text: string) => text.replace(/\\+x([0-9a-f]{2})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/\\+u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))).replace(/\\+\//g, '/');
+  for (const script of doc.querySelectorAll('script')) {
+    const parts = (script.textContent ?? '').split('initialData.push(');
+    for (const part of parts.slice(1)) {
+      const data = part.indexOf('data:');
+      const id = /"browseId"\s*:\s*"([^"]+)"/.exec(plain(part.slice(0, Math.min(data, 2000))))?.[1];
+      if (data < 0 || id !== albumId) continue;
+      for (let at = part.indexOf('urlCanonical'); at >= 0; at = part.indexOf('urlCanonical', at + 1)) {
+        const list = listNamed(/^urlCanonical"\s*:\s*"([^"]+)"/.exec(plain(part.slice(at, at + 600)))?.[1] ?? '');
+        if (list) named.add(list);
+      }
+    }
+  }
+}
+// The album's list, as long as the address, the header and the songs all agree with what was served, for one owner.
+function albumOf(doc: Document) {
+  if (!albumId || pressed) return;
+  const owner = principal() || 'guest';
+  albumOwner ||= owner;
+  const list = new URLSearchParams(location.search).get('list') ?? '';
+  if (owner !== albumOwner || named.size !== 1 || !named.has(list) || !albumList.test(list) || listNamed(location.href) !== list) return;
+  const header = pageHeader(doc);
+  const paths = header ? playbackLinks(header).map(link => link.path) : [];
+  for (const item of doc.querySelectorAll(itemSelector))
+    if (item.getClientRects().length && !item.closest('[hidden],ytmusic-player-page,ytmusic-player-queue,ytmusic-carousel-shelf-renderer,ytmusic-grid-renderer'))
+      paths.push(itemLink(item)?.href ?? '');
+  // A mix made from the album has a list of its own and says nothing about this one.
+  for (const path of paths) {
+    const other = path && new URL(path, origin).searchParams.get('list');
+    if (other && other !== list && !other.startsWith('RD')) return;
+  }
+  return list;
+}
 // A new watch document has no verified native playback request yet.
 let blocked = true;
 // Keep a refresh bounded even when a radio station loads dozens of entries.
@@ -1046,7 +1111,7 @@ function catalog(doc: Document) {
     if (dialog) rows[0].value.playlistDialog = {label: dialog.label, token: dialog.token};
     const more = rows.length > batchSize + fixed;
     if (more) rows.pop();
-    Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc), asked: asked(), mood: mood && pathname.startsWith('/moods_and_genres') ? mood : undefined});
+    Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc), asked: asked(), album: albumOf(doc), mood: mood && pathname.startsWith('/moods_and_genres') ? mood : undefined});
   }
   return rows;
 }
@@ -2109,7 +2174,7 @@ startAgent(definePageModule({
     let lastGuest = '';
     let doubt = { about: '', since: 0 };
     const trouble = (title: string) => [{ key: 'trouble', value: { title, subtitle: '', path: '', image: '', section: '',
-      route: location.pathname + location.search, documentKey, asked: asked() } }];
+      route: location.pathname + location.search, documentKey, asked: asked(), album: albumOf(doc) } }];
     const unread = () => {
       const found = unreadable(doc);
       if (!found) { doubt = { about: '', since: 0 }; return []; }
@@ -2153,7 +2218,10 @@ startAgent(definePageModule({
       }, last || lastGuest ? 350 : 120);
     };
     scheduleCatalog = schedule;
+    readServed(doc, !!doc.readyState && doc.readyState !== 'loading');
+    doc.addEventListener('DOMContentLoaded', () => { readServed(doc, true); schedule(); });
     const observer = new MutationObserver(changes => {
+      if (!served && !named.size) readServed(doc, false);
       if (location.pathname !== '/watch') {
         // For a batch-sized mutation burst, discard the map once. Walking
         // every changed descendant costs more than reading the window again.

@@ -183,20 +183,32 @@ internal fun samePage(wanted: String, arrived: String): Boolean {
     return from.queryParameterNames.all { from.getQueryParameters(it) == to.getQueryParameters(it) }
 }
 
+private val ALBUM = Regex("/browse/MPREb_[A-Za-z0-9_-]+")
+private val LIST = Regex("OLAK5uy_[A-Za-z0-9_-]+")
+
+/** Whether [path] is an album's own page, which answers with the address of a list. */
+internal fun isAlbum(path: String) = ALBUM.matches(path)
+
 /**
- * Whether [route] can be the site's own address for the page that was asked for as [wanted]. An album is asked for by its page and
- * answers as a playlist, and a channel answers by its handle. A start page, a search or a player is never such an answer, and an
- * address that names another list is another page.
+ * Whether [route] is the site's own address for the page that was asked for as [wanted]. A playlist and a channel keep their ID in both, a
+ * channel can also answer by its handle, and an album answers with the one list that its page named as [album]. Any other address is another
+ * page: a part of the library, for example, never answers for another part.
  */
-internal fun answers(wanted: String, route: String): Boolean {
-    if (!route.startsWith("/") || unclear(route) || wanted.startsWith(MOODS)) return false
-    val at = route.substringBefore('?').trimEnd('/')
-    if (at.isEmpty() || at == "/explore" || at == "/search" || at == "/watch" || at.startsWith(MOODS)) return false
-    if (at.startsWith("/library") && !wanted.startsWith("/library")) return false
-    val list = Uri.parse(route).getQueryParameter("list").orEmpty()
-    val from = Uri.parse(wanted)
-    val named = from.getQueryParameter("list") ?: from.path.orEmpty().substringAfter("/browse/VL", "")
-    return named.isEmpty() || list.isEmpty() || named == list
+internal fun answers(wanted: String, route: String, album: String): Boolean {
+    if (!route.startsWith("/") || unclear(route)) return false
+    val from = wanted.substringBefore('?')
+    val to = Uri.parse(route)
+    val at = to.path.orEmpty().trimEnd('/')
+    val list = if (at == "/playlist") to.getQueryParameters("list").singleOrNull().orEmpty() else ""
+    val id = from.substringAfter("/browse/", "")
+    return when {
+        isAlbum(wanted) -> LIST.matches(album) && list == album
+        id.startsWith("VL") -> list.isNotEmpty() && list == id.drop(2)
+        id.startsWith("MPSP") -> list.isNotEmpty() && list == id.drop(4)
+        id.startsWith("UC") -> at == "/channel/$id" || at.startsWith("/@")
+        from.startsWith("/channel/UC") -> at.startsWith("/@") && from.count { it == '/' } == 2 && at.count { it == '/' } == 1
+        else -> false
+    }
 }
 
 /** Follows the catalogue of the current document and drops anything another page published. */
@@ -206,6 +218,8 @@ internal class Browser(private val session: Session, val document: String, val p
     // and from then on only that very address counts. The site can also keep the address of the buttons. That one belongs to no mood.
     private val opening = path.startsWith("#mood")
     private var bound = if (opening) "" else path
+    /** The list this album answered with. Every later batch has to name the same one. */
+    private var list = ""
     private fun mine(items: List<Item<JSONObject>>): List<Item<JSONObject>> {
         val rows = items.filter { it.value.optString("documentKey") == document }
         // Every row of a page names the same address, so each address is compared once.
@@ -213,9 +227,10 @@ internal class Browser(private val session: Session, val document: String, val p
         // The page names the address this document was opened with for as long as nothing in it was pressed.
         val asked = rows.firstOrNull()?.value?.optString("asked").orEmpty()
         val kept = asked.isNotEmpty() && bound.isNotEmpty() && samePage(bound, asked)
+        val album = rows.firstOrNull()?.value?.optString("album").orEmpty().takeIf { list.isEmpty() || it == list }.orEmpty()
         if (bound.isNotEmpty()) return rows.filter { row ->
-            routes.getOrPut(row.value.optString("route")) { row.value.optString("route").let { samePage(bound, it) || kept && answers(bound, it) } }
-        }
+            routes.getOrPut(row.value.optString("route")) { row.value.optString("route").let { samePage(bound, it) || kept && answers(bound, it, album) } }
+        }.also { if (it.isNotEmpty() && album.isNotEmpty()) list = album }
         val route = rows.map { it.value.optString("route") }.distinct().singleOrNull().orEmpty()
         // The page says which mood was pressed in it, and only on a page of moods.
         val named = rows.firstOrNull()?.value?.optString("mood") == path.substringAfter(':')
@@ -224,7 +239,7 @@ internal class Browser(private val session: Session, val document: String, val p
     var page by mutableStateOf<Page?>(null)
         private set
 
-    /** "slow" while the site takes long, "failed" when its feed ended, "moved" when the site shows another page, and "region", "changed" or
+    /** "slow" while the site takes long, "failed" when its feed ended, "moved" when the site shows another page, "album" when nothing says that it is the album, and "region", "changed" or
      *  "quiet" when the loaded page says so. */
     var trouble by mutableStateOf("")
         private set
@@ -288,7 +303,7 @@ internal class Browser(private val session: Session, val document: String, val p
                         } else {
                             clear()
                             // This document shows something, only not what was asked for. Waiting longer would not change that.
-                            if (!state.cached && state.items.any { it.value.optString("documentKey") == document && (bound.isNotEmpty() || !it.value.optString("route").startsWith(MOODS)) }) { slow.cancel(); trouble = "moved" }
+                            if (!state.cached && state.items.any { it.value.optString("documentKey") == document && (bound.isNotEmpty() || !it.value.optString("route").startsWith(MOODS)) }) { slow.cancel(); trouble = if (isAlbum(bound)) "album" else "moved" }
                         }
                     } else if (state is FeedState.Failed || state is FeedState.Closed) {
                         slow.cancel()

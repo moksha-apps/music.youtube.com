@@ -34,6 +34,10 @@ private val Whole = Modifier.fillMaxHeight()
             Action("Try again", tone = Tone.MAIN, icon = Symbol.Refresh) { host.retry() }
             Action("Open original page") { host.visit() }
         }
+        "album" -> Blank("This album didn’t open properly", "YouTube Music opened a page that doesn’t name this album as its own, so nothing of it is shown here.", Art.Peaks, Whole) {
+            Action("Try again", tone = Tone.MAIN, icon = Symbol.Refresh) { host.retry() }
+            Action("Open on YouTube Music") { host.visit() }
+        }
         "quiet" -> Blank("Nothing to show", "YouTube Music finished loading this page and left it empty.", Art.Bars, Whole) {
             Action("Try again", tone = Tone.MAIN, icon = Symbol.Refresh) { host.retry() }
             Action("Open original page") { host.visit() }
