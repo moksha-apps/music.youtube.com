@@ -77,7 +77,7 @@ internal class CatalogMemory {
 
     /**
      * Changes the one choice the person just made and leaves the others as they are. [live] is false when the page it was made on is no
-     * longer the proven one in front. False when the choice only holds until the app closes.
+     * longer the proven one in front. False when the choice only holds until the person leaves the app.
      */
     fun display(sort: String? = null, asGrid: Boolean? = null, route: String? = null, live: Boolean): Boolean {
         val key = libraryKey

@@ -509,10 +509,10 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             val proof = desk.stage.proofs
             val turn = visits
             fun live() = this@Body.open && memory === catalogMemory && proof == desk.stage.proofs && turn == visits && place === this@Body.place
-            LibraryPage(base, page, trouble, list, if (bare) "Site order" else memory.order, !bare && memory.grid, { order, grid ->
-                if (!memory.display(order, grid, live = live() && screen.page != null))
-                    desk.stage.messages.show("This choice lasts until you close the app. The saved ones can’t be read.")
-            }, ended, known = open && memory.restored) { memory.display(route = it, live = live()) }
+            /** A choice that could not be stored says so, whichever of the three it was. */
+            fun told(saved: Boolean) { if (!saved) desk.stage.messages.show("This choice only lasts while you stay in the app. The saved ones can’t be read.", plain = true) }
+            LibraryPage(base, page, trouble, list, if (bare) "Site order" else memory.order, !bare && memory.grid, { order, grid -> told(memory.display(order, grid, live = live() && screen.page != null)) },
+                ended, known = open && memory.restored) { told(memory.display(route = it, live = live())) }
         }
         // The site keeps an artist's discography under a channel address, so this comes before the artist's own page.
         place.hint?.kind == ARTIST_SHELF -> (hint ?: Entry("", "", kind = ARTIST_SHELF)).let {
