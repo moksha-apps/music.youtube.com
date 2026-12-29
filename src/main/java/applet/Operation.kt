@@ -21,7 +21,9 @@ internal fun choice(row: JSONObject) = Choice(row.optString("kind"), row.optStri
     row.optString("section"), row.optString("path"), row.optString("token"), row.optBoolean("on"), row.has("on"))
 
 /** One of the site's two pages. Only one operation at a time has a menu or dialog open on it. */
-internal class Lane(val session: Session, val context: String, val scope: CoroutineScope, val document: () -> String?, val owner: () -> String?) {
+internal class Lane(val session: Session, val context: String, val scope: CoroutineScope, val document: () -> String?, val owner: () -> String?,
+                    /** The site has something open that nobody here can answer for, so its page has to be loaded again. */
+                    val retire: () -> Unit = {}) {
     private val open = LinkedHashSet<Operation>()
     private var last: Operation? = null
 
@@ -76,7 +78,11 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
                 while (live && send("begin") { put("item", item) } != true) delay(150)
                 live
             } == true
-            if (!ready) return@launch fail()
+            if (!ready) {
+                // What is in the way was not opened from here, so it is not closed from here either.
+                if (live && send("blocked") == true && live) { this@Operation.cancel(); lost = true; return@launch lane.retire() }
+                return@launch fail()
+            }
             launch { follow() }
             val done = try { live && opener() } catch (_: ClientFailure) { false }
             if (!done || !live) return@launch fail()
@@ -108,16 +114,16 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
         catch (_: Exception) { fail() }
     }
 
-    /** Null when nobody can tell whether the site took it. */
+    /** Null when nobody can tell whether the site took it, or when it was never asked. */
     private suspend fun send(action: String, fill: JSONObject.() -> Unit = {}): Boolean? {
-        fun may() = proven && (action == "close" || action == "end" || live && open)
-        if (!may()) return false
-        try { if (lane.session.accountScope(lane.context) != owner) return false } catch (_: ClientFailure) { return false }
+        if (!live || !open || !checked()) return null
         // The person may have closed it while the account was being checked.
-        if (!may()) return false
-        return try { lane.session.tell(lane.context, name, JSONObject().put("action", action).put("document", document).put("operation", id).apply(fill)) }
-        catch (_: ClientFailure) { null }
+        return if (live && open) tell(action, fill) else null
     }
+    private suspend fun checked() = try { lane.session.accountScope(lane.context) == owner } catch (_: ClientFailure) { false }
+    private suspend fun tell(action: String, fill: JSONObject.() -> Unit = {}): Boolean? =
+        try { lane.session.tell(lane.context, name, JSONObject().put("action", action).put("document", document).put("operation", id).apply(fill)) }
+        catch (_: ClientFailure) { null }
 
     /** Presses one shown line. True only says that the site took the press. Null when nobody can tell. */
     suspend fun press(choice: Choice): Boolean? {
@@ -136,26 +142,36 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
     private fun fail() {
         if (ended) return
         val tell = !dropped
-        lane.scope.launch { send("end") }
         cancel()
         lost = tell
+        clear("end")
     }
 
-    /** Closes what the site has open and ends. Safe to call twice. */
-    fun close() {
-        if (!open) return
-        open = false
-        dropped = true
-        lane.scope.launch { try { withContext(NonCancellable) { withTimeoutOrNull(4_000) { send("close") } } } finally { cancel(false) } }
-    }
+    /** Closes what the site has open and ends. Safe to call twice. A sheet that is leaving keeps its last lines. */
+    fun close() { cancel(false); clear() }
 
-    /** Closes what the site still has open for one that ended before. The page ignores it once something else was opened. */
-    fun clear() { lane.scope.launch { withTimeoutOrNull(4_000) { send("close") } } }
+    /** The account or page is not certain any more. */
+    internal fun withdraw() { cancel(); clear() }
 
-    /** The account or page is not certain any more, so nothing can be sent. If the very same ones are proven again, the site's menu still closes. */
-    internal fun withdraw() {
-        cancel()
-        lane.scope.launch { withTimeoutOrNull(30_000) { snapshotFlow { proven }.first { it }; send("close") } }
+    /** The site's menu may still have to be closed for this one. */
+    private var owed = true
+    /**
+     * Has the site close what it has open for this, once, however often and in whichever way this ends. It waits for the very same account
+     * and page. The page closes only what was opened for this, and says no when something else is there.
+     */
+    private fun clear(action: String = "close") {
+        if (!owed) return
+        owed = false
+        lane.scope.launch {
+            withTimeoutOrNull(30_000) {
+                while (true) {
+                    snapshotFlow { proven }.first { it }
+                    if (checked() && proven) break
+                    delay(150)
+                }
+                if (tell(action) == false && proven) lane.retire()
+            }
+        }
     }
 
     /** Ends without closing anything on the site, so its menu is still there for the person who goes to look. */

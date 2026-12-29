@@ -1284,6 +1284,9 @@ class MainActivity : ComponentActivity() {
         load(if (valid(place.path)) place.path else if (valid(path)) path else "/", renew)
     }
 
+    /** Loads the page in front again under what it shows. False when that is on its way already, or when the site is in front. */
+    internal fun renew(): Boolean = (mounted && foreground && !visiting && !openingSite && !loading).also { if (it) reload(renew = false) }
+
     internal fun tour() { if (signedOut) touring = true }
 
     /**

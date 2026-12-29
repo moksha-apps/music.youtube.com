@@ -494,7 +494,12 @@ type Operation = {
   settings?: boolean; choices?: Map<string, string>;
   /** The last line pressed. Credits can only follow a press. */
   pressed: string; closed: boolean; before: string; until: number;
+  /** The page it was asked on, what of it was seen open there with what each held, and how many more things may still open for it. */
+  route: string; seen: Map<HTMLElement, unknown>; due: number;
+  /** The one Escape was sent for it. */
+  spent: boolean;
 };
+const routeNow = () => location.pathname + location.search;
 const operationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 let operation: Operation | undefined;
 
@@ -593,23 +598,54 @@ function settle(rows: Choice[]) {
 
 function popupRows(doc: Document, id: string) {
   if (operation?.id !== id) return {rows: [] as Choice[], targets: new Map<string, HTMLElement>()};
+  track(doc, operation);
   const found = popupChoices(doc, operation);
   settle(found.rows);
   return found;
 }
 
-// Questions and forms are never read here, but one that is open is in the way.
-const popupSelector = 'ytmusic-add-to-playlist-renderer, yt-confirm-dialog-renderer, ytmusic-confirm-dialog-renderer, ytmusic-playlist-form';
-const popupOpen = (doc: Document) => popupChoices(doc).rows.length > 0 ||
-  Array.from(doc.querySelectorAll<HTMLElement>(popupSelector)).some(exposed);
-function escapePopup(doc: Document) {
+// Everything the site can have open over the page. Questions and forms are never read here, but one that is open is in the way.
+const popupSelector = 'ytmusic-menu-popup-renderer, ytmusic-multi-select-menu-renderer, ytmusic-dismissable-dialog-renderer, ytmusic-dialog, ' +
+  'ytmusic-settings-page, ytmusic-add-to-playlist-renderer, yt-confirm-dialog-renderer, ytmusic-confirm-dialog-renderer, ytmusic-playlist-form';
+const partOf = (popup: Element, selector: string) => popup.matches(selector) ? popup : popup.querySelector(selector);
+// Each with the outermost element it stands in, so a dialog and its content are one thing.
+function popups(doc: Document) {
+  const open = Array.from(doc.querySelectorAll<HTMLElement>(popupSelector)).filter(exposed);
+  return open.filter(popup => !popup.parentElement?.closest(popupSelector));
+}
+// Whether [popup] holds what [asked] opened, by what is in it.
+function madeFor(popup: HTMLElement, asked: Operation) {
+  if (partOf(popup, 'yt-confirm-dialog-renderer, ytmusic-confirm-dialog-renderer, ytmusic-playlist-form, ytmusic-add-to-playlist-renderer')) return false;
+  const menu = partOf(popup, 'ytmusic-menu-popup-renderer, ytmusic-multi-select-menu-renderer');
+  if (menu) return (!!asked.video || asked.lists.size > 0 || !!asked.choices) && ownMenu(dataOf(menu), asked);
+  if (partOf(popup, 'ytmusic-settings-page')) return !!asked.settings;
+  return !!asked.pressed && !!partOf(popup, 'ytmusic-dismissable-dialog-content-section-renderer');
+}
+const holds = (popup: HTMLElement) => dataOf(partOf(popup, 'ytmusic-menu-popup-renderer, ytmusic-multi-select-menu-renderer') ?? popup);
+// Notes what opened for [asked], once for each thing it may open. What was gone or holds something else since then is not its own any more.
+function track(doc: Document, asked: Operation) {
+  const open = popups(doc);
+  for (const [popup, held] of asked.seen) if (!open.includes(popup) || holds(popup) !== held) asked.seen.delete(popup);
+  if (asked.route === routeNow()) for (const popup of open)
+    if (asked.due > 0 && !asked.seen.has(popup) && madeFor(popup, asked)) { asked.due--; asked.seen.set(popup, holds(popup)); }
+  return {open, own: open.every(popup => asked.seen.has(popup))};
+}
+// Closes what is open for [asked], with one Escape at most. The whole page hears it, so nothing else may be open. False when something is
+// open and nobody can tell that it is the same thing.
+function dismiss(doc: Document, asked: Operation) {
+  const {open, own} = track(doc, asked);
+  if (!open.length || asked.spent) return true;
+  if (!own || asked.route !== routeNow()) return false;
+  asked.spent = true;
   doc.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, composed: true} as KeyboardEventInit));
+  return true;
 }
 
 function beginOperation(args: Record<string, any>, doc: Document, owner: string) {
   if (typeof args.operation !== 'string' || !operationId.test(args.operation) || operation?.id === args.operation) return false;
   settle(popupChoices(doc).rows);
-  if (popupOpen(doc)) { escapePopup(doc); return false; }
+  // What the last one left open is closed. Anything else is somebody else's, and nothing opens over it.
+  if (popups(doc).length) { if (operation?.owner === owner) dismiss(doc, operation); return false; }
   if (operation && operation.owner === owner && Date.now() < operation.until) return false;
   let video = '';
   let lists = new Set<string>();
@@ -623,7 +659,8 @@ function beginOperation(args: Record<string, any>, doc: Document, owner: string)
     if (!video) lists = listsFor(doc, args.item);
     if (!video && !lists.size) return false;
   }
-  operation = {id: args.operation, owner, video, lists, pressed: '', closed: false, before: '', until: Date.now() + 4000};
+  operation = {id: args.operation, owner, video, lists, pressed: '', closed: false, before: '', until: Date.now() + 4000,
+    route: routeNow(), seen: new Map(), due: 1, spent: false};
   return true;
 }
 
@@ -725,14 +762,16 @@ function watchPopup(key: string, signal: AbortSignal, publish: (rows: Choice[]) 
 // One press for one gesture, and only on a line that shows something. A used token never presses twice.
 function pressPopup(args: Record<string, any>, doc: Document) {
   const owner = principal();
-  if (!owner || args.document !== documentKey) return false;
+  const leaves = args.action === 'end' || args.action === 'close';
+  if (!owner || args.document !== documentKey) return leaves;
   if (args.action === 'begin') return beginOperation(args, doc, owner);
-  if (!operation || operation.id !== args.operation || operation.owner !== owner) return false;
-  if (args.action === 'end' || args.action === 'close') {
+  if (args.action === 'blocked') return popups(doc).length > 0;
+  // One that was replaced has nothing left to close. False says that something is in the way that this one can't answer for.
+  if (!operation || operation.id !== args.operation || operation.owner !== owner) return leaves;
+  if (leaves) {
     operation.closed = true;
     if (args.action === 'end') operation.until = 0;
-    if (popupOpen(doc)) escapePopup(doc);
-    return true;
+    return dismiss(doc, operation);
   }
   if (args.action !== 'press' || operation.closed || !args.token) return false;
   const {rows, targets} = popupRows(doc, args.operation);
@@ -744,6 +783,7 @@ function pressPopup(args: Record<string, any>, doc: Document) {
     operation.pressed = row.title;
     operation.before = outline(rows);
     operation.until = Date.now() + 4000;
+    if (row.section !== 'view') operation.due = 1;
   }
   button.click();
   return true;

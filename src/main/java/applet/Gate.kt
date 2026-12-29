@@ -35,7 +35,7 @@ internal object Gate {
             // What plays belongs to an account, so the page compares its own proof with the one the app saw. Only Pause needs none.
             "startItem" -> args.optString("proof").isNotEmpty()
             "transport" -> action == "pause" || action in playback && args.optString("proof").isNotEmpty() && (action !in menus || args.optBoolean("opens"))
-            "popup", "playerPopup" -> action in setOf("begin", "end", "close") || action == "press" && looks(args.optString("kind"), args.optString("section"), args.optString("title"))
+            "popup", "playerPopup" -> action in setOf("begin", "blocked", "end", "close") || action == "press" && looks(args.optString("kind"), args.optString("section"), args.optString("title"))
             else -> command in reads
         }
     }

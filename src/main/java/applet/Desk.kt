@@ -180,8 +180,10 @@ private const val FILTER = 8_000L
 
 /** Turns what people press into one checked request each, and says what came of it. */
 @Stable internal class Desk(private val app: MainActivity, val stage: Stage, private val session: Session, private val scope: CoroutineScope) : Host {
-    val main = Lane(session, "main", scope, { app.document.takeIf { app.owner != null } }) { app.owner }
-    val player = Lane(session, "player", scope, { app.playerDocument.takeIf { it.isNotEmpty() } }) { app.owner }
+    val main = Lane(session, "main", scope, { app.document.takeIf { app.owner != null } }, { app.owner }) {
+        if (app.renew()) said.show("YouTube Music had something else open, so this page loads again.", plain = true)
+    }
+    val player = Lane(session, "player", scope, { app.playerDocument.takeIf { it.isNotEmpty() } }, { app.owner })
     /** Shared with everything else that changes the account, and kept when this desk is made again. */
     val ledger = app.ledger
     /** Grows whenever everything in progress is dropped. A job from before may not say anything any more. */
@@ -303,7 +305,7 @@ private const val FILTER = 8_000L
         stage.close()
         if (operation.player) app.openPlayer() else visit()
         // The way there can ask something more. Without a yes to that one nobody goes to look, so the menu closes after all.
-        if (stage.question != null) stage.entrust(operation::clear)
+        if (stage.question != null) stage.entrust(operation::close)
     }
     /** The same for a page whose address is known. */
     private fun finish(route: String) { stage.close(); app.visitPlace(route) }
