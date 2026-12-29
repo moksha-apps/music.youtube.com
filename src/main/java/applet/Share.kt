@@ -139,9 +139,10 @@ internal suspend fun Context.keep(picture: Bitmap, sure: () -> Boolean): android
     try {
         target = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
         val written = contentResolver.openOutputStream(target)?.use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) } == true
-        // Asking and finishing are one step on the main thread, where the account can't change in between.
-        finished = written && withContext(Dispatchers.Main) {
-            sure() && contentResolver.update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0
+        // Asking, finishing and noting it are one step on the main thread. The account can't change in between, and a Stop that comes
+        // on the way back can't delete a picture that other apps already see.
+        if (written) withContext(Dispatchers.Main) {
+            if (sure()) finished = contentResolver.update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0
         }
     } catch (stopped: CancellationException) { throw stopped }
     catch (_: Exception) {}
