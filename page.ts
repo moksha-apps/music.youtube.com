@@ -111,17 +111,24 @@ function itemLink(item: Element) {
     item.querySelector<HTMLAnchorElement>('a[href]');
 }
 
+// Whether a control carries a menu of its own that is not the one around it. Then nobody can tell which of them it opens.
+const otherMenu = (own: any, known: unknown) => !!own?.menu && Object.values(own.menu).some(part => !!part && typeof part === 'object' && part !== known);
+
 // True only for a button that opens a menu. Its own popup role says so. Without
 // a role it needs the name the site gives these buttons, and it has to belong to
 // a menu that has lines. Any other role speaks against it, whatever its name is.
+// So does a second menu, or an action of its own, whatever its role is.
 const opener = /^(?:action menu|more actions|more options)$/i;
 function opensMenu(button: HTMLElement) {
   const read = (name: string) => (button.getAttribute?.(name) ?? '').trim();
   if (read('aria-pressed') || read('aria-checked') || !apart(button) || button.closest('ytmusic-like-button-renderer')) return false;
   const role = read('aria-haspopup').toLowerCase();
-  if (role) return role === 'menu' || role === 'true';
   const menu = button.closest('ytmusic-menu-renderer');
-  return !!menu && dataOf(menu)?.items?.length > 0 && opener.test(read('aria-label') || clean(button));
+  const around = menu && dataOf(menu);
+  const own = dataOf(button);
+  if (own && own !== around && (menu && otherMenu(own, around) || acts({...own, menu: undefined}))) return false;
+  if (role) return role === 'menu' || role === 'true';
+  return around?.items?.length > 0 && opener.test(read('aria-label') || clean(button));
 }
 // Nothing here may send a form, follow a link or press what the site has put away.
 const apart = (node: HTMLElement) => {
@@ -197,7 +204,7 @@ function pageChoosers(doc: Document) {
     const choices = under(data, 'musicMultiSelectMenuRenderer').length === 1 ? viewChoices(list) : new Map<string, string>();
     // One button inside it is the opener only if it says so or carries that very list. Neither of the two may do anything else.
     const own = button === node ? data : dataOf(button);
-    const opener = controls.length < 2 && apart(button) && (role ? ['true', 'menu', 'listbox'].includes(role) : !!list && own?.menu?.musicMultiSelectMenuRenderer === list) &&
+    const opener = controls.length < 2 && apart(button) && !otherMenu(data, list) && !otherMenu(own, list) && (role ? ['true', 'menu', 'listbox'].includes(role) : !!list && own?.menu?.musicMultiSelectMenuRenderer === list) &&
       !acts({...data, menu: undefined}) && !acts(own && {...own, menu: own.menu === data?.menu ? undefined : own.menu});
     if (title) found.push({button, title, token: tokenFor(button), opens: opener && choices.size > 0, choices});
     if (found.length === 4) break;
@@ -931,6 +938,12 @@ const plainPress = (e: Event) => {
 // Everything else on the page is only a touch.
 function asksToPlay(target: EventTarget | null) {
   if (!(target instanceof Element) || target.closest('[disabled],[aria-disabled=true],[inert]')) return false;
+  // The browser follows the link around a control, whatever the control means. One that leaves this page plays nothing here.
+  const link = target.closest<HTMLAnchorElement>('a[href]');
+  if (link && (!['', '_self'].includes(link.target ?? '') || link.download || link.origin !== origin)) return false;
+  const watch = link?.pathname === '/watch';
+  // Without a song in its address nothing says what it would play.
+  if (watch && !videoId.test(new URLSearchParams(link!.search).get('v') ?? '')) return false;
   if (target.closest('ytmusic-you-there-renderer button')) return target.closest('button') === stillThere(target.ownerDocument);
   if (target.closest('ytmusic-player-bar #play-pause-button, ytmusic-player-bar .play-pause-button, ytmusic-player-bar .next-button, ' +
       'ytmusic-player-bar .previous-button, ytmusic-player .ytp-play-button, ytmusic-player .ytp-large-play-button')) return resting(target.ownerDocument);
@@ -944,8 +957,7 @@ function asksToPlay(target: EventTarget | null) {
   }
   const control = target.closest<HTMLElement>('a[href], button, [role=button], [role=menuitem], ytmusic-menu-navigation-item-renderer');
   if (!control) return !!target.closest('ytmusic-player .html5-video-container, ytmusic-player video') && resting(target.ownerDocument);
-  if (control instanceof HTMLAnchorElement && !['', '_self'].includes(control.target ?? '')) return false;
-  if (control instanceof HTMLAnchorElement && control.origin === origin && control.pathname === '/watch') return true;
+  if (watch && control === link) return true;
   // The control, or the line it belongs to, names the song or the list to play.
   const owner = control.closest<HTMLElement>('ytmusic-menu-navigation-item-renderer, ytmusic-button-renderer, yt-button-renderer') ?? control;
   return playable(dataOf(owner)?.navigationEndpoint);
