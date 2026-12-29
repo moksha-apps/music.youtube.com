@@ -6,7 +6,7 @@ import java.text.Normalizer
 private val accents = Regex("[\\u0300-\\u036f]")
 private val spaces = Regex("\\s+")
 
-private fun searchKey(text: String): String =
+internal fun searchKey(text: String): String =
     Normalizer.normalize(text.trim().lowercase(), Normalizer.Form.NFD)
         .replace(accents, "").replace(spaces, " ")
 

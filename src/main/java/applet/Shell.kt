@@ -410,7 +410,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
                     if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { if (work != null) desk.press(work, it) }) { stage.sheet = null; if (sheet.player) openPlayer() else visit() } }
             }
             is Local.Options -> if (desk != null) {
-                key(work) { SiteSheet(sheet.title, "", "", false, work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work, emptyList(), { if (work != null) desk.press(work, it) }) { stage.sheet = null; visit() } }
+                key(work) { SiteSheet(sheet.title, "", "", false, work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work, emptyList(), { if (work != null) desk.press(work, it) }, sheet.find) { stage.sheet = null; visit() } }
             }
             else -> Unit
         }

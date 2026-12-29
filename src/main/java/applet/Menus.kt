@@ -84,7 +84,7 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
 
 /** A menu the site opened for one item, or the credits of a song. The surface stays while its content changes. */
 @Composable internal fun SiteSheet(title: String, detail: String, image: String, round: Boolean, rows: List<Choice>?, lost: Boolean, busy: Boolean,
-                                   mine: List<MenuLine>, press: (Choice) -> Unit, visit: () -> Unit) {
+                                   mine: List<MenuLine>, press: (Choice) -> Unit, find: String = "", visit: () -> Unit) {
     val all = rows.orEmpty()
     val mode = if (all.any { it.kind == "credit" }) "credits" else "menu"
     // While a sheet leaves, or between two of the site's surfaces, the last lines stay readable. They cannot be pressed.
@@ -120,9 +120,17 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
                         }
                     } else if (title.isNotEmpty()) SheetTitle(title)
                     val plain = mine.isEmpty() && image.isEmpty()
-                    if (plain) {
+                    if (plain) Column(if (find.isNotEmpty() && last.count { it.kind == "choice" } > 8) Modifier.heightIn(min = 480.dp) else Modifier) {
                         if (all.isEmpty() && !lost) repeat(5) { SheetBone(it) }
-                        last.filter { it.kind == "choice" }.forEach { ChoiceRow(it.title, it.on, enabled = !off) { press(it) } }
+                        val choices = last.filter { it.kind == "choice" }
+                        var typed by remember { mutableStateOf("") }
+                        val long = find.isNotEmpty() && choices.size > 8
+                        if (long) Field(typed, { typed = it }, find, Modifier.padding(horizontal = Gutter, vertical = 12.dp), Symbol.Search, limit = 60)
+                        // This only narrows the lines the site sent. The chosen one is still pressed on the site by its own name.
+                        val wanted = searchKey(typed)
+                        val fitting = if (!long || wanted.isEmpty()) choices else choices.filter { wanted in searchKey(it.title) }
+                        if (long && fitting.isEmpty()) SheetNote("Nothing in this list is called “${typed.trim()}”.")
+                        fitting.forEach { ChoiceRow(it.title, it.on, enabled = !off) { press(it) } }
                     } else {
                         val lines = if (last.isEmpty() && !lost) (mine + expected.filter { e -> mine.none { it.text == e.text } }).sortedBy { it.rank } else menuLines(last, mine)
                         lines.forEach { line -> MenuRow(line, press) }
