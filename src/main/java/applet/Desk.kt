@@ -161,6 +161,9 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     fun closePlayer() { full = false; video = false; panel = null; playerSheet = null; if (lift.up) lift.shut() }
 }
 
+/** How long the site may take to show that a filter was chosen. */
+private const val FILTER = 8_000L
+
 /** Turns what people press into one checked request each, and says what came of it. */
 @Stable internal class Desk(private val app: MainActivity, val stage: Stage, private val session: Session, private val scope: CoroutineScope) : Host {
     val main = Lane(session, "main", scope, { app.document.takeIf { app.owner != null } }) { app.owner }
@@ -201,6 +204,26 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         scope.launch {
             withTimeoutOrNull(20_000) { snapshotFlow { !visit.stands || app.owner != null && site?.page != null }.first { it } }
             if (visit.stands) site?.page?.takeIf { app.owner != null }?.let(then) ?: late()
+        }
+    }
+    /** Counts the filters that were pressed. A newer one ends the wait for the one before. */
+    private var filtering = 0
+    /** Shows the rows of [source] once it says itself that [filter] became [on], and never before. Until then the rows on screen stay. */
+    private fun await(filter: SiteFilter, on: Boolean, source: Browser, visit: Visit) {
+        val turn = ++filtering
+        fun over() = !visit.stands || turn != filtering
+        fun shows(): Boolean {
+            val all = source.page?.filters.orEmpty()
+            val mine = all.filter { it.token == filter.token }.ifEmpty { all.filter { it.title == filter.title } }.singleOrNull()
+            return app.owner != null && site === source && mine != null && mine.known && mine.selected == on
+        }
+        scope.launch {
+            withTimeoutOrNull(FILTER) { snapshotFlow { over() || shows() }.first { it } }
+            // Nothing changes under a finger, and what was true before it left has to be true after it.
+            if (shows()) snapshotFlow { over() || browser?.held != true }.first { it }
+            if (over()) return@launch
+            if (!shows()) said.show("YouTube Music hasn’t confirmed ${filter.title}. Refresh this page to see it.", "Refresh") { if (visit.stands) app.reload() }
+            else if (browser !== source) adopt()
         }
     }
     private fun late() = said.show("YouTube Music didn’t answer. Pull down to load this page again.")
@@ -331,9 +354,8 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             val named = page.filters.filter { it.title == filter.title }
             val now = named.firstOrNull { it.token == filter.token } ?: named.singleOrNull() ?: return@there refused("That filter changed. Pull down to refresh the page.")
             if (!now.known) return@there refused(unsure)
-            // The rows on screen stay until the site has the ones that were asked for.
-            val source = site
-            fun take() { if (site === source) adopt() }
+            val source = site ?: return@there late()
+            fun take() = await(now, on, source, visit)
             if (now.selected == on) take()
             else app.choose(now.token, now.title, false, on, visit::stands) { if (it == null) late() else if (it) take() else refused("That filter changed. Pull down to refresh the page.") }
         }

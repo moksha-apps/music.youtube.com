@@ -763,11 +763,12 @@ function searchScopes(doc: Document) {
   return Array.from(scopes, ([title, path]) => path ? [{title, path}] : []).flat();
 }
 
-// A chip without any mark is off only when the site marks another chip of the same strip. Otherwise nobody knows.
+// A chip without any mark is off only when the site marks another chip of the same strip. Otherwise nobody knows, and neither does anybody
+// when its own marks contradict each other.
 function chipState(chip: HTMLElement, button: HTMLElement): boolean | undefined {
   const marks = [button.getAttribute('aria-pressed'), button.getAttribute('aria-selected'),
     chip.getAttribute('aria-pressed'), chip.getAttribute('aria-selected')];
-  if (chip.hasAttribute('selected') || marks.includes('true')) return true;
+  if (chip.hasAttribute('selected') || marks.includes('true')) return marks.includes('false') ? undefined : true;
   if (marks.includes('false')) return false;
   const marked = chip.closest('ytmusic-chip-cloud-renderer')?.querySelector?.(
     ':is(ytmusic-chip-cloud-chip-renderer,yt-chip-cloud-chip-renderer):is([selected],[aria-selected=true],[aria-pressed=true]),' +
