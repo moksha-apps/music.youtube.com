@@ -278,6 +278,12 @@ private val Unanswered = setOf("slow", "failed")
         // A page on its way out shows nothing of an account that is no longer proven.
         val clear = current || proven || carrying || touring && lastOwner == null
         DisposableEffect(shown) { onDispose { if (shown !== screen) shown.left() } }
+        // Words typed into a page, and rows that fade out of its lists, go with the page they were for. So from the site's next step on it is
+        // drawn anew as plain shapes, also when the same page was asked for again, until what it waits for is here.
+        val steps = desk.stage.steps
+        var drawn by remember { mutableIntStateOf(steps) }
+        val bare = drawn != steps && !(current && (page != null || trouble.isNotEmpty() || open && (shown.place.path.startsWith("#search") || shown.place.path.startsWith("#typing"))))
+        if (!bare) SideEffect { drawn = steps }
         // Only the page that Back would close follows the finger, not the one that comes after it.
         Column(Modifier.fillMaxSize().graphicsLayer {
             val part = desk.stage.pull(Grip.PAGE, shown.place.serial)
@@ -287,7 +293,8 @@ private val Unanswered = setOf("slow", "failed")
             if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
             if (current && trouble == "account") Unproven(desk)
             else Pull({ if (current && proven) { screen.orders.clear(); reload() } }, Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalKeys provides shown.rows, LocalShapes provides (!current && content == null), LocalFront provides (stands && desk.stage.pages.isEmpty() && !desk.stage.lift.there)) { kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, content, if (current) trouble else "", current && browser?.ended == true) } }
+                if (bare) CompositionLocalProvider(LocalKeys provides null, LocalShapes provides true, LocalFront provides false) { Body(desk, shown, null, "", false, remember { LazyListState() }, true) }
+                else CompositionLocalProvider(LocalKeys provides shown.rows, LocalShapes provides (!current && content == null), LocalFront provides (stands && desk.stage.pages.isEmpty() && !desk.stage.lift.there)) { kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, content, if (current) trouble else "", current && browser?.ended == true) } }
             }
         }
     } }
@@ -304,13 +311,14 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     }
 }
 
-@Composable private fun MainActivity.Body(desk: Desk, screen: Screen, page: Page?, trouble: String, ended: Boolean) {
+/** With [bare] nothing of an account is drawn, only the shapes of the page and what is public about it. */
+@Composable private fun MainActivity.Body(desk: Desk, screen: Screen, page: Page?, trouble: String, ended: Boolean, list: LazyListState = screen.list, bare: Boolean = false) {
     val place = screen.place
     val memory = catalogMemory
-    val list = screen.list
+    val open = open && !bare
     val base = place.path.substringBefore('?')
     // A name or cover from the page before stays through the person's own step from or to a public page. What is the account's own waits for the proof.
-    val hint = if (open) place.hint else place.hint?.takeIf { carrying && catalogued(place.path) }?.public()
+    val hint = if (open) place.hint else place.hint?.takeIf { (carrying || bare) && catalogued(place.path) }?.public()
     if (base == "/library" || base in collections) LaunchedEffect(page, open) { if (open && page != null) memory.keep(base, page.rows) }
     when {
         base == "#search" -> SearchHome(memory, list, "", open, { desk.type() }, desk::search)
@@ -329,7 +337,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
                 page?.scopes?.firstOrNull { it.title == if (own) "Library" else "YouTube Music" }?.let { go(it.path, Entry("", phrase, kind = if (own) "library" else ""), replace = true, way = 0) }
             }, ended)
         }
-        base == "/library" || base in collections -> LibraryPage(base, page, trouble, list, memory.order, memory.grid, { order, grid -> memory.display(base, order, grid) }, ended)
+        base == "/library" || base in collections -> LibraryPage(base, page, trouble, list, if (bare) "Site order" else memory.order, !bare && memory.grid, { order, grid -> memory.display(base, order, grid) }, ended)
         // The site keeps an artist's discography under a channel address, so this comes before the artist's own page.
         place.hint?.kind == ARTIST_SHELF -> (hint ?: Entry("", "", kind = ARTIST_SHELF)).let {
             if (base == "/playlist") ArtistSongsPage(it, page, trouble, list, ended)

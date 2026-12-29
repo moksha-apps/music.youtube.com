@@ -450,13 +450,14 @@ fun Note(text: String, modifier: Modifier = Modifier, actions: @Composable RowSc
 /** Placeholders fade in after a moment, so a fast answer never flashes them, then breathe slowly. */
 @Composable
 fun Loading(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val still = LocalShapes.current
+    val quiet = modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading" }
+    // On its way out a page keeps still, so nothing runs that nobody sees.
+    if (LocalShapes.current) return Column(quiet, content = content)
     val shown = remember { Animatable(0f) }
     LaunchedEffect(Unit) { delay(120); shown.animateTo(1f, tween(200)) }
     val pulse = rememberInfiniteTransition(label = "loading")
         .animateFloat(1f, .5f, infiniteRepeatable(tween(850, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "loading")
-    Column(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading" }
-        .graphicsLayer { alpha = if (still) 1f else shown.value * pulse.value }, content = content)
+    Column(quiet.graphicsLayer { alpha = shown.value * pulse.value }, content = content)
 }
 
 /** A dimmed bar as tall as one line of text of [size], so content replaces it without moving anything. */

@@ -85,7 +85,8 @@ internal enum class Tab(val title: String, val path: String, val symbol: Symbol)
 @Composable internal fun MiniPlayer(track: Track?, checking: Boolean, notice: String, casting: Boolean, cover: @Composable (Modifier) -> Unit,
                                     expand: () -> Unit, press: (String) -> Unit, cast: () -> Unit, stop: () -> Unit, modifier: Modifier = Modifier, coming: Boolean = false) {
     val far = animateFloatAsState(track?.let { if (it.duration > 0) it.position.toFloat() / it.duration else 0f }?.coerceIn(0f, 1f) ?: 0f,
-        tween(500, easing = LinearEasing), label = "progress")
+        // How far a song got goes with the song, at once.
+        if (track == null) snap() else tween(500, easing = LinearEasing), label = "progress")
     val line = Peach
     val rest = NightLine
     Row(modifier.fillMaxWidth().background(Night).clickable(role = Role.Button, onClickLabel = "Open the player", onClick = expand)

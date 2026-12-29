@@ -84,7 +84,6 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Music", face)
         val chips = rememberLazyListState()
-        if (page != null && page.filters.isNotEmpty()) SideEffect { moods = page.filters.map { it.title } }
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) Loading { HomeBones() }
             else if (page == null) Trouble(trouble, "Home")
@@ -125,8 +124,8 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
         Column(Modifier.fillMaxSize()) { content(shown) }
     }
 
-/** The moods Home had last. Until the first answer these are the ones the site gives everyone. */
-private var moods = listOf("Relax", "Energize", "Focus", "Commute", "Workout", "Sleep", "Feel good", "Party", "Romance", "Sad", "Podcasts")
+/** Moods the site gives everyone. The ones an account really has are never drawn while Home loads. */
+private val moods = listOf("Relax", "Energize", "Focus", "Commute", "Workout", "Sleep", "Feel good", "Party", "Romance", "Sad", "Podcasts")
 
 @Composable internal fun ColumnScope.HomeBones() {
     // The names stand where the chips will be. They take no taps yet, so they keep the quieter ink and a screen reader skips them.
