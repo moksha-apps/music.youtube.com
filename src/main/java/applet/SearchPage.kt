@@ -152,6 +152,8 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     var name by mutableStateOf(KINDS.first())
         private set
     private var waiting = true
+    /** The name to show without a certain account. A kind that only the library has would tell which side was searched. */
+    val shape get() = name.ifEmpty { KINDS.first() }
     /** A kind without a place in the strip lights none of its chips. */
     fun choose(title: String) { name = KINDS.firstOrNull { it.equals(title, true) }.orEmpty() }
     /** What the site shows decides. The page before can still answer right after a press, so none chosen counts only for a page that was

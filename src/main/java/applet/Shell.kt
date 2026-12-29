@@ -497,10 +497,11 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             // The Library side was chosen before the site offered it. Follow it as soon as it does.
             LaunchedEffect(library != null) { if (memory.mine && library != null && place === this@Body.place && place.hint?.kind != "library") go(library.path, Entry("", phrase, kind = "library"), replace = true) }
             if (!bare) LaunchedEffect(page) { screen.kind.follow(page) }
-            ResultsPage(if (open) phrase else " ", page, trouble, list, memory.mine, { desk.type(phrase) }, { own ->
+            // Which side was searched is the account's own, so the shapes that stand in for the page are the same for both.
+            ResultsPage(if (open) phrase else " ", page, trouble, list, open && memory.mine, { desk.type(phrase) }, { own ->
                 memory.mine = own
                 page?.scopes?.firstOrNull { it.title == if (own) "Library" else "YouTube Music" }?.let { go(it.path, Entry("", phrase, kind = if (own) "library" else ""), replace = true, way = 0) }
-            }, ended, screen.kind.name, screen.kind::choose)
+            }, ended, if (open) screen.kind.name else screen.kind.shape, screen.kind::choose)
         }
         base == "/library" || base in collections -> {
             // A choice counts only during the visit it was made in, under the proof it was made under.
