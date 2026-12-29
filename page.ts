@@ -21,6 +21,9 @@ const albumList = /^OLAK5uy_[A-Za-z0-9_-]+$/;
 const albumId = albumPath.test(location.pathname) ? location.pathname.slice('/browse/'.length) : '';
 const wantedList = listShown();
 const named = new Set<string>();
+// A channel is asked for by its ID and can answer by its handle. Only its own page can say that the two belong together, and by the same rules.
+const channelId = /^\/(?:browse|channel)\/(UC[A-Za-z0-9_-]+)$/.exec(location.pathname)?.[1] ?? '';
+const handles = new Set<string>();
 let served = false;
 let albumOwner = '';
 
@@ -89,6 +92,12 @@ function* answers(script: string) {
 // Reads the names of the list once per answer. The canonical address can come later, as long as the album's address still stands.
 function readServed(doc: Document) {
   followAddress();
+  if (channelId && !pressed && !rewritten) for (const link of doc.querySelectorAll<HTMLLinkElement>('link[rel=canonical]')) {
+    try {
+      const url = new URL(link.href, origin);
+      if (url.origin === origin && /^\/@[^/]+$/.test(url.pathname)) handles.add(url.pathname);
+    } catch { /* An address that can't be read names nothing. */ }
+  }
   if (!albumId || pressed || departed) return;
   if (!rewritten) for (const link of doc.querySelectorAll<HTMLLinkElement>('link[rel=canonical]')) {
     const list = listNamed(link.href);
@@ -776,13 +785,19 @@ function chipState(chip: HTMLElement, button: HTMLElement): boolean | undefined 
   return marked ? false : undefined;
 }
 
-// True on the page that [path] names, also at the address that the site itself writes for an album, a playlist or a channel.
+// What the site can add to an address without a word about which page it is. Any other extra part, such as a mood, names another page.
+const incidental = ['si', 'feature'];
+
+// True on the page that [path] names, also at the address that the site itself writes for an album, a playlist or a channel. A channel's
+// handle counts only when the channel's own page named exactly that one.
 function standsAt(doc: Document, path: unknown): boolean {
   if (typeof path !== 'string' || !/^\/(?!\/)/.test(path)) return false;
   const want = new URL(path, origin);
   if (want.origin !== origin) return false;
   const now = new URLSearchParams(location.search);
-  const same = [...new Set(want.searchParams.keys())].every(key =>
+  // A song is named by its ID. The list that the site plays it from can follow.
+  const free = want.pathname === '/watch' && !want.searchParams.has('list') ? [...incidental, 'list'] : incidental;
+  const same = [...new Set([...want.searchParams.keys(), ...now.keys()])].every(key => !want.searchParams.has(key) && free.includes(key) ||
     JSON.stringify(want.searchParams.getAll(key)) === JSON.stringify(now.getAll(key)));
   if (want.pathname === location.pathname) return same;
   if (asked() !== want.pathname + want.search) return false;
@@ -790,8 +805,9 @@ function standsAt(doc: Document, path: unknown): boolean {
   const list = lists.length === 1 ? lists[0] : '';
   if (albumPath.test(want.pathname)) return !!list && albumOf(doc) === list;
   if (/^\/browse\/(?:VL|MPSP)/.test(want.pathname)) return !!list && want.pathname.replace(/^\/browse\/(?:VL|MPSP)/, '') === list;
-  if (want.pathname.startsWith('/browse/UC')) return location.pathname === want.pathname.replace('/browse/', '/channel/') || location.pathname.startsWith('/@');
-  return want.pathname.startsWith('/channel/UC') && /^\/@[^/]+$/.test(location.pathname);
+  if (!channelId) return false;
+  readServed(doc);
+  return location.pathname === '/channel/' + channelId || handles.size === 1 && handles.has(location.pathname);
 }
 
 function homeFilters(doc: Document) {
@@ -2366,7 +2382,7 @@ startAgent(definePageModule({
     (window as Window & { navigation?: EventTarget }).navigation?.addEventListener('currententrychange', () => { followAddress(); leave(); schedule(); });
     const observer = new MutationObserver(changes => {
       // The canonical address has to be read before the site moves on, so it can't wait for the next look.
-      if (albumId && !rewritten) readServed(doc); else followAddress();
+      if ((albumId || channelId) && !rewritten) readServed(doc); else followAddress();
       leave();
       if (location.pathname !== '/watch') {
         // For a batch-sized mutation burst, discard the map once. Walking

@@ -32,6 +32,8 @@ private class Picture(context: android.content.Context) : FrameLayout(context) {
 
 /** How long an account may take to open before the screen says something. */
 private const val OPENING_LIMIT = 15_000L
+/** How long the site has to stand at a page that a person asked to see there, from the first look at the old one. */
+private const val ARRIVAL = 20_000L
 
 class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -347,21 +349,19 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Asks the site for [target] and waits until it stands there, in a document of its own and for [who], where null is a guest. False when
-     * the site shows anything else, or when [wanted] ended.
+     * the site shows anything else, or when [wanted] ended. The new document and the page in it share one deadline.
      */
     private suspend fun Session.stands(target: String, who: String?, wanted: () -> Boolean): Boolean = try {
-        if (!wanted() || !replacePage("main", target, document.takeIf { it.length == 36 })) false
-        else {
+        withTimeoutOrNull(ARRIVAL) {
+            if (!wanted() || !replacePage("main", target, document.takeIf { it.length == 36 })) return@withTimeoutOrNull false
             val arrived = document
             val args = org.json.JSONObject().put("document", arrived).put("path", target)
-            withTimeoutOrNull(8000) {
-                while (wanted()) {
-                    try { if ((if (who == null) isGuest(arrived) else accountScope("main") == who) && tell("main", "stands", args)) return@withTimeoutOrNull true } catch (_: ClientFailure) { }
-                    delay(150)
-                }
-                false
-            } == true && wanted()
-        }
+            while (wanted()) {
+                try { if ((if (who == null) isGuest(arrived) else accountScope("main") == who) && tell("main", "stands", args)) return@withTimeoutOrNull wanted() } catch (_: ClientFailure) { }
+                delay(150)
+            }
+            false
+        } == true
     } catch (_: ClientFailure) { false } finally { if (!loading) replacing = false }
 
     private suspend fun Session.silence(context: String): Boolean = withTimeoutOrNull(2200) {
@@ -1555,15 +1555,21 @@ class MainActivity : ComponentActivity() {
 
     internal fun visit() = visitDestination(null)
 
-    /** Opens the visible site at one playlist, album or artist of this account, for a person to finish something there. */
+    /**
+     * Opens the visible site at one playlist, album or artist of this account, for a person to finish something there. Without a certain
+     * account it opens nothing, because the site would show another page than the one that was named.
+     */
     internal fun visitPlace(path: String) = aware {
-        if (path.isEmpty() || path.startsWith("#") || owner == null) return@aware visit()
+        if (path.isEmpty() || path.startsWith("#")) return@aware visit()
+        val who = owner ?: return@aware if (signedOut) visitDestination(path) else unsure()
         if (unclear(path)) return@aware contradicted()
         if (mutedSite) {
             stage?.question = Question("Restore website sound?", "Something on the site may still be playing.", "Restore and open", "Keep muted",
-                refuse = { openSite(false, null, path) }) { openSite(true, null, path) }
-        } else openSite(false, null, path)
+                refuse = { openSite(false, null, path, who) }) { openSite(true, null, path, who) }
+        } else openSite(false, null, path, who)
     }
+
+    private fun unsure() { stage?.messages?.show("Your account isn’t confirmed right now, so that page wasn’t opened. Try again in a moment.") }
 
     internal fun visitDestination(guestPath: String?) = aware {
         if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return@aware
@@ -1574,11 +1580,13 @@ class MainActivity : ComponentActivity() {
         } else openSite(false, guestPath)
     }
 
-    private fun openSite(restore: Boolean, guestPath: String?, place: String = "") {
+    private fun openSite(restore: Boolean, guestPath: String?, place: String = "", who: String? = null) {
         val session = client ?: return
         val expected = owner
         val source = document
         if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return
+        // The question before this can stay open for longer than the account does.
+        if (place.isNotEmpty() && (who == null || who != expected)) return unsure()
         openingSite = true
         Kept.first = null
         val turn = visits
