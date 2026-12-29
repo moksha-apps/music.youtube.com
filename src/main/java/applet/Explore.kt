@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -59,14 +60,42 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
     }
 }
 
+private const val ALBUMS = "Albums"
+private const val SINGLES = "Singles and EPs"
+private const val VIDEOS = "Videos"
+private val release = Regex("(?i)(album|single|ep)\\s*[·•]\\s*(.+)")
+
+/** What the site calls this release in front of its artist. Empty when it says nothing this applet knows. */
+private val Entry.type get() = when {
+    wide || path.startsWith("/watch?") -> VIDEOS
+    else -> when (release.matchEntire(subtitle)?.groupValues?.get(1)?.lowercase()) { "album" -> ALBUMS; "single", "ep" -> SINGLES; else -> "" }
+}
+
+/** New releases sorted by what they are. Null while the site names no kind, so the page keeps its shelves. */
+private fun releases(page: Page): Map<String, List<Entry>>? {
+    val sorted = page.rows.groupBy { it.type.ifEmpty { it.section.ifBlank { "Featured" } } }
+    if (ALBUMS !in sorted && SINGLES !in sorted) return null
+    val first = listOf(ALBUMS, SINGLES, VIDEOS).filter { it in sorted }
+    return (first + (sorted.keys - first.toSet())).associateWith { name ->
+        sorted.getValue(name).distinctBy { it.path }.map { row -> release.matchEntire(row.subtitle)?.let { row.copy(subtitle = it.groupValues[2]) } ?: row }
+    }
+}
+
 /** New releases, charts, podcasts and one mood: a title bar, the site's own filters and its shelves. */
 @Composable internal fun ShelvesPage(path: String, title: String, page: Page?, trouble: String, list: LazyListState, ended: Boolean = false, artist: Entry? = null) {
     val host = LocalHost.current
     Endless(list, page)
-    // The new-release and podcast pages keep one kind per shelf, so a chip can show just that kind.
-    var only by remember(path) { mutableStateOf("") }
-    val titles = page?.shelves.orEmpty().map { it.title }.filter(String::isNotBlank)
-    val picks = if (path.startsWith("/new_releases") || path.startsWith("/podcasts")) titles.distinct() else emptyList()
+    // A chosen chip survives a visit to another page, and stays chosen when more of the page arrives.
+    var only by rememberSaveable(path) { mutableStateOf("") }
+    val kinds = remember(page) { if (page != null && path.startsWith("/new_releases")) releases(page) else null }
+    if (kinds != null && only !in kinds) SideEffect { only = kinds.keys.first() }
+    val kind = kinds?.let { if (only in it) only else it.keys.first() }
+    val podcasts = path == "/podcasts"
+    // The site leads the shelves for everyone to a page of their own. The ones without are its topics.
+    val picks = remember(page) {
+        page?.shelves.orEmpty().filter { it.title.isNotBlank() && (!podcasts || it.more.isEmpty()) }.map { it.title }.distinct()
+            .takeIf { podcasts || path.startsWith("/new_releases") }.orEmpty()
+    }
     Column(Modifier.fillMaxSize()) {
         PageBar(title, { host.back() }, detail = artist?.subtitle.orEmpty())
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
@@ -86,14 +115,28 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
                             items(parts, { it.path }) { Chip(it.title, it.path == path) { if (it.path != path) host.turnTo(it.path, artist) } }
                         }
                     }
+                    if (kinds != null) {
+                        if (kinds.size > 1) item("kinds") {
+                            ChipRow(chosen = kinds.keys.indexOf(kind)) { items(kinds.keys.toList(), { it }) { Chip(it, it == kind) { only = it } } }
+                        }
+                        val chosen = kinds[kind].orEmpty()
+                        items(chosen.chunked(2), { "$kind:${it.first().id}" }, { "pair" }) { pair ->
+                            Pairs(pair, Modifier.padding(top = 8.dp, bottom = 10.dp), 12) { entry, space -> CoverTile(entry, space) }
+                        }
+                        // The site keeps the full list of each kind on a page of its own.
+                        val rest = page.shelves.firstOrNull { shelf -> shelf.more.isNotEmpty() && shelf.more != path && shelf.entries.any { it.type == kind } }
+                        if (rest != null) item("rest") { TextLink("More from ${rest.title}", Modifier.padding(start = Gutter - 8.dp)) { host.more(rest) } }
+                        foot(page, ended)
+                        return@LazyColumn
+                    }
                     if (picks.size > 1) item("picks") {
-                        ChipRow {
-                            item { Chip("All", only.isEmpty()) { only = "" } }
+                        ChipRow(chosen = if (only.isEmpty()) 0 else picks.indexOf(only) + 1) {
+                            item { Chip(if (podcasts) "For you" else "All", only.isEmpty()) { only = "" } }
                             items(picks) { Chip(it, only == it) { only = if (only == it) "" else it } }
                         }
                     }
                     if (page.rows.isEmpty()) item("empty") { Nothing(page, page.empty?.title ?: "Nothing here yet", "The site has nothing in this section right now.") }
-                    page.shelves.filter { only.isEmpty() || it.title == only }.forEach { shelf ->
+                    page.shelves.filter { only.isEmpty() || only !in picks || it.title == only }.forEach { shelf ->
                         val artists = path == "/charts" && shelf.entries.count { it.person } * 2 > shelf.entries.size
                         if (artists) {
                             item("${shelf.key}:title") { Heading(shelf.title.ifBlank { "Top artists" }) }
@@ -103,7 +146,7 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
                             items(shelf.entries.chunked(2), { "${shelf.key}:${it.first().id}" }) { pair ->
                                 Pairs(pair, Modifier.padding(top = 8.dp, bottom = 10.dp), 12) { entry, space -> CoverTile(entry, space) }
                             }
-                        } else shelf(shelf, shelf.key, host, few = if (only.isNotEmpty() || path == "/charts") 100 else 5)
+                        } else shelf(shelf, shelf.key, host, few = if (only.isNotEmpty() || path == "/charts") 100 else if (podcasts) 3 else 5)
                     }
                     foot(page, ended)
                 }
