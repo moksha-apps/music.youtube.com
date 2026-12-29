@@ -646,32 +646,31 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Opens the account that was chosen while none was in use. Null makes a new one. What an earlier build left is converted in the
-     * same step. Until that is stored nothing else can be chosen. [refused] follows when it could not be. */
-    internal fun pick(handle: String?, refused: () -> Unit = {}) {
-        if (hold != Hold.CHOOSE && hold != Hold.NEW || changingProfile || damaged && handle !in slots) return refused()
-        if ((handle == null || handle in pending) && oneAtATime(handle)) return refused()
+     * same step. Until that is stored nothing else can be chosen. [first] is what follows once it is open. */
+    internal fun pick(handle: String?, first: First? = null) {
+        if (hold != Hold.CHOOSE && hold != Hold.NEW || changingProfile || damaged && handle !in slots) return
+        if ((handle == null || handle in pending) && oneAtATime(handle)) return
         val made = if (handle == null) addSlot() else null
         val index = slots.indexOf(handle ?: made)
-        if (index < 0) return refused()
+        if (index < 0) return
         changingProfile = true
         scope.launch {
             if (!damaged && !change { conversion + lists(selected = index) }) {
                 made?.let(::dropSlot)
                 changingProfile = false
                 problemSaving()
-                return@launch refused()
+                return@launch
             }
             ensureActive()
             seat.choice = slots[index] to null
+            // Only the choice that was stored has something that follows it.
+            Kept.first = first
             recreate()
         }
     }
 
     /** What was pressed on the first page of a new app. Its browser profile is made now, and [first] goes on once that is open. */
-    internal fun begin(first: First) {
-        Kept.first = first
-        pick(null) { Kept.first = null }
-    }
+    internal fun begin(first: First) = pick(null, first)
     private fun problemSaving() { stage?.messages?.show("Could not save this. Check the phone’s storage and try again.", plain = true) }
 
     private val unfinished get() = attempt?.takeIf { it.handle == current && it.handle in pending && it.from in slots }

@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.*
         Divider()
         Column(Modifier.background(card).navigationBarsPadding().padding(start = Gutter, end = Gutter, top = 12.dp, bottom = 16.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
             Action("Sign in with Google", Modifier.fillMaxWidth(), Tone.MAIN, ready, action = signIn)
-            if (listen != null) Action("Listen without an account", Modifier.fillMaxWidth(), Tone.PLAIN, action = listen)
+            if (listen != null) Action("Listen without an account", Modifier.fillMaxWidth(), Tone.PLAIN, ready, action = listen)
             if (other) Action("Use another account", Modifier.fillMaxWidth(), Tone.PLAIN, action = accounts)
         }
     }
