@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Rect
@@ -19,6 +20,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import computer.nirvana.moksha.runtime.MokshaSettings
 import java.net.InetAddress
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 
 /** One visited page: where it was scrolled to and, while it slides away, what it last showed. */
 @Stable private class Screen(val place: Place) {
@@ -27,6 +29,8 @@ import kotlinx.coroutines.*
     /** The proof [last] was read under. */
     var proofs = 0
     var spot = 0 to 0
+    /** The shelves in the order they were shown, for each part of the page. */
+    val orders = HashMap<Int, List<String>>()
 }
 
 private val named = mapOf("/charts" to "Charts", "/new_releases" to "New releases", "/podcasts" to "Podcasts", "/explore" to "Explore")
@@ -205,12 +209,17 @@ private val Unanswered = setOf("slow", "failed")
 @Composable private fun MainActivity.Pages(desk: Desk) {
     val screens = remember(lastOwner) { HashMap<Long, Screen>() }
     val screen = screens.getOrPut(place.serial) { Screen(place) }
-    SideEffect { val known = history.mapTo(HashSet()) { it.serial } + place.serial; screens.keys.retainAll(known) }
+    // Remembers inside a page how far its rows of covers were moved, for as long as Back can reach that page.
+    val kept = key(lastOwner) { rememberSaveableStateHolder() }
+    SideEffect {
+        val known = history.mapTo(HashSet()) { it.serial } + place.serial
+        screens.keys.filter { it !in known }.forEach { screens.remove(it); kept.removeState(it) }
+    }
     val proven = !loading && !visiting && (owner != null || signedOut && touring)
     val here = place
     val browser = if (!proven) null else remember(client, owner, signedOut, document, here.serial) {
         val source = document
-        Browser(client!!, source, if (here.path.startsWith("#mood")) here.path else if (here.path.startsWith("#")) path else here.path, owner == null) { route -> arrived(here.serial, source, route) }
+        Browser(client!!, source, if (here.path.startsWith("#mood")) here.path else if (here.path.startsWith("#")) path else here.path, owner == null, screen.orders) { route -> arrived(here.serial, source, route) }
     }
     SideEffect { desk.browser = browser }
     LaunchedEffect(browser) { browser?.follow() }
@@ -218,7 +227,12 @@ private val Unanswered = setOf("slow", "failed")
     SideEffect { screen.last = page; screen.proofs = desk.stage.proofs }
     // Coming back finds the page where it was left, once its rows are there again.
     LaunchedEffect(screen, page != null) {
-        if (page != null && screen.spot.first > screen.list.firstVisibleItemIndex) screen.list.scrollToItem(screen.spot.first, screen.spot.second)
+        val (row, down) = screen.spot
+        if (page != null && row > screen.list.firstVisibleItemIndex) {
+            // The site fills a page in pieces. A finger that scrolls meanwhile decides for itself.
+            val there = withTimeoutOrNull(2_500) { snapshotFlow { screen.list.isScrollInProgress to (screen.list.layoutInfo.totalItemsCount > row) }.first { it.first || it.second } }
+            if (there?.first != true) screen.list.scrollToItem(row, down)
+        }
         if (page != null) snapshotFlow { screen.list.firstVisibleItemIndex to screen.list.firstVisibleItemScrollOffset }.collect { screen.spot = it }
     }
     LaunchedEffect(top) { if (top > 0) { if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
@@ -250,8 +264,8 @@ private val Unanswered = setOf("slow", "failed")
             if (!clear) return@Column
             if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
             if (current && trouble == "account") Unproven(desk)
-            else Pull({ if (current && proven) reload() }, Modifier.weight(1f)) {
-                Body(desk, shown, if (current) page else shown.last?.takeIf { shown.proofs == proofs }, if (current) trouble else "", current && browser?.ended == true)
+            else Pull({ if (current && proven) { screen.orders.clear(); reload() } }, Modifier.weight(1f)) {
+                kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, if (current) page else shown.last?.takeIf { shown.proofs == proofs }, if (current) trouble else "", current && browser?.ended == true) }
             }
         }
     } }
