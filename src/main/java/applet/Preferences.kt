@@ -52,7 +52,7 @@ internal object Records {
         // Without this record nobody can tell which profiles were removed.
         if (sets.any { it == null }) return unreadable
         if (list == null) {
-            val used = values.keys.any { it in single || it.startsWith("library.") || it.startsWith(Resume.PREFIX) || it.startsWith(Ledger.PREFIX) }
+            val used = values.keys.any { it in single || it.startsWith("library.") || it.startsWith(Resume.PREFIX) || Ledger.holds(it) }
             return if (used) unreadable else Found(Start.FIRST, ProfileChoices(emptyMap<String, Any>()))
         }
         val entries = (list as? String ?: return unreadable).split(',').filter(String::isNotBlank)

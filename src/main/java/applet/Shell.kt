@@ -324,13 +324,13 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     fun nothing() = stage.messages.show("This phone has no screen for that.")
     when (local) {
         is Local.ShelfOf -> ShelfPage(local.shelf, back)
-        Local.Settings -> SettingsPage(owner != null, accountList().firstOrNull { it.current }, slots.size, remote?.rows, remote?.lost == true, desk.ledger.of(owner).size, back, { tab ->
+        Local.Settings -> SettingsPage(owner != null, accountList().firstOrNull { it.current }, slots.size, remote?.rows, remote?.lost == true, desk.attempts.count { !it.shelved }, desk.attempts.isNotEmpty(), back, { tab ->
             if (!tab.on) desk.turnTo(tab)
             desk.local(Local.Section(tab.title))
         }, { stage.sheet = Local.Switcher }, desk::visit, desk::local)
         is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, back, desk::bySettings)
         Local.Accounts -> Accounts(stage, back)
-        Local.Attempts -> AttemptsPage(desk.ledger.of(owner), back, desk::look, desk::settle)
+        Local.Attempts -> AttemptsPage(desk.attempts, back, desk::look, desk::shelve)
         Local.Clock -> ClockPage(this, transport?.track?.let { if (transport?.sleepAtEnd?.isNotEmpty() == true) "End of song" else transport?.sleepMinutes?.takeIf { it > 0 }?.let { "$it min left" } ?: "Off" }.orEmpty(), back,
             { stage.playerSheet = PlayerSheet.SLEEP }, ::nothing)
         Local.Help -> HelpPage(this, back, desk::visit, { stage.close(); if (mounted) reloadHome() else recreate() }, ::nothing)

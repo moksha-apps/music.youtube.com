@@ -8,34 +8,52 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-/** One change that was sent and never got an answer. [line] is its whole stored text, so it can't be taken for a later one. */
-@Immutable internal class Attempt(val handle: String, val line: String) {
+/**
+ * One change that was sent and never got an answer. [line] is its whole stored text, so it can't be taken for a later one.
+ * [shelved] means that the person put it aside. That says nothing about how it ended, so it stays in the list as not confirmed.
+ */
+@Immutable internal class Attempt(val handle: String, val line: String, val shelved: Boolean = false) {
     private val parts = line.split('|', limit = 3)
     val owner get() = parts[0]
     private val what = parts.getOrElse(2) { "" }.split(' ')
     private val item get() = what.getOrElse(1) { "" }
     private val list get() = what.getOrElse(2) { "" }
-    private val song get() = Regex("[A-Za-z0-9_-]{11}").matches(item)
+    private val on get() = when (parts.getOrElse(1) { "" }) { "on" -> true; "off" -> false; else -> null }
+    private fun either(yes: String, no: String, unknown: String) = when (on) { true -> yes; false -> no; null -> unknown }
 
+    /** What was sent and which way it went. Where no direction was stored, it says so. */
     val title get() = when (what[0]) {
-        "rate" -> "Rating of a song"
-        "add" -> if (song) "Song added to a playlist" else "Queue saved to a playlist"
-        "remove" -> "Song removed from a playlist"
-        "library" -> "Library change"
-        "subscribe" -> "Subscription change"
-        "later" -> "Episodes for later"
-        "create" -> "New playlist"
-        "edit" -> "Playlist details"
-        "delete" -> "Playlist deleted"
-        "setting" -> "YouTube Music setting"
+        "rate" -> when (parts[1]) { "liked" -> "Like a song"; "disliked" -> "Dislike a song"; "none" -> "Take back a rating"; else -> "Rate a song, direction not stored" }
+        "add" -> if (item == "queue") "Save the queue to a playlist" else "Add to a playlist"
+        "remove" -> "Remove from a playlist"
+        "library" -> either("Save to the library", "Remove from the library", "Library change, direction not stored")
+        "subscribe" -> either("Subscribe", "Unsubscribe", "Subscription change, direction not stored")
+        "later" -> either("Save to Episodes for later", "Remove from Episodes for later", "Episodes for later, direction not stored")
+        "pin" -> either("Pin to Listen again", "Unpin from Listen again", "Pin or unpin, direction not stored")
+        "played" -> either("Mark as played", "Mark as unplayed", "Played mark, direction not stored")
+        "history" -> "Remove from history"
+        "hide" -> "Hide a suggestion"
+        "create" -> "Make a playlist"
+        "edit" -> "Edit a playlist’s details"
+        "delete" -> "Delete a playlist"
+        "setting" -> either("Turn a setting on", "Turn a setting off", "Setting, direction not stored")
         else -> "Change from a menu"
     }
-    /** The ID tells two changes of one kind apart. Titles are never stored. */
-    val detail get() = if (item.isEmpty() || what[0] == "setting") "" else if (song) "Song ID $item" else "ID $item"
-    /** Where the result shows. Empty for the site's front page. */
-    val path get() = when {
-        what[0] == "setting" || what[0] == "create" -> ""
-        else -> address(list).ifEmpty { address(item) }
+    /** What it was about. The IDs tell two changes of one kind apart, because titles are never stored. */
+    val detail get() = when {
+        what[0] == "setting" -> "The setting’s name wasn’t stored. Its code is $item."
+        else -> listOf(name(item), name(list).let { if (it.isEmpty()) "" else if (what[0] == "remove") "from $it" else "to $it" }).filter { it.isNotEmpty() }.joinToString(" ")
+            .ifEmpty { "Which item it was wasn’t stored." }
+    }
+    /** Where the result shows. Empty when what was stored doesn't lead to one page. */
+    val path get() = if (what[0] == "create") "/library/playlists" else address(list).ifEmpty { address(item) }
+
+    private fun name(id: String) = when {
+        id.isEmpty() -> ""
+        id == "queue" -> "The queue"
+        address(id).startsWith("/watch") -> "Song ID $id"
+        address(id).startsWith("/playlist") -> "playlist ID $id"
+        else -> "ID $id"
     }
 
     private fun address(id: String) = when {
@@ -49,54 +67,62 @@ import androidx.compose.ui.unit.dp
 }
 
 /**
- * Changes that were sent and have no result yet, each under one account. They outlive the screen and the app.
+ * Changes that were sent and have no result yet, each under one browser profile and account. They outlive the screen and the app.
  *
- * Only the person ends one, from the list in Settings. Nothing the site says later is taken for its answer.
- * Only account digests, IDs and the kind of change are stored.
+ * The person can put one aside. It then stays as not confirmed: no answer here is proof, and none lets anything be sent again.
+ * Only account digests, IDs, the kind of change and its direction are stored.
  */
 @Stable internal class Ledger(private val saved: SharedPreferences) {
     private val open = mutableStateListOf<Attempt>()
 
     init {
-        saved.all.filterKeys { it.startsWith(PREFIX) }.toSortedMap().forEach { (name, lines) ->
+        for (prefix in listOf(PREFIX, SHELVED)) saved.all.filterKeys { it.startsWith(prefix) }.toSortedMap().forEach { (name, lines) ->
             (lines as? Set<*>).orEmpty().filterIsInstance<String>().sorted().forEach { line ->
-                if (line.count { it == '|' } >= 2) open += Attempt(name.removePrefix(PREFIX), line)
+                if (line.count { it == '|' } >= 2) open += Attempt(name.removePrefix(prefix), line, prefix == SHELVED)
             }
         }
     }
 
-    fun of(owner: String?) = open.filter { it.owner == owner }
-    /** Ends exactly this attempt. False when that could not be stored, and then it stays. */
-    fun settle(attempt: Attempt): Boolean {
-        if (attempt !in open) return true
-        val name = PREFIX + attempt.handle
-        val before = open.filter { it.handle == attempt.handle }.map { it.line }.toSet()
-        fun write(lines: Set<String>) = saved.edit().run { if (lines.isEmpty()) remove(name) else putStringSet(name, lines) }.commit()
-        if (!write(before - attempt.line)) { write(before); return false }
-        open.remove(attempt)
+    /** Those of this very account in this very browser profile, the ones put aside last. */
+    fun of(handle: String, owner: String?) = open.filter { it.handle == handle && it.owner == owner }.sortedBy { it.shelved }
+    /** Puts exactly this attempt aside, in one step. False when that could not be stored, and then nothing changes. */
+    fun shelve(attempt: Attempt): Boolean {
+        val at = open.indexOf(attempt)
+        if (at < 0 || attempt.shelved) return true
+        fun lines(shelved: Boolean) = open.filter { it.handle == attempt.handle && it.shelved == shelved }.map { it.line }.toSet()
+        val live = lines(false)
+        val aside = lines(true)
+        fun write(live: Set<String>, aside: Set<String>) = saved.edit().put(PREFIX + attempt.handle, live).put(SHELVED + attempt.handle, aside).commit()
+        if (!write(live - attempt.line, aside + attempt.line)) { write(live, aside); return false }
+        open.removeAt(at)
+        if (attempt.line !in aside) open += Attempt(attempt.handle, attempt.line, true)
         return true
     }
+    private fun SharedPreferences.Editor.put(name: String, lines: Set<String>) = if (lines.isEmpty()) remove(name) else putStringSet(name, lines)
     /** Takes away everything about a removed account. Its stored lines go in the same step as the rest of it. */
     fun forget(handle: String) { open.removeAll { it.handle == handle } }
 
-    companion object { const val PREFIX = "attempts." }
+    companion object {
+        private const val PREFIX = "attempts."
+        private const val SHELVED = "unconfirmed."
+        /** The names under which one browser profile's attempts are stored. */
+        fun names(handle: String) = listOf(PREFIX + handle, SHELVED + handle)
+        fun holds(name: String) = name.startsWith(PREFIX) || name.startsWith(SHELVED)
+    }
 }
 
-/** Every change of this account that has no answer. The person looks on the site and says how each one ended. */
-@Composable internal fun AttemptsPage(attempts: List<Attempt>, back: () -> Unit, look: (Attempt) -> Unit, settle: (Attempt) -> Unit) = Column(Modifier.fillMaxSize()) {
+/** Every change of this account that has no answer. The person looks on the site, and can put one aside. */
+@Composable internal fun AttemptsPage(attempts: List<Attempt>, back: () -> Unit, look: (Attempt) -> Unit, shelve: (Attempt) -> Unit) = Column(Modifier.fillMaxSize()) {
     PageBar("Changes to check", back)
     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
         item("top") {
             SheetNote(if (attempts.isEmpty()) "Nothing is waiting for a check."
-                else "YouTube Music never confirmed these changes. Look at each one there, then say how it ended. Your answer only clears this list.")
+                else "YouTube Music never confirmed these changes. Look at each one there before you make it again. Putting one aside doesn’t confirm it.")
         }
-        items(attempts, { it.handle + it.line }) { attempt ->
+        items(attempts, { "${it.shelved}${it.handle}${it.line}" }) { attempt ->
             Column(Modifier.animateItem()) {
-                SheetRow(attempt.title, detail = attempt.detail, value = "Check", trailing = { Mark(Symbol.Site, muted, 18) }) { look(attempt) }
-                Row(Modifier.padding(horizontal = Gutter), Arrangement.spacedBy(20.dp)) {
-                    TextLink("It happened") { settle(attempt) }
-                    TextLink("It didn’t") { settle(attempt) }
-                }
+                SheetRow(attempt.title, detail = attempt.detail, value = if (attempt.shelved) "Not confirmed" else "Check", trailing = { Mark(Symbol.Site, muted, 18) }) { look(attempt) }
+                if (!attempt.shelved) Row(Modifier.padding(horizontal = Gutter)) { TextLink("Put aside") { shelve(attempt) } }
                 Divider()
             }
         }

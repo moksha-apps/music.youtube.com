@@ -623,16 +623,16 @@ class MainActivity : ComponentActivity() {
             stop?.join()
             val saved = withContext(Dispatchers.IO) {
                 val library = prefs.all.filterKeys { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") }
-                val attempts = prefs.getStringSet(Ledger.PREFIX + handle, null)?.toSet()
+                val attempts = Ledger.names(handle).associateWith { prefs.getStringSet(it, null)?.toSet() }
                 val edit = prefs.edit()
                 library.keys.forEach { edit.remove(it) }
-                edit.remove(Ledger.PREFIX + handle)
+                attempts.keys.forEach { edit.remove(it) }
                 val ok = edit.profiles(remaining, displayOrder - handle, pending - handle, removed + handle, remaining.indexOf(next)).commit()
                 // A failed write can still change what this process reads. Take it back.
                 if (!ok) {
                     val rollback = prefs.edit().profiles()
                     library.forEach { (key, value) -> if (value is String) rollback.putString(key, value) }
-                    attempts?.let { rollback.putStringSet(Ledger.PREFIX + handle, it) }
+                    attempts.forEach { (key, lines) -> if (lines != null) rollback.putStringSet(key, lines) }
                     rollback.apply()
                 }
                 ok
@@ -667,7 +667,7 @@ class MainActivity : ComponentActivity() {
                 if (!erase(handle)) { stage?.messages?.show("Android still holds that data. Close the app fully, open it again and finish there.", plain = true); return@launch }
                 removed = removed - handle
                 prefs.edit().putStringSet(Records.REMOVED, removed).apply {
-                    prefs.all.keys.filter { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") || it == Ledger.PREFIX + handle }.forEach(::remove)
+                    prefs.all.keys.filter { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") || it in Ledger.names(handle) }.forEach(::remove)
                 }.apply()
                 ledger.forget(handle)
                 Kept.forget(handle)

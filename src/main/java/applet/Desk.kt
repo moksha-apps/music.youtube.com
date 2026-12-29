@@ -126,12 +126,17 @@ import org.json.JSONObject
     override val casting get() = false
 
     fun refused(what: String = "YouTube Music didn’t take that.", player: Boolean = false) = said.show(what, "Open page", player = player, run = ::visit)
-    /** Ends one uncertain change on the person's word. */
-    fun settle(attempt: Attempt) {
-        if (attempt.owner != app.owner) return
-        if (!ledger.settle(attempt)) said.show("Could not save that. The change stays in the list.")
+    /** The changes without an answer of this account in this browser profile. */
+    val attempts get() = ledger.of(app.current, app.owner)
+    private fun mine(attempt: Attempt) = app.owner != null && attempt.owner == app.owner && attempt.handle == app.current
+    fun shelve(attempt: Attempt) {
+        if (mine(attempt) && !ledger.shelve(attempt)) said.show("Could not save that. The change stays in the list.")
     }
-    fun look(attempt: Attempt) { if (attempt.owner == app.owner) finish(attempt.path) }
+    fun look(attempt: Attempt) {
+        if (!mine(attempt)) return
+        if (attempt.path.isNotEmpty()) finish(attempt.path)
+        else ask("Look for it yourself?", "This phone doesn’t know which page shows this change. YouTube Music opens at its front page.", "Open page") { finish("/") }
+    }
     /** Says that a button leads to the site before it does. Nothing here changes the account yet. */
     private fun handoff(title: String, detail: String, player: Boolean = false, refuse: () -> Unit = {}, go: () -> Unit) =
         ask(title, "This can’t be done here yet. $detail", if (player) "Open player" else "Open page", refuse = refuse, answer = go)
