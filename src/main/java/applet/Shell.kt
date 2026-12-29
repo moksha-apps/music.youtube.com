@@ -50,8 +50,7 @@ private fun MainActivity.appInfo() =
         val erased = Kept.erased ?: return@LaunchedEffect
         Kept.erased = null
         if (erased) stage.messages.show("The account is removed from this phone.", plain = true)
-        else stage.messages.show("The account left the list, but its data may still be on this phone. Clearing the app’s storage erases it, with every account here.",
-            "Android settings", plain = true) { appInfo() }
+        else stage.messages.show("The account left the list, but its sign-in may still be on this phone. You can sign this phone out in the security settings of that Google Account.", plain = true)
     }
     hold?.let { why ->
         Box(Modifier.fillMaxSize()) {

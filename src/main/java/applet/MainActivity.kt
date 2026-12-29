@@ -588,6 +588,7 @@ class MainActivity : ComponentActivity() {
     /** Opens the account that was chosen while none was in use. Null makes a new one. */
     internal fun pick(handle: String?) {
         if (hold != Hold.CHOOSE || changingProfile || damaged && handle !in slots) return
+        if ((handle == null || handle in pending) && oneAtATime(handle)) return
         val index = slots.indexOf(handle ?: addSlot() ?: return problemSaving())
         if (index < 0) return
         if (damaged) Kept.aside = slots[index] to null
@@ -614,6 +615,21 @@ class MainActivity : ComponentActivity() {
         val next = SignIn(open.handle, open.from, open.created, true)
         if (!damaged && !prefs.edit().putString(Records.SIGN_IN, next.stored()).commit()) return false
         attempt = next
+        return true
+    }
+
+    /** The sign-in the phone has on record, unless it is the one for [handle]. */
+    private fun started(handle: String?) = if (damaged) null else
+        ProfileChoices(prefs.all + ("attempt" to prefs.getString(Records.SIGN_IN, null))).attempt?.takeIf { it.handle != handle && it.handle in pending && it.handle in slots }
+
+    /** One sign-in at a time. A second one would take the place of the first in the records, so it isn't begun, and the first can go on. */
+    private fun oneAtATime(handle: String?): Boolean {
+        val first = started(handle) ?: return false
+        val name = accountList().firstOrNull { it.handle == first.handle }?.name ?: "another account"
+        stage?.question = Question("Finish the other sign-in first?", "You began to sign in to $name. No other sign-in can start before that one is finished or you leave it with Back.",
+            "Continue it", "Not now", plain = true) {
+            if (first.handle != current || hold != null) if (hold != null) pick(first.handle) else switchAccount(slots.indexOf(first.handle))
+        }
         return true
     }
 
@@ -736,11 +752,15 @@ class MainActivity : ComponentActivity() {
             if (!mounted) stage?.messages?.show("The account you’re adding hasn’t opened yet. Try that one again first.", plain = true)
             return
         }
+        if ((target == null || target in pending) && oneAtATime(target)) return
         if (open != null && target != null && target != open.handle) return abandon(open, target)
         confirmSwitch {
             val from = current
             val handle = target ?: addSlot() ?: return@confirmSwitch problemSaving()
-            note(if (handle in pending && from !in pending) SignIn(handle, from, target == null) else null)
+            val known = if (damaged) null else ProfileChoices(prefs.all + ("attempt" to prefs.getString(Records.SIGN_IN, null))).attempt
+            // Going on with a sign-in keeps what is written about it.
+            if (handle in pending && known?.handle == handle) attempt = known
+            else note(if (handle in pending && from !in pending) SignIn(handle, from, target == null) else null)
             switchTo(slots.indexOf(handle))
         }
     }
@@ -800,7 +820,7 @@ class MainActivity : ComponentActivity() {
         wandered = false
         // The next song of the same playlist keeps that playlist.
         val from = (wished ?: before)?.path
-        val list = from?.let { android.net.Uri.parse(it).getQueryParameter("list") }.orEmpty()
+        val list = from?.let { android.net.Uri.parse(it).sole("list") }.orEmpty()
         val path = if (wished != null) wished.path else if (before?.id == track.id) before.path
             else "/watch?v=" + track.id + if (list.isEmpty()) "" else "&list=" + android.net.Uri.encode(list)
         wish = null
@@ -1083,9 +1103,12 @@ class MainActivity : ComponentActivity() {
 
     private fun valid(address: String) = address.startsWith("/") && !address.startsWith("//") && '\\' !in address
 
+    private fun contradicted() { stage?.messages?.show("This link names two different things, so it wasn’t opened.", plain = true) }
+
     /** Goes to a new place and remembers the current one, unless it only stood in for the next. */
     internal fun go(address: String, hint: Entry? = null, replace: Boolean = false, way: Int = 1) {
         if (!valid(address) && address != "#search" && address != "#typing") return
+        if (unclear(address)) return contradicted()
         if (address == place.path) return
         if (!replace) {
             if (way == 0) history.removeAll { it.path == address }
@@ -1108,17 +1131,19 @@ class MainActivity : ComponentActivity() {
         else unfinished?.let { abandon(it) } ?: moveTaskToBack(true)
     }
 
-    private fun show(next: Place, direction: Int) {
+    private fun show(goal: Place, direction: Int) {
+        // A mood that never got an address can't be opened again. The list it was chosen from can.
+        val next = if (goal.path.startsWith("#mood")) Place(MOODS, serial = goal.serial) else goal
         way = direction
         place = next
         when (next.path) { "/" -> tab = Tab.HOME; "/explore" -> tab = Tab.EXPLORE; "#search" -> tab = Tab.SEARCH; "/library", catalogMemory.collection -> tab = Tab.LIBRARY }
         // Search has no address of its own, and a page the site is still on needs no reload.
         if (next.path.startsWith("#search") || next.path == "#typing") return
         if (next.path == path && !loading && !pageFailed && (owner != null || signedOut)) return
-        load(if (next.path.startsWith("#mood")) "/moods_and_genres" else next.path)
+        load(next.path)
     }
 
-    internal fun reload() { if (valid(path)) load(path) else load("/") }
+    internal fun reload() { if (place.path.startsWith("#mood")) show(place, 0) else if (valid(path)) load(path) else load("/") }
 
     internal fun tour() { if (signedOut) touring = true }
 
@@ -1147,7 +1172,8 @@ class MainActivity : ComponentActivity() {
 
     /** The site opened the chosen mood. From now on it has an address to come back to. */
     internal fun arrived(at: Long, source: String, route: String) {
-        if (place.serial != at || document != source || !valid(route)) return
+        // Only the page that was asked for gets an address, and only once.
+        if (place.serial != at || document != source || !place.path.startsWith("#mood") || !valid(route) || unclear(route)) return
         path = route
         place = place.copy(path = route)
     }
@@ -1246,7 +1272,8 @@ class MainActivity : ComponentActivity() {
         val session = client ?: return false
         val expected = owner ?: return false
         if (!destination.startsWith("/watch?") || request?.isActive == true) return false
-        val id = android.net.Uri.parse(destination).getQueryParameter("v") ?: return false
+        if (unclear(destination)) { contradicted(); return false }
+        val id = android.net.Uri.parse(destination).sole("v") ?: return false
         if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return false
         transport?.otherChosen()
         // Another song is no reason to forget the timer.
@@ -1391,6 +1418,7 @@ class MainActivity : ComponentActivity() {
     /** Opens the visible site at one playlist, album or artist of this account, for a person to finish something there. */
     internal fun visitPlace(path: String) = aware {
         if (path.isEmpty() || path.startsWith("#") || owner == null) return@aware visit()
+        if (unclear(path)) return@aware contradicted()
         if (mutedSite) {
             stage?.question = Question("Restore website sound?", "Something on the site may still be playing.", "Restore and open", "Keep muted",
                 refuse = { openSite(false, null, path) }) { openSite(true, null, path) }
@@ -1399,6 +1427,7 @@ class MainActivity : ComponentActivity() {
 
     internal fun visitDestination(guestPath: String?) = aware {
         if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return@aware
+        if (guestPath != null && unclear(guestPath)) return@aware contradicted()
         if (mutedSite) {
             stage?.question = Question("Restore website sound?", "Something on the site may still be playing.", "Restore and open", "Keep muted",
                 refuse = { openSite(false, guestPath) }) { openSite(true, guestPath) }

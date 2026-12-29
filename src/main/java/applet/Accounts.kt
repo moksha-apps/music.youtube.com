@@ -39,7 +39,7 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
             item("add") { if (damaged) SheetNote(DAMAGED) else SheetRow("Add another account", Symbol.Plus, press = add) }
         }
         else Blank(if (hold == Hold.UNREADABLE) "Your accounts can’t be read" else "Your accounts could not be saved",
-            if (hold == Hold.UNREADABLE) "The list of accounts on this phone is damaged, and the app can’t tell which accounts are safe to open. Nothing was opened, changed or erased, and the sign-ins are still stored. Please don’t clear the app’s storage: that would sign out every account here. A later version may be able to read the list."
+            if (hold == Hold.UNREADABLE) "The app can’t tell which accounts were removed, so it opens none of them. Nothing was changed or erased, and the sign-ins are still stored.\n\nRestart the phone, open the app and try again. If that doesn’t help, keep the app installed and leave its storage alone. An update may be able to read the list."
             else "The phone did not store a change to the list of accounts. Nothing was opened or erased. Free some storage and try again.", Art.Hills) {
             Action("Try again", tone = Tone.MAIN, action = retry)
             if (hold == Hold.UNSAVED) Action("Android settings", action = info)

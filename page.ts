@@ -113,6 +113,8 @@ const soleVideo = (query: URLSearchParams) => {
   return found.length === 1 ? found[0] : null;
 };
 
+const unclear = (query: URLSearchParams) => query.getAll('v').length > 1 || query.getAll('list').length > 1;
+
 function itemLink(item: Element) {
   return item.querySelector<HTMLAnchorElement>('.title a[href]') ??
     item.querySelector<HTMLAnchorElement>('a[href^="watch?"], a[href^="/watch?"]') ??
@@ -371,7 +373,10 @@ function beginOperation(args: Record<string, any>, doc: Document, owner: string)
   let lists = new Set<string>();
   if (typeof args.item === 'string' && args.item) {
     if (!args.item.startsWith('/')) return false;
-    video = soleVideo(new URL(args.item, origin).searchParams) ?? '';
+    const named = new URL(args.item, origin).searchParams;
+    // An address with two songs or two lists stands for neither of them.
+    if (unclear(named)) return false;
+    video = soleVideo(named) ?? '';
     if (video && !videoId.test(video)) return false;
     if (!video) lists = listsFor(doc, args.item);
     if (!video && !lists.size) return false;
@@ -1332,7 +1337,9 @@ function queueDetails(item: Element) {
 // The song this row stands for, or nothing when the site does not say or contradicts itself.
 function queueVideo(item: Element, target?: string) {
   const own = (dataOf(item) as any)?.videoId;
-  const linked = target ? soleVideo(new URL(target, origin).searchParams) : undefined;
+  const query = target ? new URL(target, origin).searchParams : undefined;
+  if (query && unclear(query)) return '';
+  const linked = query && soleVideo(query);
   const id = own ?? linked;
   return typeof id === 'string' && videoId.test(id) && (!linked || linked === id) ? id : '';
 }

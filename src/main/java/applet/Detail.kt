@@ -21,7 +21,7 @@ import androidx.compose.foundation.text.BasicText
 
 /** What kind of page an address opens, before the site has said anything. */
 internal fun kindOf(path: String, header: Entry? = null): String {
-    val list = android.net.Uri.parse(path).getQueryParameter("list").orEmpty()
+    val list = android.net.Uri.parse(path).sole("list").orEmpty()
     val named = header?.kind?.ifBlank { null } ?: header?.subtitle?.substringBefore(" ·")?.trim()
     return when {
         path.startsWith("/podcast/") -> "Episode"

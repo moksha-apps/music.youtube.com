@@ -38,7 +38,17 @@ import org.json.JSONObject
     val shufflesAll get() = title == "Shuffle all" && path.startsWith("/watch?")
     val mood get() = path.startsWith("mood:")
     /** Rows ask for this whenever the song in the player changes, so the address is read only once. */
-    val video by lazy(LazyThreadSafetyMode.PUBLICATION) { Uri.parse(path).takeIf { it.isHierarchical }?.getQueryParameter("v").orEmpty() }
+    val video by lazy(LazyThreadSafetyMode.PUBLICATION) { Uri.parse(path).takeIf { it.isHierarchical }?.sole("v").orEmpty() }
+}
+
+/** What [name] stands for in this address. An address that gives it twice gives nothing, because nobody can tell which one is meant. */
+internal fun Uri.sole(name: String): String? = getQueryParameters(name).singleOrNull()
+
+/** Whether an address names two songs or two lists. Such an address is never opened, played or handed on. */
+internal fun unclear(path: String): Boolean {
+    if (!path.startsWith("/")) return false
+    val uri = Uri.parse(path)
+    return uri.getQueryParameters("v").size > 1 || uri.getQueryParameters("list").size > 1
 }
 
 private fun <T> JSONArray?.each(read: (JSONObject) -> T): List<T> =
@@ -136,26 +146,33 @@ internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List
 /** A place in the applet. The hint is what the person tapped, so the next page can draw its title and cover at once. */
 @Immutable data class Place(val path: String, val hint: Entry? = null, val serial: Long = 0)
 
+/** The page every mood is chosen on. */
+internal const val MOODS = "/moods_and_genres"
+
 internal fun samePage(wanted: String, arrived: String): Boolean {
     if (wanted == arrived) return true
     val from = Uri.parse(wanted)
     val to = Uri.parse(arrived)
-    return from.encodedPath == to.encodedPath && from.queryParameterNames.all {
-        from.getQueryParameters(it) == to.getQueryParameters(it)
-    }
+    if (from.encodedPath != to.encodedPath || unclear(arrived)) return false
+    // Every mood shares one address and differs only in what follows it. So there an extra part means another page.
+    if (wanted.startsWith(MOODS) && from.queryParameterNames != to.queryParameterNames) return false
+    return from.queryParameterNames.all { from.getQueryParameters(it) == to.getQueryParameters(it) }
 }
 
 /** Follows the catalogue of the current document and drops anything another page published. */
 internal class Browser(private val session: Session, val document: String, val path: String, private val guest: Boolean = false,
                        private val arrived: (String) -> Unit = {}) {
-    // A mood has no address until the site opens it. Its page is the first one without mood buttons.
+    // A mood has no address until the site opens it. The first page without mood buttons settles it once,
+    // and from then on only that very address counts. The site can also keep the address of the buttons. That one belongs to no mood.
     private val opening = path.startsWith("#mood")
+    private var bound = if (opening) "" else path
     private fun mine(items: List<Item<JSONObject>>): List<Item<JSONObject>> {
         val rows = items.filter { it.value.optString("documentKey") == document }
         // Every row of a page names the same address, so each address is compared once.
         val routes = HashMap<String, Boolean>()
-        if (!opening) return rows.filter { row -> routes.getOrPut(row.value.optString("route")) { samePage(path, row.value.optString("route")) } }
-        return if (rows.any { it.value.optString("path").startsWith("mood:") }) emptyList() else rows
+        if (bound.isNotEmpty()) return rows.filter { row -> routes.getOrPut(row.value.optString("route")) { samePage(bound, row.value.optString("route")) } }
+        val route = rows.map { it.value.optString("route") }.distinct().singleOrNull().orEmpty()
+        return if (!route.startsWith("/") || unclear(route) || rows.any { it.value.optString("path").startsWith("mood:") }) emptyList() else rows
     }
     var page by mutableStateOf<Page?>(null)
         private set
@@ -190,21 +207,24 @@ internal class Browser(private val session: Session, val document: String, val p
                         val reason = rows.singleOrNull()?.takeIf { it.id == "trouble" }?.value?.optString("title").orEmpty()
                         if (reason.isNotEmpty()) {
                             slow.cancel()
+                            // Rows from before the trouble must not come back above the ones after it.
                             page = null
+                            batches.clear()
                             trouble = reason
                         } else if (rows.isNotEmpty()) {
                             slow.cancel()
                             trouble = ""
-                            if (opening) arrived(rows.first().value.optString("route"))
+                            if (bound.isEmpty()) rows.first().value.optString("route").takeIf { it != MOODS }?.let { bound = it; arrived(it) }
                             val batch = rows.first().value.optInt("batch")
                             if (batch == 0) batches.clear()
-                            val before = (0 until batch).flatMap { batches[it].orEmpty() }
+                            val parts = (0 until batch).map { batches[it].orEmpty() }
                             val old = page
                             // The site fills its first page in pieces. Another filter makes it another page.
                             val filters = rows.first().value.optJSONArray("filters")?.toString().orEmpty()
                             val filling = old != null && old.batch == batch && filters == drawn
                             drawn = filters
                             val (fresh, next) = withContext(Dispatchers.Default) {
+                                val before = parts.flatten()
                                 val fresh = rows.map { entry(it.id, it.value) }.let { if (filling) settled(it, old.entries.subList(before.size.coerceAtMost(old.entries.size), old.entries.size)) else it }
                                 val next = page(rows, !state.complete || state.total > rows.size, before, fresh).let { if (guest) it.first() else it }
                                 fresh to if (old != null && old.same(next)) old else next

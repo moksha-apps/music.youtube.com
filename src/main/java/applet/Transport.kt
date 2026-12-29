@@ -428,7 +428,7 @@ class Transport(private val context: Context, private val browser: Session,
     /** Takes an added song off the list once that very song plays in the player that was opened for it. */
     private fun heard(live: Track) {
         val song = launching ?: return
-        if (wait != null || !live.playing || live.pauseOnly || live.id != song.entry.path.substringAfter("v=", "").substringBefore('&')) return
+        if (wait != null || !live.playing || live.pauseOnly || live.id != song.entry.video) return
         waiting = waiting.filter { it !== song }
         launching = null
     }
