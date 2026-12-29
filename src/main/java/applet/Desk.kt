@@ -500,7 +500,7 @@ import org.json.JSONObject
             fun menu(section: String) = JSONObject().put("document", app.document).put("section", section).put("opens", true)
             if (!ask("accountMenu", menu("profile"))) return@start false
             var open = false
-            repeat(8) { if (!open) { delay(300); open = ask("accountMenu", menu("settings")) } }
+            repeat(4) { if (!open) { delay(300); open = ask("accountMenu", menu("settings")) } }
             open
         }
     }

@@ -183,18 +183,22 @@ function pageHeader(doc: Document) {
 
 // The site's own drop-downs on a page: chart country, library order, episode order.
 function pageChoosers(doc: Document) {
-  const found: { button: HTMLElement; title: string; token: string; opens: boolean; choices: Set<string> }[] = [];
+  const found: { button: HTMLElement; title: string; token: string; opens: boolean; choices: Map<string, string> }[] = [];
   for (const node of doc.querySelectorAll<HTMLElement>('ytmusic-sort-filter-button-renderer')) {
     if (!exposed(node) || node.closest('ytmusic-player-page')) continue;
     // With more than one control nobody can tell which of them opens the list.
     const controls = node.querySelectorAll<HTMLElement>('a,button,[role=button]');
     const button = controls[0] ?? node;
     const role = (button.getAttribute('aria-haspopup') ?? '').trim().toLowerCase();
-    const opener = controls.length < 2 && apart(button) && ['', 'true', 'menu', 'listbox'].includes(role);
     const title = labelOf(node);
-    // What the site keeps on the element says whether it opens a list of choices, and which ones.
-    const lists = under(dataOf(node), 'musicMultiSelectMenuRenderer');
-    const choices = new Set(lists.length === 1 ? viewChoices(lists[0]) : []);
+    // What the site keeps on the element says which choices its own list has. A list kept anywhere else belongs to something else.
+    const data = dataOf(node);
+    const list = data?.menu?.musicMultiSelectMenuRenderer;
+    const choices = under(data, 'musicMultiSelectMenuRenderer').length === 1 ? viewChoices(list) : new Map<string, string>();
+    // One button inside it is the opener only if it says so or carries that very list. Neither of the two may do anything else.
+    const own = button === node ? data : dataOf(button);
+    const opener = controls.length < 2 && apart(button) && (role ? ['true', 'menu', 'listbox'].includes(role) : !!list && own?.menu?.musicMultiSelectMenuRenderer === list) &&
+      !acts({...data, menu: undefined}) && !acts(own && {...own, menu: own.menu === data?.menu ? undefined : own.menu});
     if (title) found.push({button, title, token: tokenFor(button), opens: opener && choices.size > 0, choices});
     if (found.length === 4) break;
   }
@@ -225,8 +229,8 @@ type Operation = {
   id: string; owner: string;
   /** The exact song, or the exact playlists when it is about a whole page. */
   video: string; lists: Set<string>;
-  /** Set by the control that was pressed for it: the site's settings, or the choices of one drop-down. */
-  settings?: boolean; choices?: Set<string>;
+  /** Set by the control that was pressed for it: the site's settings, or the choices of one drop-down, each with what it reloads. */
+  settings?: boolean; choices?: Map<string, string>;
   /** The last line pressed. Credits can only follow a press. */
   pressed: string; closed: boolean; before: string; until: number;
 };
@@ -248,21 +252,49 @@ function idsIn(value: unknown, names: string[], found = new Set<string>(), left 
   return found;
 }
 const videoId = /^[A-Za-z0-9_-]{11}$/;
+// Where the site's own Settings line leads, as "aimOf" writes it. An address belongs here only once it was seen on the site and is
+// recorded in docs/site.md. None is yet, so the settings open on the site until then.
+const settingsAims = new Set<string>();
 function leadsToSettings(item: HTMLElement) {
   const data = dataOf(item);
-  return data?.icon?.iconType === 'SETTINGS' && Object.keys(data.navigationEndpoint ?? {}).some(name => name.endsWith('Endpoint')) &&
-    apart(item) && !item.getAttribute('aria-haspopup');
+  return data?.icon?.iconType === 'SETTINGS' && settingsAims.has(aimOf(data.navigationEndpoint)) &&
+    !acts({...data, navigationEndpoint: undefined}) && apart(item) && !item.getAttribute('aria-haspopup');
+}
+// A destination as text, always in the same order and without what the site adds for its own counting. Empty when there is none.
+function aimOf(value: unknown): string {
+  const plain = (part: any): any => Array.isArray(part) ? part.map(plain) : !part || typeof part !== 'object' ? part :
+    Object.fromEntries(Object.keys(part).filter(name => !/tracking/i.test(name)).sort().map(name => [name, plain(part[name])]));
+  const text = value && typeof value === 'object' ? JSON.stringify(plain(value)) : '';
+  return /:"[^"]/.test(text) ? text : '';
+}
+// Whether something on the page does or opens anything besides what is named in [known].
+function acts(value: unknown, known: string[] = [], left = { count: 4000 }): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (left.count-- <= 0) return true;
+  return Object.entries(value).some(([name, part]) => !!part &&
+    (/(?:Endpoint|Command|Action)s?$/.test(name) && !known.includes(name) || acts(part, known, left)));
 }
 const listOf = (id: string) => id.replace(/^VL(?=.{3})/, '');
 // The choices of a drop-down that only load the page's list again in another order or for another country.
 const textOf = (value: any) => (typeof value?.simpleText === 'string' ? value.simpleText :
   Array.isArray(value?.runs) ? value.runs.map((run: any) => run?.text ?? '').join('') : '').replace(/\s+/g, ' ').trim();
-const reloads = (item: any) => under(item, 'browseSectionListReloadEndpoint').length === 1;
-const viewChoices = (list: unknown) => under(list, 'musicMultiSelectMenuItemRenderer').filter(reloads).map(item => textOf(item.title)).filter(Boolean);
+// What a choice reloads. Empty when it carries no reload, more than one, or anything besides it and its own check mark.
+const reloadOf = (item: any) => {
+  const found = under(item, 'browseSectionListReloadEndpoint');
+  return found.length === 1 && !acts(item, ['selectedCommand', 'commandExecutorCommand', 'commands', 'musicCheckboxFormItemMutatedCommand',
+    'browseSectionListReloadEndpoint']) ? aimOf(found[0]) : '';
+};
+// Every choice of a list with what it reloads. Two with the same name can't be told apart, so neither counts.
+function viewChoices(list: unknown) {
+  const items = under(list, 'musicMultiSelectMenuItemRenderer').map(item => [textOf(item.title), reloadOf(item)] as const);
+  return new Map(items.filter(([name, aim]) => name && aim && items.filter(item => item[0] === name).length === 1));
+}
 // What to press for a line that carries its own destination: the line, or the one link inside it when that says nothing else.
 function pressOf(item: HTMLElement) {
   const links = item.querySelectorAll<HTMLElement>('a, button, [role=button]');
   const target = links[0] ?? item;
+  // A button inside that carries an action of its own could do that instead.
+  if (target !== item && dataOf(target) !== dataOf(item) && acts(dataOf(target))) return undefined;
   return links.length < 2 && apart(target) && !target.getAttribute('aria-haspopup') ? target : undefined;
 }
 // Every object the site keeps under one name, such as one kind of action.
@@ -374,7 +406,8 @@ function popupChoices(doc: Document, asked?: Operation) {
     // Only the choices of the drop-down that was pressed can be pressed here, and each has to carry the reload itself.
     if (!asked || asked.choices) for (const item of all('ytmusic-multi-select-menu-item-renderer', menu)) {
       const own = dataOf(item);
-      const view = asked?.choices?.has(clean(item)) && reloads(own) && textOf(own.title) === clean(item) ? pressOf(item) : undefined;
+      const aim = reloadOf(own);
+      const view = aim && textOf(own.title) === clean(item) && asked?.choices?.get(clean(item)) === aim ? pressOf(item) : undefined;
       add({kind: 'choice', title: clean(item), section: view ? 'view' : 'site', on: (item.getAttribute('aria-checked') ?? item.getAttribute('aria-selected')) === 'true' ||
         item.hasAttribute('selected')}, view);
     }
