@@ -144,7 +144,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
     val host = LocalHost.current
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 4.dp, bottom = 14.dp), Arrangement.spacedBy(16.dp), Alignment.Bottom) {
-            Cover(header?.image.orEmpty(), Modifier.size(144.dp), large = true)
+            Cover(header?.image.orEmpty(), Modifier.size(144.dp), size = CoverSize.TILE)
             Column(Modifier.weight(1f)) {
                 if (kind.isNotEmpty()) Eyebrow(listOf(kind, header?.date.orEmpty()).filter(String::isNotBlank).joinToString(" · "))
                 Label(header?.title.orEmpty(), Modifier.padding(top = 6.dp, bottom = 5.dp).semantics { heading() }, 23, weight = FontWeight.Bold, lines = 4, tracking = (-.02).em)

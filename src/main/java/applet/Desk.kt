@@ -148,7 +148,8 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     val playerDocument get() = app.playerDocument
     private val said get() = stage.messages
 
-    override val song: Playing? get() = transport?.track?.takeIf { !it.pauseOnly }?.let { Playing(it.id, it.playing) }
+    // The song moves on several times a second. Rows hear of it only when another one starts, or when it stops or goes on.
+    override val song: Playing? by derivedStateOf(structuralEqualityPolicy()) { transport?.track?.takeIf { !it.pauseOnly }?.let { Playing(it.id, it.playing) } }
     override val guest get() = app.owner == null && app.touring
     override val casting get() = false
 

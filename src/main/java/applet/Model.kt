@@ -37,7 +37,8 @@ import org.json.JSONObject
     /** The line above the saved songs that plays them in a mixed order. */
     val shufflesAll get() = title == "Shuffle all" && path.startsWith("/watch?")
     val mood get() = path.startsWith("mood:")
-    val video get() = Uri.parse(path).takeIf { it.isHierarchical }?.getQueryParameter("v").orEmpty()
+    /** Rows ask for this whenever the song in the player changes, so the address is read only once. */
+    val video by lazy(LazyThreadSafetyMode.PUBLICATION) { Uri.parse(path).takeIf { it.isHierarchical }?.getQueryParameter("v").orEmpty() }
 }
 
 private fun <T> JSONArray?.each(read: (JSONObject) -> T): List<T> =
@@ -73,24 +74,28 @@ internal fun entry(id: String, row: JSONObject): Entry {
     val empty = entries.firstOrNull { it.id == "empty" || it.id == "empty-songs" }
     val rows = entries.filter { it !== header && it.id != "empty" && it.id != "empty-songs" }
     val shelves: List<Shelf> = buildList {
-        for (row in rows) {
-            val last = lastOrNull()
-            if (last != null && last.title == row.section) set(lastIndex, Shelf(last.title, last.entries + row))
-            else add(Shelf(row.section, listOf(row)))
+        var start = 0
+        for (end in 1..rows.size) if (end == rows.size || rows[end].section != rows[start].section) {
+            add(Shelf(rows[start].section, rows.subList(start, end)))
+            start = end
         }
     }
+
+    /** True when drawing [other] would change nothing. The site often publishes the same page again. */
+    internal fun same(other: Page) = batch == other.batch && more == other.more && continues == other.continues && partial == other.partial &&
+        filters == other.filters && scopes == other.scopes && choosers == other.choosers && entries == other.entries
 }
 
 @Immutable class Shelf(val title: String, val entries: List<Entry>) {
-    val more get() = entries.firstOrNull { it.more.isNotEmpty() }?.more.orEmpty()
+    val more = entries.firstOrNull { it.more.isNotEmpty() }?.more.orEmpty()
     /** Songs read as a list. Everything else reads as covers. */
-    val songs get() = entries.count { it.path.startsWith("/watch?") && !it.wide } * 2 > entries.size
+    val songs = entries.count { it.path.startsWith("/watch?") && !it.wide } * 2 > entries.size
 }
 
 /** The site hands over fifty rows at a time. Earlier batches stay on screen above the newest one. */
-internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List<Entry> = emptyList()): Page {
+internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List<Entry> = emptyList(),
+                  fresh: List<Entry> = items.map { entry(it.id, it.value) }): Page {
     val first = items.firstOrNull()?.value ?: return Page()
-    val fresh = items.map { entry(it.id, it.value) }
     val known = fresh.mapTo(HashSet()) { it.id }
     return Page(earlier.filter { it.id !in known } + fresh,
         first.optJSONArray("filters").each { SiteFilter(it.optString("title"), it.optString("token"), it.optBoolean("selected")) },
@@ -117,7 +122,9 @@ internal class Browser(private val session: Session, val document: String, val p
     private val opening = path.startsWith("#mood")
     private fun mine(items: List<Item<JSONObject>>): List<Item<JSONObject>> {
         val rows = items.filter { it.value.optString("documentKey") == document }
-        if (!opening) return rows.filter { samePage(path, it.value.optString("route")) }
+        // Every row of a page names the same address, so each address is compared once.
+        val routes = HashMap<String, Boolean>()
+        if (!opening) return rows.filter { row -> routes.getOrPut(row.value.optString("route")) { samePage(path, row.value.optString("route")) } }
         return if (rows.any { it.value.optString("path").startsWith("mood:") }) emptyList() else rows
     }
     var page by mutableStateOf<Page?>(null)
@@ -144,7 +151,8 @@ internal class Browser(private val session: Session, val document: String, val p
             session.observeObjects(query, Bounds(0, 100)).use { feed ->
                 feed.states.collect { state ->
                     if (state is FeedState.Rows) {
-                        val rows = if (state.cached) emptyList() else mine(state.items)
+                        // Reading a page takes longer than one frame, so it never happens on the main thread.
+                        val rows = if (state.cached) emptyList() else withContext(Dispatchers.Default) { mine(state.items) }
                         val reason = rows.singleOrNull()?.takeIf { it.id == "trouble" }?.value?.optString("title").orEmpty()
                         if (reason.isNotEmpty()) {
                             slow.cancel()
@@ -157,8 +165,14 @@ internal class Browser(private val session: Session, val document: String, val p
                             val batch = rows.first().value.optInt("batch")
                             if (batch == 0) batches.clear()
                             val before = (0 until batch).flatMap { batches[it].orEmpty() }
-                            batches[batch] = rows.map { entry(it.id, it.value) }
-                            page = page(rows, !state.complete || state.total > rows.size, before).let { if (guest) it.first() else it }
+                            val old = page
+                            val (fresh, next) = withContext(Dispatchers.Default) {
+                                val fresh = rows.map { entry(it.id, it.value) }
+                                val next = page(rows, !state.complete || state.total > rows.size, before, fresh).let { if (guest) it.first() else it }
+                                fresh to if (old != null && old.same(next)) old else next
+                            }
+                            batches[batch] = fresh
+                            page = next
                         } else clear()
                     } else if (state is FeedState.Failed || state is FeedState.Closed) {
                         slow.cancel()

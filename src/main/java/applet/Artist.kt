@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.em
                     // The picture trails the page a little and stretches no layout.
                     Cover(header?.image.orEmpty(), Modifier.fillMaxSize().graphicsLayer {
                         translationY = if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset * .4f else 0f
-                    }, large = true)
+                    }, size = CoverSize.FULL)
                     Spacer(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x80221008), .4f to Color(0x0d221008), 1f to Color(0xd9221008))))
                     Label(header?.title.orEmpty(), Modifier.align(Alignment.BottomStart).padding(start = Gutter, end = Gutter, bottom = 14.dp).semantics { heading() },
                         34, Cream, FontWeight.Bold, 3, tracking = (-.025).em)

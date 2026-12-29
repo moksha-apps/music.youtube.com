@@ -153,7 +153,7 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
         val track = now.track
         val hidden = now.video && settled || track?.failed == true && !folding
         if (track != null && !hidden && spots.full != Rect.Zero) {
-            Layout({ Cover(track.image, Modifier.fillMaxSize(), large = true) }, Modifier.graphicsLayer {
+            Layout({ Cover(track.image, Modifier.fillMaxSize(), size = CoverSize.FULL) }, Modifier.graphicsLayer {
                 translationX = swipe.value * (1f - tucked.value)
                 alpha = 1f - (abs(swipe.value) / size.width.coerceAtLeast(1f)).coerceAtMost(1f)
             }) { parts, limits ->

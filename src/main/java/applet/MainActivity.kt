@@ -1175,7 +1175,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var playerRoot: Picture
-    internal var transport: Transport? = null
+    internal var transport by mutableStateOf<Transport?>(null)
     internal var desk: Desk? = null
     internal var lastOwner by mutableStateOf<String?>(null)
     internal var catalogMemory by mutableStateOf(CatalogMemory())

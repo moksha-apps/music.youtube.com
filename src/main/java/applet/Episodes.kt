@@ -97,7 +97,7 @@ private operator fun List<String>.component6() = get(5)
             item("header") {
                 Column(Modifier.padding(start = Gutter, end = Gutter, top = 14.dp, bottom = 12.dp)) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), Arrangement.spacedBy(14.dp)) {
-                        Cover(entry?.image.orEmpty(), Modifier.size(104.dp), large = true)
+                        Cover(entry?.image.orEmpty(), Modifier.size(104.dp), size = CoverSize.TILE)
                         Column(Modifier.weight(1f)) {
                             entry?.day()?.takeIf { it.isNotBlank() }?.let { Eyebrow(it) }
                             Label(entry?.title.orEmpty(), Modifier.padding(vertical = 6.dp).semantics { heading() }, 22, weight = FontWeight.Bold, tracking = (-.02).em)

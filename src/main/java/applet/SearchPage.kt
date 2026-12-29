@@ -196,7 +196,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     val ways = entry.actions.filter { it.path.startsWith("/watch?") }.distinctBy { it.path }.take(2)
     Row(Modifier.padding(horizontal = Gutter, vertical = 2.dp).fillMaxWidth().give(hold = { host.menu(entry) }) { entry.go(host) }
         .background(card).border(1.dp, edge, Square).padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 4.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        Cover(entry.image, Modifier.size(84.dp), entry.person, large = true)
+        Cover(entry.image, Modifier.size(84.dp), entry.person, CoverSize.TILE)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

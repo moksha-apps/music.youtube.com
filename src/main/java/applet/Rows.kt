@@ -71,8 +71,8 @@ internal interface Host {
 internal val LocalHost = staticCompositionLocalOf<Host> { object : Host {} }
 internal val LocalArtwork = staticCompositionLocalOf { Artwork() }
 
-@Composable internal fun Cover(address: String, modifier: Modifier, round: Boolean = false, large: Boolean = false) =
-    LocalArtwork.current.Cover(address, if (round) modifier.clip(CircleShape) else modifier, large)
+@Composable internal fun Cover(address: String, modifier: Modifier, round: Boolean = false, size: CoverSize = CoverSize.ROW) =
+    LocalArtwork.current.Cover(address, if (round) modifier.clip(CircleShape) else modifier, size)
 
 /** Presses shrink a cover slightly from its own centre and answer on touch down. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -177,7 +177,7 @@ internal fun Entry.go(host: Host) {
     Column(modifier.give(hold = if (entry.menu.isEmpty() && !entry.watch) null else ({ host.menu(entry) })) { entry.go(host) },
         horizontalAlignment = if (entry.person) Alignment.CenterHorizontally else Alignment.Start) {
         Box(Modifier.fillMaxWidth().aspectRatio(if (entry.wide) 16f / 9 else 1f)) {
-            Cover(entry.image, Modifier.fillMaxSize(), entry.person, large = true)
+            Cover(entry.image, Modifier.fillMaxSize(), entry.person, CoverSize.TILE)
             if (current != null) Box(Modifier.fillMaxSize().background(Color(0x8c140b08)), Alignment.Center) { Equaliser(current.moving, Modifier.size(24.dp)) }
         }
         Label(entry.title, 14.5f, Modifier.padding(top = 8.dp), weight = FontWeight.Bold, lines = if (entry.person) 1 else 2)
@@ -190,7 +190,7 @@ internal fun Entry.go(host: Host) {
     val host = LocalHost.current
     val current = host.song?.takeIf { it.id.isNotEmpty() && it.id == entry.video }
     Box(modifier.aspectRatio(1f).give(hold = { host.menu(entry) }) { entry.go(host) }) {
-        Cover(entry.image, Modifier.fillMaxSize(), large = true)
+        Cover(entry.image, Modifier.fillMaxSize(), size = CoverSize.TILE)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.4f to Color.Transparent, 1f to Color(0xe622100c))))
         if (current != null) Equaliser(current.moving, Modifier.align(Alignment.Center))
         Label(entry.title, 12.5f, Modifier.align(Alignment.BottomStart).padding(start = 7.dp, end = 7.dp, bottom = 6.dp), Color.White, FontWeight.Bold, 2)
