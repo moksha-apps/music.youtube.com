@@ -6,6 +6,7 @@ import computer.nirvana.moksha.client.ClientFailure
 import computer.nirvana.moksha.contracts.Bounds
 import computer.nirvana.moksha.contracts.Query
 import computer.nirvana.moksha.sdk.*
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -242,7 +243,7 @@ private val Said = setOf("trouble", "notice", "empty", "empty-songs")
 /** Follows the catalogue of the current document and drops anything another page published. */
 internal class Browser(private val session: Session, val document: String, val path: String, private val guest: Boolean = false,
                        /** The shelves in the order they were shown, for each part of the page. */ internal val orders: MutableMap<Int, List<String>> = HashMap(),
-                       /** When an album asked for with this page has to show a song, on the clock that runs since the phone started. */ private val limit: Long = 0, private val arrived: (String) -> Unit = {}) {
+                       /** When an album asked for with this page has to show a song, on the clock that runs since the phone started. */ limit: Long = 0, private val arrived: (String) -> Unit = {}) {
     // A mood has no address until the site opens it. The first page of that mood without mood buttons settles it once,
     // and from then on only that very address counts. The site can also keep the address of the buttons. That one belongs to no mood.
     private val opening = path.startsWith("#mood")
@@ -286,6 +287,8 @@ internal class Browser(private val session: Session, val document: String, val p
     private var drawn = ""
     /** Whether a finger is on the page. */
     var held by mutableStateOf(false)
+    /** Another request for the same page of the site starts its own time. */
+    var due by mutableLongStateOf(limit)
 
     /** Reads for as long as it runs. It can start again under a new proof of the same document, and then goes on with the rows it has. */
     suspend fun follow() = coroutineScope {
@@ -299,11 +302,12 @@ internal class Browser(private val session: Session, val document: String, val p
         var late = false
         var heard = false
         fun answered() = page?.answered == true
-        if (opensAlbum(bound)) launch {
-            delay(if (limit == 0L) ALBUM_LIMIT else limit - android.os.SystemClock.elapsedRealtime())
+        if (opensAlbum(bound)) launch { snapshotFlow { due }.collectLatest { due ->
+            late = false
+            delay(if (due == 0L) ALBUM_LIMIT else due - android.os.SystemClock.elapsedRealtime())
             late = true
             if (!answered()) { slow.cancel(); page = null; batches.clear(); if (trouble.isEmpty()) trouble = if (heard) "album" else "slow" }
-        }
+        } }
         // A page that is stored, empty or for another address says nothing about this one.
         fun clear() { if (page != null && read) { page = null; batches.clear(); slow.cancel(); slow = wait() } }
         val query = if (guest) Query("main", "guestCatalog", emptyMap(), "memory", emptyList(), "memory")

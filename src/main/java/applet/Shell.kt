@@ -332,6 +332,8 @@ private val Unanswered = setOf("slow", "failed")
         val source = document
         screen.reader(source, address, renewing, pile.last) { orders -> Browser(client!!, source, address, owner == null, orders, limit) { route -> arrived(here.serial, source, route) } }
     }
+    // A page the site is still on can be asked for again. The time of the earlier request says nothing about this one.
+    if (site != null && limit != 0L && opensAlbum(address) && site.page?.answered != true) SideEffect { site.due = limit }
     val page = screen.page
     SideEffect {
         if (site != null) pile.last = site
@@ -346,17 +348,20 @@ private val Unanswered = setOf("slow", "failed")
         val old = screen.page
         if (fresh == null || site !== fresh) return@LaunchedEffect
         fun failed() = fresh.page == null && fresh.trouble in Unanswered + "album" + "moved"
+        // An album with songs stays until the new one has a song of its own as well. The first lines alone are no album yet.
+        fun whole() = fresh.page?.let { it.answered || !opensAlbum(here.path) || old?.answered != true } == true
+        fun ready() = whole() || fresh.trouble.isNotEmpty() && !failed()
         if (renewing) {
             // The person asked for it, so what is there takes over in one step, once it is not just the first lines.
-            snapshotFlow { fresh.page != null || fresh.trouble.isNotEmpty() }.first { it }
+            snapshotFlow { ready() || failed() }.first { it }
             withTimeoutOrNull(RENEW) { snapshotFlow { fresh.trouble.isNotEmpty() || (fresh.page?.entries?.size ?: 0) >= minOf(old?.entries?.size ?: 0, 20) }.first { it } }
             if (failed()) {
                 desk.stage.messages.show("This page could not be refreshed. Pull down to try again.")
-                snapshotFlow { fresh.page != null }.first { it }
+                snapshotFlow { ready() }.first { it }
             }
         } else snapshotFlow { old == null || fresh.page?.covers(old) == true }.first { it }
         // Nothing changes under a finger.
-        while (screen.shown?.held == true) snapshotFlow { screen.shown?.held }.first { it != true }
+        snapshotFlow { screen.shown?.held != true && if (renewing) ready() else old == null || fresh.page?.covers(old) == true }.first { it }
         screen.adopt()
     }
     if (page != null && proven) LaunchedEffect(screen) { screen.ahead.fill(screen.rows) }
