@@ -94,7 +94,7 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
                     if (podcasts && shows.isNotEmpty()) item("shows") { Eyebrow("Shows", Modifier.padding(start = Gutter, top = 20.dp, bottom = 8.dp)) }
                     if (shows.isEmpty()) item("empty") {
                         val name = if (podcasts) "shows" else collections[path]?.lowercase()
-                        Blank(if (name == null) "Your library is empty" else "No $name yet", if (name == null) "Like a song or save an album and it lands here." else "What you save on YouTube Music lands here.",
+                        Nothing(page, if (name == null) "Your library is empty" else "No $name yet", if (name == null) "Like a song or save an album and it lands here." else "What you save on YouTube Music lands here.",
                             if (podcasts) null else Art.Bloom, if (podcasts) Modifier else Modifier.fillParentMaxHeight(), seed = 1) {
                             Action("Explore music", tone = Tone.MAIN) { host.open("/explore") }
                             if (path == "/library/playlists") Action("New playlist", icon = Symbol.Plus) { host.newPlaylist() }
@@ -172,7 +172,7 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) Loading { Bone(.24f, Modifier.padding(Gutter), 12); SongBones(9) }
             else if (page == null) Trouble(trouble, "History")
-            else if (rows.isEmpty()) Blank("Nothing played yet", "Songs appear here as you play them.", Art.Orbit, Modifier.fillMaxHeight(), seed = 1) { Action("Find something", tone = Tone.MAIN, icon = Symbol.Search) { host.open("#search") } }
+            else if (rows.isEmpty()) Nothing(page, "Nothing played yet", "Songs appear here as you play them.", Art.Orbit, Modifier.fillMaxHeight(), seed = 1) { Action("Find something", tone = Tone.MAIN, icon = Symbol.Search) { host.open("#search") } }
             else LazyColumn(Modifier.fillMaxSize(), list) {
                 if (term.isNotBlank()) {
                     item("count") { Eyebrow(if (found.size == 1) "1 song" else "${found.size} songs", Modifier.padding(start = Gutter, top = 16.dp, bottom = 8.dp)) }
@@ -180,8 +180,8 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
                         SongRow(row.copy(subtitle = listOf(row.subtitle, days[row.id].orEmpty().replaceFirstChar { it.lowercase() }).filter(String::isNotBlank).joinToString(" · ")), Modifier.animateItem())
                     }
                 } else {
-                    page.shelves.forEachIndexed { index, day ->
-                        if (day.title.isNotBlank()) item("day$index") { Eyebrow(day.title, Modifier.padding(start = Gutter, top = 18.dp, bottom = 8.dp)) }
+                    page.shelves.forEach { day ->
+                        if (day.title.isNotBlank()) item("day:${day.key}") { Eyebrow(day.title, Modifier.padding(start = Gutter, top = 18.dp, bottom = 8.dp)) }
                         items(day.entries, { it.id }) { SongRow(it, Modifier.animateItem()) }
                     }
                 }

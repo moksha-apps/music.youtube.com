@@ -36,6 +36,13 @@ private val Whole = Modifier.fillMaxHeight()
     }
 }
 
+/** A page without rows: the site's own message when there is one, or else [title] and [detail]. */
+@Composable internal fun Nothing(page: Page?, title: String, detail: String, art: Art? = Art.Orbit, modifier: Modifier = Modifier, seed: Int = 0,
+                                 actions: @Composable FlowRowScope.() -> Unit = {}) {
+    val said = page?.notice
+    Blank(said?.title ?: title, if (said == null) detail else said.subtitle, art, modifier, seed, actions)
+}
+
 /** Asks for the next rows a little before the end, so the list keeps going under the finger. */
 @Composable internal fun Endless(list: LazyListState, page: Page?) {
     val host = LocalHost.current
@@ -68,26 +75,25 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
             else Pull({ host.retry() }) {
                 Endless(list, page)
                 LazyColumn(Modifier.fillMaxSize(), list) {
+                    if (page.rows.isEmpty()) item("empty") { Nothing(page, "Nothing here yet", "The site has nothing for Home right now.") }
                     if (page.filters.isNotEmpty()) item("moods") {
                         LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp), chips, PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(page.filters, { it.title }) { Chip(it.title, it.selected) { host.filter(it) } }
                         }
                     }
-                    page.shelves.forEachIndexed { index, shelf ->
+                    page.shelves.forEach { shelf ->
                         if (shelf.title == "Listen again" && shelf.entries.size >= 3) {
-                            item("$index:title", "title") { Heading(shelf.title, more = "More") { host.more(shelf) } }
+                            item("${shelf.key}:title", "title") { Heading(shelf.title, more = "More") { host.more(shelf) } }
                             val shown = shelf.entries.take(if (shelf.entries.size >= 6) 6 else 3)
-                            item("$index:covers", "named") {
-                                Column(Modifier.padding(horizontal = Gutter).padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
-                                    shown.chunked(3).forEach { three ->
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            three.forEach { NamedCover(it, Modifier.weight(1f)) }
-                                            repeat(3 - three.size) { Spacer(Modifier.weight(1f)) }
-                                        }
-                                    }
+                            // Each line of three is drawn on its own, so none waits for covers below the screen.
+                            for (line in shown.indices step 3) item("${shelf.key}:covers$line", "named") {
+                                val three = shown.subList(line, minOf(line + 3, shown.size))
+                                Row(Modifier.padding(horizontal = Gutter).padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
+                                    three.forEach { key(it.id) { NamedCover(it, Modifier.weight(1f)) } }
+                                    repeat(3 - three.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
-                        } else shelf(shelf, "$index", host)
+                        } else shelf(shelf, shelf.key, host)
                     }
                     foot(page, ended)
                 }

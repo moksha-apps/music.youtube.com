@@ -170,7 +170,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
             if (!ready) Loading {
                 ResultBones()
             } else if (page == null) Trouble(trouble, "Search")
-            else if (page.rows.isEmpty()) Blank("Nothing for “$phrase”", "Check the spelling, or try fewer words.", Art.Bottle, Modifier.fillMaxHeight()) {
+            else if (page.rows.isEmpty()) Nothing(page, "Nothing for “$phrase”", "Check the spelling, or try fewer words.", Art.Bottle, Modifier.fillMaxHeight()) {
                 Action("Change search", tone = Tone.MAIN, action = edit)
             } else LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 24.dp)) {
                 if (page.filters.isNotEmpty()) item("kinds") {
@@ -182,15 +182,15 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
                         items(page.filters, { it.title }) { Chip(it.title, it.selected) { if (!it.selected) host.filter(it) } }
                     }
                 }
-                page.shelves.forEachIndexed { at, shelf ->
+                page.shelves.forEach { shelf ->
                     val best = shelf.title.equals("Top result", true)
-                    if (shelf.title.isNotEmpty()) item("$at:title") {
+                    if (shelf.title.isNotEmpty()) item("${shelf.key}:title") {
                         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(start = Gutter, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Eyebrow(shelf.title, Modifier.weight(1f))
                             if (shelf.more.isNotEmpty()) TextLink("Show all") { host.more(shelf) }
                         }
                     }
-                    if (best) item("$at:best") { Best(shelf.entries.first()) }
+                    if (best) item("${shelf.key}:best") { Best(shelf.entries.first()) }
                     items(if (best) shelf.entries.drop(1) else shelf.entries, { it.id }) {
                         if (it.path.startsWith("/watch?")) SongRow(it, Modifier.animateItem()) else PlaceRow(it, Modifier.animateItem())
                     }

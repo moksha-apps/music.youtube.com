@@ -71,12 +71,19 @@ internal fun entry(id: String, row: JSONObject): Entry {
     /** Only the site can load further rows for a guest. */
     internal fun first() = Page(entries, filters, scopes, batch, false, false, partial, emptyList())
     val header = entries.firstOrNull { it.id == "detail" }
-    val empty = entries.firstOrNull { it.id == "empty" || it.id == "empty-songs" }
-    val rows = entries.filter { it !== header && it.id != "empty" && it.id != "empty-songs" }
+    val empty = entries.firstOrNull { it.id == "empty" || it.id == "empty-songs" || it.id == "notice" }
+    /** What the site says instead of rows, when this applet has no words of its own for it. */
+    val notice get() = empty?.takeIf { it.id == "notice" }
+    val rows = entries.filter { it !== header && it !== empty }
     val shelves: List<Shelf> = buildList {
         var start = 0
+        val seen = HashMap<String, Int>()
         for (end in 1..rows.size) if (end == rows.size || rows[end].section != rows[start].section) {
-            add(Shelf(rows[start].section, rows.subList(start, end)))
+            val title = rows[start].section
+            // A shelf that arrives above keeps its neighbours where they were, because no key counts places.
+            val turn = (seen[title] ?: 0) + 1
+            seen[title] = turn
+            add(Shelf(title, rows.subList(start, end).toList(), key = "$title#$turn"))
             start = end
         }
     }
@@ -87,10 +94,32 @@ internal fun entry(id: String, row: JSONObject): Entry {
 }
 
 /** [by] says whose shelf it is, for the heading of the page behind "More". */
-@Immutable class Shelf(val title: String, val entries: List<Entry>, val by: Entry? = null) {
+@Immutable class Shelf(val title: String, val entries: List<Entry>, val by: Entry? = null, val key: String = title) {
+    val wide = entries.count { it.wide } * 2 > entries.size
     val more = entries.firstOrNull { it.more.isNotEmpty() }?.more.orEmpty()
     /** Songs read as a list. Everything else reads as covers. */
     val songs = entries.count { it.path.startsWith("/watch?") && !it.wide } * 2 > entries.size
+}
+
+/** Keeps the shelves of [last] in the order the person already saw. What came later stands below them, not above. */
+internal fun settled(fresh: List<Entry>, last: List<Entry>): List<Entry> {
+    val now = runs(fresh)
+    val place = runs(last).keys.withIndex().associate { it.value to it.index }
+    if (now.keys.none { it in place }) return fresh
+    return now.entries.sortedBy { place[it.key] ?: Int.MAX_VALUE }.flatMap { it.value }
+}
+
+/** The shelves of a page by their title and how often it came before. The header comes first. */
+private fun runs(rows: List<Entry>): Map<String, List<Entry>> {
+    val found = LinkedHashMap<String, List<Entry>>()
+    val seen = HashMap<String, Int>()
+    var start = 0
+    for (end in 1..rows.size) if (end == rows.size || rows[end].section != rows[start].section || rows[start].id == "detail") {
+        val title = rows[start].section
+        found[if (rows[start].id == "detail") "" else "$title#${(seen[title] ?: 0).also { seen[title] = it + 1 }}"] = rows.subList(start, end)
+        start = end
+    }
+    return found
 }
 
 /** The site hands over fifty rows at a time. Earlier batches stay on screen above the newest one. */
@@ -140,6 +169,10 @@ internal class Browser(private val session: Session, val document: String, val p
         private set
 
     private val batches = HashMap<Int, List<Entry>>()
+    /** The filters of the page on screen. */
+    private var drawn = ""
+    /** Whether a finger is on the page. */
+    var held by mutableStateOf(false)
 
     suspend fun follow() = coroutineScope {
         fun wait() = launch { delay(12_000); if (page == null) trouble = "slow" }
@@ -167,11 +200,17 @@ internal class Browser(private val session: Session, val document: String, val p
                             if (batch == 0) batches.clear()
                             val before = (0 until batch).flatMap { batches[it].orEmpty() }
                             val old = page
+                            // The site fills its first page in pieces. Another filter makes it another page.
+                            val filters = rows.first().value.optJSONArray("filters")?.toString().orEmpty()
+                            val filling = old != null && old.batch == batch && filters == drawn
+                            drawn = filters
                             val (fresh, next) = withContext(Dispatchers.Default) {
-                                val fresh = rows.map { entry(it.id, it.value) }
+                                val fresh = rows.map { entry(it.id, it.value) }.let { if (filling) settled(it, old.entries.subList(before.size.coerceAtMost(old.entries.size), old.entries.size)) else it }
                                 val next = page(rows, !state.complete || state.total > rows.size, before, fresh).let { if (guest) it.first() else it }
                                 fresh to if (old != null && old.same(next)) old else next
                             }
+                            // Nothing moves under a finger. One that rests there long is not about to tap.
+                            if (filling && next !== old && held) withTimeoutOrNull(1_200) { snapshotFlow { held }.first { !it } }
                             batches[batch] = fresh
                             page = next
                         } else clear()

@@ -907,7 +907,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun invalidateOwner(browsing: Boolean = false) {
+    /** True from a tap on a page of this account until the next page is proven. What the person tapped stays in sight that long. */
+    internal val carrying get() = heading != 0L && heading == place.serial && lastOwner != null && !visiting && (loading || checking)
+    private var heading by mutableLongStateOf(0L)
+    internal val changingPage get() = navigation?.isActive == true
+
+    private fun invalidateOwner(browsing: Boolean = false, moving: Boolean = loading && heading != 0L) {
         if (!visiting) soundDialog?.dismiss()
         proof?.cancel()
         checking = false
@@ -917,7 +922,8 @@ class MainActivity : ComponentActivity() {
         owner = null
         signedOut = false
         // Private words, sheets and unfinished requests go with the proof, before the next frame.
-        desk?.lost()
+        desk?.lost(moving)
+        if (!moving) heading = 0L
         status = "Open YouTube Music to sign in or choose a channel."
     }
 
@@ -933,13 +939,13 @@ class MainActivity : ComponentActivity() {
         checking = true
         proof = scope.launch {
             status = "Checking sign-in…"
-            repeat(10) { attempt ->
-                if (attempt > 0 && current in pending) {
+            repeat(18) { attempt ->
+                if (attempt > 3 && current in pending) {
                     status = "Still checking. You can open YouTube Music to finish signing in."
                 }
                 val arrived = arrival?.takeIf { attempt == 0 } ?: session.documentKey("main")
                 if (arrived == null) {
-                    delay(200)
+                    delay(150)
                     return@repeat
                 }
                 val key = runCatching { session.accountScope("main") }.getOrNull()
@@ -1050,7 +1056,7 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 // A freshly created document can still be finishing its first owner digest.
-                delay(if (attempt == 0) 200 else 650)
+                delay(if (attempt < 9) 120 else 650)
             }
             if (verifyPlayerReturn) {
                 reloadHome()
@@ -1155,7 +1161,9 @@ class MainActivity : ComponentActivity() {
         if (playing && playerReady && !starting && expected != null && foreground && !visiting) {
             monitorPlayer(session, expected)
         }
-        invalidateOwner(browsing = true)
+        val moving = expected != null || loading && heading != 0L
+        invalidateOwner(browsing = true, moving = moving)
+        heading = if (moving) place.serial else 0L
         pageFailed = false
         loading = true
         navigation = scope.launch {

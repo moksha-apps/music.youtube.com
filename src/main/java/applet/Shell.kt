@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -73,11 +74,11 @@ private fun MainActivity.appInfo() =
         Crossfade(front, Modifier.fillMaxSize(), Motion.page(), "front") { shown ->
             if (shown == Front.APP) { if (desk != null) Box(Modifier.fillMaxSize().departing(front != shown)) { Frame(desk) } }
             else Box(Modifier.fillMaxSize().departing(front != shown)) {
-                if (shown == Front.OPENING) Opening(when { broken -> Trouble.FAILED; late -> Trouble.SLOW; unloaded -> Trouble.UNLOADED; else -> null }, current in pending,
+                Box(Modifier.fillMaxSize().hushed(stage.pages.isNotEmpty())) { if (shown == Front.OPENING) Opening(when { broken -> Trouble.FAILED; late -> Trouble.SLOW; unloaded -> Trouble.UNLOADED; else -> null }, current in pending,
                     slots.size > 1, { if (unloaded) reloadHome() else recreate() }, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
                 // An account that is proven has nothing to read here any more, also while this page is on its way out.
                 else Welcome(if (owner == null) status else "", mounted && !openingSite && !loading, slots.size > 1, ::visit,
-                    if (signedOut) ({ tour() }) else null, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
+                    if (signedOut) ({ tour() }) else null, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) } }
                 Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                     if (desk != null) LocalPages(desk)
                     else if (stage.pages.lastOrNull() == Local.Accounts) Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { Accounts(stage) { stage.back() } }
@@ -117,10 +118,14 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
     val now = desk.now()
     var front by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { repeatOnLifecycle(Lifecycle.State.STARTED) { front = true; try { awaitCancellation() } finally { front = false } } }
+    // Keys go to the player as soon as it covers the page.
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(stage.lift.up) { if (stage.lift.up) focus.clearFocus() }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
+        // Under the open player the page is not drawn, and neither touch nor a screen reader finds it.
+        Column(Modifier.fillMaxSize().drawWithContent { if (stage.lift.far.value < 1f) drawContent() }.departing(stage.lift.up)) {
             Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
-                Pages(desk)
+                Box(Modifier.fillMaxSize().hushed(stage.pages.isNotEmpty())) { Pages(desk) }
                 LocalPages(desk)
                 MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter))
             }
@@ -236,13 +241,13 @@ private val Unanswered = setOf("slow", "failed")
     }, contentKey = { it.place.serial }, label = "page") { shown ->
         val current = shown === screen
         // A page on its way out shows nothing of an account that is no longer proven.
-        val clear = current || proven || touring && lastOwner == null
+        val clear = current || proven || carrying || touring && lastOwner == null
         DisposableEffect(shown) { onDispose { if (shown !== screen) shown.last = null } }
         // Only the page that Back would close follows the finger, not the one that comes after it.
         Column(Modifier.fillMaxSize().graphicsLayer {
             val part = desk.stage.pull(Grip.PAGE, shown.place.serial)
             translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
-        }.departing(!current).background(paper)) {
+        }.departing(!current).handled { if (current) browser?.held = it }.background(paper)) {
             if (!clear) return@Column
             if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
             if (current && trouble == "account") Unproven(desk)
@@ -270,7 +275,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val list = screen.list
     val base = place.path.substringBefore('?')
     // A name or cover carried over from the page before is the account's too. It waits for the proof.
-    val hint = place.hint.takeIf { open }
+    val hint = place.hint.takeIf { open || carrying && place.serial == this.place.serial }
     when {
         base == "#search" -> SearchHome(memory, list, "", open, { desk.type() }, desk::search)
         base == "#typing" -> TypingPage(memory, if (open) page?.rows.orEmpty() else emptyList(), open, ::back, desk::search)

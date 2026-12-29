@@ -23,7 +23,7 @@ private fun Page.byArtist(artist: String): List<Shelf> {
     return shelves.map { shelf ->
         val record = records.any { it.path == shelf.more }
         Shelf(shelf.title, shelf.entries, Entry("", artist, if (record) if (records.size > 1) "Discography" else shelf.title else if (shelf.title == "Top songs") "Songs" else shelf.title,
-            kind = ARTIST_SHELF, credits = if (record) records else emptyList()))
+            kind = ARTIST_SHELF, credits = if (record) records else emptyList()), shelf.key)
     }
 }
 
@@ -47,7 +47,7 @@ private fun Page.byArtist(artist: String): List<Shelf> {
                         if (shuffle != null) Action("Shuffle", Modifier.weight(1f), icon = Symbol.Shuffle) { host.play(shuffle, page.header) }
                     }
                 }
-                if (page.rows.isEmpty()) item("empty") { Blank("No songs yet", "The site lists nothing on this page.", Art.Bars) }
+                if (page.rows.isEmpty()) item("empty") { Nothing(page, "No songs yet", "The site lists nothing on this page.", Art.Bars) }
                 items(page.rows, { it.id }) { if (it.path.startsWith("/watch?")) SongRow(it, Modifier.animateItem()) else PlaceRow(it, Modifier.animateItem()) }
                 foot(page, ended)
             }
@@ -98,7 +98,7 @@ private fun Page.byArtist(artist: String): List<Shelf> {
             }
             when {
                 page != null -> {
-                    shelves.forEachIndexed { index, shelf -> shelf(shelf, "$index", host) }
+                    shelves.forEach { shelf(it, it.key, host) }
                     if (proven?.description?.isNotBlank() == true) item("about") {
                         Column(Modifier.padding(horizontal = Gutter, vertical = 20.dp)) {
                             Label("About", Modifier.padding(bottom = 8.dp).semantics { heading() }, 18, weight = FontWeight.Bold)
@@ -154,16 +154,16 @@ private fun Page.byArtist(artist: String): List<Shelf> {
             }
             // The site offers Subscribe on every profile but your own.
             if (header.buttons.none { it.title.startsWith("Subscri", true) }) item("public") { Strip("Only public playlists show here.", Symbol.Globe, "Privacy") { host.local(Local.Settings) } }
-            page.shelves.forEachIndexed { index, shelf ->
-                if (shelf.songs || shelf.entries.any { it.person }) shelf(shelf, "$index", host)
+            page.shelves.forEach { shelf ->
+                if (shelf.songs || shelf.entries.any { it.person }) shelf(shelf, shelf.key, host)
                 else {
-                    if (shelf.title.isNotEmpty()) item("t$index") { Heading(shelf.title, more = "More".takeIf { shelf.more.isNotEmpty() }) { host.more(shelf) } }
-                    items(shelf.entries.chunked(2), { "$index:${it.first().id}" }) { pair ->
+                    if (shelf.title.isNotEmpty()) item("${shelf.key}:title") { Heading(shelf.title, more = "More".takeIf { shelf.more.isNotEmpty() }) { host.more(shelf) } }
+                    items(shelf.entries.chunked(2), { "${shelf.key}:${it.first().id}" }) { pair ->
                         Pairs(pair, Modifier.padding(top = 4.dp, bottom = 12.dp), 12) { entry, space -> CoverTile(entry, space) }
                     }
                 }
             }
-            if (page.rows.isEmpty()) item("empty") { Label("No public playlists.", Modifier.padding(Gutter), color = muted) }
+            if (page.rows.isEmpty()) item("empty") { Label(page.notice?.title ?: "No public playlists.", Modifier.padding(Gutter), color = muted) }
             foot(page, ended)
         }
     }

@@ -212,10 +212,9 @@ internal fun LazyListScope.shelf(shelf: Shelf, key: String, host: Host, title: B
     }
     if (shelf.songs) items(if (all) shelf.entries.take(few) else shelf.entries, { "$key:${it.id}" }, { "song" }) { SongRow(it, Modifier.animateItem()) }
     else item("$key:covers", "covers") {
-        val wide = shelf.entries.count { it.wide } * 2 > shelf.entries.size
         LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(bottom = 8.dp)) {
-            items(shelf.entries, { it.id }) { CoverTile(it, Modifier.width(if (wide) 230.dp else if (it.person) 108.dp else 144.dp)) }
+            items(shelf.entries, { it.id }) { CoverTile(it, Modifier.width(if (shelf.wide) 230.dp else if (it.person) 108.dp else 144.dp)) }
         }
     }
 }

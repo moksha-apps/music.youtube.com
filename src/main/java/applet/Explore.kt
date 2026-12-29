@@ -18,7 +18,7 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
         val across = if (LocalDensity.current.fontScale > 1.5f) 1 else 2
         items.chunked(across).forEach { pair ->
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(gap.dp)) {
-                pair.forEach { tile(it, Modifier.weight(1f).fillMaxHeight()) }
+                pair.forEach { key(it) { tile(it, Modifier.weight(1f).fillMaxHeight()) } }
                 if (pair.size < across) Spacer(Modifier.weight(1f))
             }
         }
@@ -27,6 +27,10 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
 @Composable internal fun ExplorePage(page: Page?, trouble: String, list: LazyListState, ended: Boolean = false, face: String = "") {
     val host = LocalHost.current
     Endless(list, page)
+    val shelves = remember(page) {
+        page?.shelves.orEmpty().filter { shelf -> shelf.entries.any { it.image.isNotEmpty() || it.watch } }
+            .map { shelf -> Shelf(shelf.title, shelf.entries.filter { entry -> doors.none { it.second == entry.path } }, key = shelf.key) }
+    }
     Column(Modifier.fillMaxSize()) {
         TopBar("Explore", face)
         Pull({ host.retry() }, Modifier.weight(1f)) {
@@ -43,9 +47,8 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
                 when {
                     page != null -> {
                         // The site repeats the four doors as links. They are already above.
-                        page.shelves.filter { shelf -> shelf.entries.any { it.image.isNotEmpty() || it.watch } }.forEachIndexed { index, shelf ->
-                            shelf(Shelf(shelf.title, shelf.entries.filter { entry -> doors.none { it.second == entry.path } }), "$index", host)
-                        }
+                        shelves.forEach { shelf(it, it.key, host) }
+                        if (page.rows.isEmpty()) item("empty") { Nothing(page, "Nothing here yet", "The site has nothing in this section right now.") }
                         foot(page, ended)
                     }
                     trouble.isNotEmpty() -> item("trouble") { Trouble(trouble, "Explore") }
@@ -89,18 +92,18 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
                             items(picks) { Chip(it, only == it) { only = if (only == it) "" else it } }
                         }
                     }
-                    if (page.rows.isEmpty()) item("empty") { Blank(page.empty?.title ?: "Nothing here yet", "The site has nothing in this section right now.") }
-                    page.shelves.filter { only.isEmpty() || it.title == only }.forEachIndexed { index, shelf ->
+                    if (page.rows.isEmpty()) item("empty") { Nothing(page, page.empty?.title ?: "Nothing here yet", "The site has nothing in this section right now.") }
+                    page.shelves.filter { only.isEmpty() || it.title == only }.forEach { shelf ->
                         val artists = path == "/charts" && shelf.entries.count { it.person } * 2 > shelf.entries.size
                         if (artists) {
-                            item("$index:title") { Heading(shelf.title.ifBlank { "Top artists" }) }
-                            items(shelf.entries, { "$index:${it.id}" }) { SongRow(it, press = { it.go(host) }, options = false) }
+                            item("${shelf.key}:title") { Heading(shelf.title.ifBlank { "Top artists" }) }
+                            items(shelf.entries, { "${shelf.key}:${it.id}" }) { SongRow(it, press = { it.go(host) }, options = false) }
                         } else if (artist != null && !shelf.songs && shelf.entries.none { it.person }) {
-                            if (page.shelves.size > 1 && shelf.title.isNotEmpty()) item("$index:title") { Heading(shelf.title) }
-                            items(shelf.entries.chunked(2), { "$index:${it.first().id}" }) { pair ->
+                            if (page.shelves.size > 1 && shelf.title.isNotEmpty()) item("${shelf.key}:title") { Heading(shelf.title) }
+                            items(shelf.entries.chunked(2), { "${shelf.key}:${it.first().id}" }) { pair ->
                                 Pairs(pair, Modifier.padding(top = 8.dp, bottom = 10.dp), 12) { entry, space -> CoverTile(entry, space) }
                             }
-                        } else shelf(shelf, "$index", host, few = if (only.isNotEmpty() || path == "/charts") 100 else 5)
+                        } else shelf(shelf, shelf.key, host, few = if (only.isNotEmpty() || path == "/charts") 100 else 5)
                     }
                     foot(page, ended)
                 }

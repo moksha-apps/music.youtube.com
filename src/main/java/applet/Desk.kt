@@ -187,8 +187,10 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         stage.sheet = null
         if (guest) { ask("Play on YouTube Music?", "Without an account, music plays on the original page. Sign in to play it here.", "Open page") { app.visitDestination(path) }; return }
         if (path.startsWith("/podcast/")) return open(path, hint)
+        // A tap that can't be followed yet is answered all the same.
+        if (app.owner == null) return said.show("Still checking your account. Try again in a moment.")
         stage.video = false
-        app.play(path)
+        if (!app.play(path)) said.show(if (app.starting) "Another song is starting. Pause it first." else "This song can’t be played here.")
     }
     override fun back() { app.back() }
     override fun retry() { app.reload() }
@@ -204,10 +206,14 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     override fun turnTo(path: String, hint: Entry?) = app.go(path, hint, replace = true, way = 0)
     override fun mood(entry: Entry) {
         if (guest) return ask("Open ${entry.title} on YouTube Music?", "Sign in to browse moods here.", "Open page") { visit() }
+        if (busyPage()) return
         app.choose(entry.path.removePrefix("mood:"), entry.title, true) { if (!it) refused("This mood changed. Pull down to refresh the page.") }
     }
+    /** Says so when the page is still on its way or follows another press. */
+    private fun busyPage() = (app.owner == null || app.changingPage).also { if (it) said.show("This page is still loading. Try again in a moment.") }
     override fun filter(filter: SiteFilter) {
         if (guest) return ask("Sign in for ${filter.title}?", "The filters work once you sign in.", "Sign in") { signIn() }
+        if (busyPage()) return
         app.choose(filter.token, filter.title, false) { if (!it) refused("That filter changed. Try it again.") }
     }
     override fun cast() {
@@ -330,8 +336,9 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             add(MenuLine(3, "Add to queue", Symbol.Queue, run = { queue(songs, false) }))
         }
         val made = entry.credits.ifEmpty { if (menu.player) transport?.links.orEmpty() else emptyList() }
-        made.firstOrNull { it.path.startsWith("/browse/MPRE") || "list=OLAK" in it.path }?.let { add(MenuLine(9, "Go to album", Symbol.Album, run = { open(it.path) })) }
-        made.firstOrNull { it.path.startsWith("/channel/") }?.let { add(MenuLine(10, "Go to artist", Symbol.Person, run = { open(it.path) })) }
+        // The name is known, so the next page can show it at once.
+        made.firstOrNull { it.path.startsWith("/browse/MPRE") || "list=OLAK" in it.path }?.let { add(MenuLine(9, "Go to album", Symbol.Album, run = { open(it.path, Entry(it.path, it.title, path = it.path)) })) }
+        made.firstOrNull { it.path.startsWith("/channel/") }?.let { add(MenuLine(10, "Go to artist", Symbol.Person, run = { open(it.path, Entry(it.path, it.title, path = it.path)) })) }
         if (menu.player) {
             add(MenuLine(14, "Sleep timer", Symbol.Moon, run = { stage.sheet = null; stage.playerSheet = PlayerSheet.SLEEP }))
             add(MenuLine(15, "Stats for nerds", Symbol.Stats, run = { stage.sheet = null; stage.playerSheet = PlayerSheet.STATS }))
@@ -573,10 +580,11 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     fun closeSettings() { settings?.close(); settings = null }
 
     /** Ends everything that belonged to the account or page that is gone, and takes its content off the screen. */
-    fun lost() {
+    /** On the way to a page the person asked for, with [moving], what is on screen leaves by its own movement. */
+    fun lost(moving: Boolean = false) {
         stop()
         stage.close(private = true)
-        stage.drop()
+        if (!moving) stage.drop()
     }
     fun stop() { turns++; playerTurns++; pressing = null; settings = null; main.stop(); player.stop() }
     /** The player's account is no longer certain. What it showed goes at once, and no job that used it says anything more. The catalogue has its own proof. */

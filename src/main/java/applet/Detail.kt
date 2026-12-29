@@ -53,7 +53,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
     val site = page?.choosers?.firstOrNull()
     val first = if (podcast) "Newest first" else "Manual order"
     val tracks = remember(page) { page?.rows.orEmpty().filter { it.section != "More from YouTube Music" && (it.watch || it.section == "In this playlist") } }
-    val others = remember(page, tracks) { val own = tracks.toHashSet(); page?.shelves.orEmpty().mapNotNull { shelf -> shelf.entries.filter { it !in own }.takeIf { it.isNotEmpty() }?.let { Shelf(shelf.title, it) } } }
+    val others = remember(page, tracks) { val own = tracks.toHashSet(); page?.shelves.orEmpty().mapNotNull { shelf -> shelf.entries.filter { it !in own }.takeIf { it.isNotEmpty() }?.let { Shelf(shelf.title, it, key = shelf.key) } } }
     // A missing label says nothing, so "Unplayed" is only offered where the site marks it.
     val states = remember(tracks) { EpisodePage(tracks.filter { it.episode }.map { EpisodeEntry(it.id, it.state, it.date) }).states }
     val heard = if ("Unplayed" in states) "Unplayed" else if ("Played" in states) "Hide played" else ""
@@ -113,7 +113,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                         }
                     }
                     if (tracks.isEmpty()) item("empty") {
-                        Blank(if (own || kind == "Auto playlist") "Nothing here yet" else if (podcast) "No episodes yet" else "No songs yet",
+                        Nothing(page, if (own || kind == "Auto playlist") "Nothing here yet" else if (podcast) "No episodes yet" else "No songs yet",
                             if (own) "Search for songs, or start from what you already like." else "The site lists nothing on this page.", if (own) null else Art.Bars) {
                             if (own) Action("Add songs", tone = Tone.MAIN, icon = Symbol.Plus) { actions.add(page.header) }
                         }
@@ -121,7 +121,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                     items(shown, { it.id }, { if (it.episode) "episode" else "song" }) { row ->
                         if (row.episode) EpisodeRow(row, Modifier.animateItem()) else SongRow(row, Modifier.animateItem(), cover = !album)
                     }
-                    if (!searching) others.forEachIndexed { index, shelf -> shelf(shelf, "other$index", host) }
+                    if (!searching) others.forEach { shelf(it, "other:${it.key}", host) }
                     foot(page, ended)
                 }
             }
