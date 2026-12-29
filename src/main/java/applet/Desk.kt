@@ -391,25 +391,25 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             else stage.sheet = Local.Share(Shared(track.title, track.artist, track.image, link, track.position), player = true)
         }
     }
+    /** Puts songs in the list this phone keeps. It never starts or stops the music, also when nothing plays. */
     private fun queue(songs: List<Entry>, next: Boolean) {
         val live = transport
         stage.sheet = null
-        val quiet = live == null || !app.playing
-        if (quiet) play(songs.first().path, songs.first())
-        // Without an account or a player nothing can wait here.
-        if (live == null || guest) return
-        val wanted = if (quiet) songs.drop(1) else songs
-        if (wanted.isEmpty()) return
-        val count = live.enqueue(wanted, next && !quiet)
+        val idle = live?.track == null
+        val count = live?.enqueue(songs, next)
         val name = songs.first().title
-        said.show(when {
+        val text = when {
             count == null -> "Could not check the account, so nothing was added. Try again."
             count == 0 -> "The queue is full. $MOST added songs can wait."
-            count < wanted.size -> "Only $count of ${wanted.size} songs added. $MOST can wait."
+            count < songs.size -> "Only $count of ${songs.size} songs added. $MOST can wait."
+            idle && count == 1 -> "“$name” waits. It plays after the next song you start."
+            idle -> "$count songs wait. They play after the next song you start."
             count > 1 -> "$count songs added to the queue"
-            next && !quiet -> "“$name” plays next"
+            next -> "“$name” plays next"
             else -> "Added to queue"
-        }, "View") { stage.lift.open(); stage.panel = "Up next" }
+        }
+        // The queue is part of the player, so without one there is nothing to look at yet.
+        if (idle) said.show(text) else said.show(text, "View") { stage.lift.open(); stage.panel = "Up next" }
     }
 
     // Player
