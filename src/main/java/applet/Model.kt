@@ -110,6 +110,10 @@ internal fun entry(id: String, row: JSONObject): Entry {
     /** True when drawing [other] would change nothing. The site often publishes the same page again. */
     internal fun same(other: Page) = batch == other.batch && more == other.more && continues == other.continues && partial == other.partial &&
         filters == other.filters && scopes == other.scopes && choosers == other.choosers && album == other.album && entries == other.entries
+
+    /** True when this page starts with every row of [other], so it can take its place and nothing moves. */
+    internal fun covers(other: Page) = entries.size >= other.entries.size && filters.map { it.title to it.selected } == other.filters.map { it.title to it.selected } &&
+        other.entries.indices.all { at -> entries[at].let { it.id == other.entries[at].id && it.title == other.entries[at].title && it.path == other.entries[at].path && it.section == other.entries[at].section } }
 }
 
 /** [by] says whose shelf it is, for the heading of the page behind "More". */
@@ -230,7 +234,7 @@ private val Said = setOf("trouble", "notice", "empty", "empty-songs")
 
 /** Follows the catalogue of the current document and drops anything another page published. */
 internal class Browser(private val session: Session, val document: String, val path: String, private val guest: Boolean = false,
-                       private val orders: MutableMap<Int, List<String>> = HashMap(), private val arrived: (String) -> Unit = {}) {
+                       /** The shelves in the order they were shown, for each part of the page. */ internal val orders: MutableMap<Int, List<String>> = HashMap(), private val arrived: (String) -> Unit = {}) {
     // A mood has no address until the site opens it. The first page of that mood without mood buttons settles it once,
     // and from then on only that very address counts. The site can also keep the address of the buttons. That one belongs to no mood.
     private val opening = path.startsWith("#mood")
@@ -275,7 +279,11 @@ internal class Browser(private val session: Session, val document: String, val p
     /** Whether a finger is on the page. */
     var held by mutableStateOf(false)
 
+    /** Reads for as long as it runs. It can start again under a new proof of the same document, and then goes on with the rows it has. */
     suspend fun follow() = coroutineScope {
+        trouble = ""
+        // Until this proof brought rows of its own, an empty answer says nothing about the ones that are here.
+        var read = false
         fun wait() = launch { delay(12_000); if (page == null && trouble.isEmpty()) trouble = "slow" }
         var slow = wait()
         // An album without a song is no answer. This limit starts once, and neither more rows nor another address moves it.
@@ -288,7 +296,7 @@ internal class Browser(private val session: Session, val document: String, val p
             if (!answered()) { slow.cancel(); page = null; batches.clear(); if (trouble.isEmpty()) trouble = if (heard) "album" else "slow" }
         }
         // A page that is stored, empty or for another address says nothing about this one.
-        fun clear() { if (page != null) { page = null; batches.clear(); slow.cancel(); slow = wait() } }
+        fun clear() { if (page != null && read) { page = null; batches.clear(); slow.cancel(); slow = wait() } }
         val query = if (guest) Query("main", "guestCatalog", emptyMap(), "memory", emptyList(), "memory")
             else Query("main", "catalog", emptyMap(), "account", emptyList(), "private")
         try {
@@ -313,6 +321,7 @@ internal class Browser(private val session: Session, val document: String, val p
                             batches.clear()
                             trouble = reason
                         } else if (rows.isNotEmpty()) {
+                            read = true
                             slow.cancel()
                             trouble = ""
                             if (bound.isEmpty()) rows.first().value.optString("route").takeIf { it != MOODS }?.let { bound = it; arrived(it) }
@@ -343,7 +352,7 @@ internal class Browser(private val session: Session, val document: String, val p
                         } else {
                             clear()
                             // This document shows something, only not what was asked for. Waiting longer would not change that.
-                            if (!state.cached && state.items.any { it.value.optString("documentKey") == document && (bound.isNotEmpty() || !it.value.optString("route").startsWith(MOODS)) }) { slow.cancel(); trouble = if (isAlbum(bound)) "album" else "moved" }
+                            if ((read || page == null) && !state.cached && state.items.any { it.value.optString("documentKey") == document && (bound.isNotEmpty() || !it.value.optString("route").startsWith(MOODS)) }) { slow.cancel(); trouble = if (isAlbum(bound)) "album" else "moved" }
                         }
                     } else if (state is FeedState.Failed || state is FeedState.Closed) {
                         slow.cancel()

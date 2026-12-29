@@ -104,6 +104,11 @@ class MainActivity : ComponentActivity() {
     internal var tab = Tab.HOME
         private set
     private var serial = 0L
+    /** Whether the page with this number still has its rows, so that Back needs nothing from the site. */
+    internal var keeps: (Long) -> Boolean = { false }
+    /** True while the site opens a page again because the person asked for it. Otherwise its rows never move the ones on screen. */
+    internal var renewing = false
+        private set
     internal var stage by mutableStateOf<Stage?>(null)
     private var navigation: Job? = null
     internal var owner by mutableStateOf<String?>(null)
@@ -1173,12 +1178,14 @@ class MainActivity : ComponentActivity() {
         if (!valid(address) && address != "#search" && address != "#typing") return
         if (unclear(address)) return contradicted()
         if (address == place.path) return
+        var goal = Place(address, hint, ++serial)
         if (!replace) {
-            if (way == 0) history.removeAll { it.path == address }
+            // A tab goes back to the very page it showed before.
+            if (way == 0) { history.lastOrNull { it.path == address }?.let { goal = it }; history.removeAll { it.path == address } }
             history.add(place)
             if (history.size > 24) history.removeAt(0)
         }
-        show(Place(address, hint, ++serial), way)
+        show(goal, way)
     }
 
     internal fun back() {
@@ -1195,18 +1202,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun show(goal: Place, direction: Int) {
+        // A page with its rows needs only a proof, also one that is on its way for the page the person just left.
+        val kept = !pageFailed && keeps(goal.serial) && (owner != null || signedOut || loading || checking)
         // A mood that never got an address can't be opened again. The list it was chosen from can.
-        val next = if (goal.path.startsWith("#mood")) Place(MOODS, serial = goal.serial) else goal
+        val next = if (goal.path.startsWith("#mood") && !kept) Place(MOODS, serial = ++serial) else goal
         way = direction
         place = next
         when (next.path) { "/" -> tab = Tab.HOME; "/explore" -> tab = Tab.EXPLORE; "#search" -> tab = Tab.SEARCH; "/library", catalogMemory.collection -> tab = Tab.LIBRARY }
         // Search has no address of its own, and a page the site is still on needs no reload.
         if (next.path.startsWith("#search") || next.path == "#typing") return
+        if (kept) { if (heading != 0L) heading = next.serial; return }
         if (next.path == path && !loading && !pageFailed && (owner != null || signedOut)) return
         load(next.path)
     }
 
-    internal fun reload() { if (place.path.startsWith("#mood")) show(place, 0) else if (valid(path)) load(path) else load("/") }
+    /** Opens the page in front again, wherever the site is now. With [renew] its rows take the place of the ones on screen. */
+    internal fun reload(renew: Boolean = true) {
+        if (place.path.startsWith("#mood")) { place = Place(MOODS, serial = ++serial); way = 0 }
+        load(if (valid(place.path)) place.path else if (valid(path)) path else "/", renew)
+    }
 
     internal fun tour() { if (signedOut) touring = true }
 
@@ -1241,8 +1255,9 @@ class MainActivity : ComponentActivity() {
         place = place.copy(path = route)
     }
 
-    private fun load(destination: String) {
+    private fun load(destination: String, renew: Boolean = false) {
         val session = client ?: return
+        renewing = renew
         returnToCatalog = false
         if (starting) problem = "Playback start cancelled by navigation."
         path = destination
@@ -1547,7 +1562,8 @@ class MainActivity : ComponentActivity() {
     private fun resumeCatalog() {
         if (!returnToCatalog || !foreground || visiting || !mounted) return
         returnToCatalog = false
-        reload()
+        // The person may have changed one of their own lists on the site.
+        reload(renew = place.path.startsWith("/library") || place.path.startsWith("/playlist") || place.path.startsWith("/history"))
     }
 
     private fun recoverVisit() {

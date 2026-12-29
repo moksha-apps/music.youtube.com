@@ -144,7 +144,25 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     /** The site's settings, open for as long as one of their pages is. */
     var settings by mutableStateOf<Operation?>(null)
         private set
+    /** The rows of the page in front. */
     var browser by mutableStateOf<Browser?>(null)
+    /** What the site shows right now, if it is on the page in front. After Back the site can be on another one. */
+    var site by mutableStateOf<Browser?>(null)
+    var adopt: () -> Unit = {}
+    private val standing get() = site != null && site === browser
+    /** Brings the site back to the page in front when it is elsewhere, and goes on with what it shows there. */
+    private fun there(then: (Page) -> Unit) {
+        if (standing) return browser?.page?.let(then) ?: Unit
+        val at = app.place.serial
+        if (site?.page == null) app.reload(renew = false)
+        scope.launch {
+            val page = withTimeoutOrNull(20_000) { snapshotFlow { if (app.place.serial != at) null to true else site?.page to false }.first { it.second || it.first != null }.first }
+            if (app.place.serial != at || page == null) return@launch
+            then(page)
+        }
+    }
+    /** Presses can only name a row the site still has. */
+    private fun live(entry: Entry) = entry.menu.isNotEmpty() && entry.document == app.document && standing
     private val memory get() = app.catalogMemory
     val transport get() = app.transport
     val owner get() = app.owner
@@ -198,27 +216,49 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     }
     override fun back() { app.back() }
     override fun retry() { app.reload() }
-    override fun visit() { stage.close(); app.visit() }
+    override fun visit() {
+        stage.close()
+        val at = app.place.path
+        if (standing || !at.startsWith("/")) app.visit() else if (guest) app.visitDestination(at) else app.visitPlace(at)
+    }
     override fun account() { stage.sheet = Local.Switcher }
-    override fun signIn() = visit()
+    override fun signIn() { stage.close(); app.visit() }
     override fun voice() = app.voiceSearch()
     override fun local(place: Local) {
         if (place.page) { stage.sheet = null; if (stage.pages.lastOrNull() != place) stage.pages.add(place) } else stage.sheet = place
     }
-    override fun next() { val page = browser ?: return; scope.launch { page.turn() } }
+    override fun next() { val page = browser ?: return; if (standing) scope.launch { page.turn() } }
+    override fun rest() {
+        if (standing) return next()
+        val had = browser?.page?.entries?.size ?: 0
+        there { scope.launch {
+            val page = site ?: return@launch
+            // The rows on screen stay until the site has at least as many.
+            while ((page.page?.entries?.size ?: 0) <= had && page.turn()) { }
+            if (site === page && page !== browser && (page.page?.entries?.size ?: 0) >= had) adopt()
+        } }
+    }
     override fun more(shelf: Shelf) { if (shelf.more.isNotEmpty()) open(shelf.more, shelf.by ?: Entry("", shelf.title)) else local(Local.ShelfOf(shelf)) }
     override fun turnTo(path: String, hint: Entry?) = app.go(path, hint, replace = true, way = 0)
     override fun mood(entry: Entry) {
         if (guest) return ask("Open ${entry.title} on YouTube Music?", "Sign in to browse moods here.", "Open page") { visit() }
         if (busyPage()) return
-        app.choose(entry.path.removePrefix("mood:"), entry.title, true) { if (!it) refused("This mood changed. Pull down to refresh the page.") }
+        there { page ->
+            val now = page.rows.firstOrNull { it.path.startsWith("mood:") && it.title == entry.title && it.section == entry.section } ?: return@there refused("This mood changed. Pull down to refresh the page.")
+            app.choose(now.path.removePrefix("mood:"), now.title, true) { if (!it) refused("This mood changed. Pull down to refresh the page.") }
+        }
     }
     /** Says so when the page is still on its way or follows another press. */
     private fun busyPage() = (app.owner == null || app.changingPage).also { if (it) said.show("This page is still loading. Try again in a moment.") }
     override fun filter(filter: SiteFilter) {
         if (guest) return ask("Sign in for ${filter.title}?", "The filters work once you sign in.", "Sign in") { signIn() }
         if (busyPage()) return
-        app.choose(filter.token, filter.title, false) { if (!it) refused("That filter changed. Try it again.") }
+        val on = !filter.selected
+        there { page ->
+            val now = page.filters.firstOrNull { it.title == filter.title } ?: return@there refused("That filter changed. Try it again.")
+            adopt()
+            if (now.selected != on) app.choose(now.token, now.title, false) { if (!it) refused("That filter changed. Try it again.") }
+        }
     }
     override fun cast() {
         val shown = android.os.Build.VERSION.SDK_INT >= 34 && runCatching { android.media.MediaRouter2.getInstance(app).showSystemOutputSwitcher() }.getOrDefault(false)
@@ -272,19 +312,23 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         }
     }
     override fun menu(entry: Entry) {
-        if (entry.menu.isEmpty()) stage.sheet = Local.Menu(entry) else stage.show(Local.Menu(entry), main.start(entry.path, opener(entry)))
+        if (!live(entry)) stage.sheet = Local.Menu(entry.copy(menu = "")) else stage.show(Local.Menu(entry), main.start(entry.path, opener(entry)))
     }
     override fun later(entry: Entry) = handoff("Save this episode for later?", "It opens on YouTube Music, with the same choice in its menu.") {
         finish(entry.path.takeIf { it.startsWith("/podcast/") } ?: entry.route)
     }
     override fun pageMenu(entry: Entry) {
-        if (entry.menu.isEmpty()) stage.sheet = Local.Menu(entry, whole = true)
+        if (!live(entry)) stage.sheet = Local.Menu(entry.copy(menu = ""), whole = true)
         else stage.show(Local.Menu(entry, whole = true), main.start(entry.route, opener(entry, true)))
     }
     override fun choose(button: HeaderButton) {
         val route = browser?.page?.entries?.firstOrNull()?.route ?: return
         if (!button.opens) return handoff("Change “${button.title}”?", "This page opens on YouTube Music, with the same button.") { finish(route) }
-        stage.show(if (route.substringBefore('?') == "/charts") Local.Options("Charts for", find = "Find a country") else Local.Options(button.title), main.start { ask("pagePress", JSONObject().put("document", app.document).put("route", route).put("token", button.token).put("title", button.title)) })
+        there { page ->
+            val now = page.choosers.firstOrNull { it.title == button.title && it.opens } ?: return@there refused("That list changed. Pull down to refresh the page.")
+            adopt()
+            stage.show(if (route.substringBefore('?') == "/charts") Local.Options("Charts for", find = "Find a country") else Local.Options(now.title), main.start { ask("pagePress", JSONObject().put("document", app.document).put("route", route).put("token", now.token).put("title", now.title)) })
+        }
     }
     override fun elsewhere(title: String, detail: String, path: String) = handoff(title, detail) { finish(path) }
     override fun newPlaylist() = handoff("Make a playlist?", "Your playlists open on YouTube Music, with New playlist at the top.") { finish("/library/playlists") }

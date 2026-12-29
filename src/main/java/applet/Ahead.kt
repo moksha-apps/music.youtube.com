@@ -68,16 +68,10 @@ internal class Ahead(private val plain: LazyListPrefetchStrategy = LazyListPrefe
     }
 }
 
-/** The row at the top of a list, by its key, and how far it was scrolled past the edge. */
-internal data class ListSpot(val row: Any? = null, val down: Int = 0)
-
-internal fun LazyListState.spot() = layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleItemIndex }?.let { ListSpot(it.key, firstVisibleItemScrollOffset) }
-
 /** Knows where each row of a page's list is, also the rows that are not on the screen. A list itself tells only the visible ones. */
 @Stable internal class Keys {
     var rows by mutableStateOf<(LazyListScope.() -> Unit)?>(null)
     fun all(): List<Any?> = rows?.let { Order().apply(it).keys }.orEmpty()
-    fun find(row: Any): Int? = all().indexOf(row).takeIf { it >= 0 }
 
     private class Order : LazyListScope {
         val keys = ArrayList<Any?>()
@@ -91,7 +85,7 @@ internal fun LazyListState.spot() = layoutInfo.visibleItemsInfo.firstOrNull { it
 
 internal val LocalKeys = staticCompositionLocalOf<Keys?> { null }
 
-/** The list of a page. Back finds the row it was left at through [LocalKeys]. */
+/** The list of a page. [Ahead] knows its rows through [LocalKeys]. */
 @Composable internal fun Rows(modifier: Modifier, list: LazyListState, padding: PaddingValues = PaddingValues(), content: LazyListScope.() -> Unit) {
     val keys = LocalKeys.current
     val shown by rememberUpdatedState(content)

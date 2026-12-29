@@ -24,6 +24,7 @@ internal val LocalBack = staticCompositionLocalOf<MutableList<() -> Unit>?> { nu
 
 @Composable internal fun HoldBack(back: () -> Unit) {
     val held = LocalBack.current ?: return
+    if (!LocalSeen.current()) return
     val now by rememberUpdatedState(back)
     DisposableEffect(held) {
         val close = { now() }
@@ -58,6 +59,8 @@ internal interface Host {
     /** Asks to go on with something on the site, at [path], because only the site can do it. */
     fun elsewhere(title: String, detail: String, path: String) {}
     fun next() {}
+    /** Brings the rows after the last one here. */
+    fun rest() {}
     fun back() {}
     fun retry() {}
     fun visit() {}
@@ -90,7 +93,7 @@ internal val LocalArtwork = staticCompositionLocalOf { Artwork() }
 
 /** Three bars over the cover of the current song. They move only while it plays and is on screen. */
 @Composable internal fun Equaliser(moving: Boolean, modifier: Modifier = Modifier, tint: Color = Color.White) {
-    val beat = if (moving) rememberInfiniteTransition(label = "beat").animateFloat(0f, 1f,
+    val beat = if (moving && LocalSeen.current()) rememberInfiniteTransition(label = "beat").animateFloat(0f, 1f,
         infiniteRepeatable(tween(900, easing = LinearEasing)), label = "beat") else null
     Canvas(modifier.size(18.dp)) {
         val wide = size.width / 5f

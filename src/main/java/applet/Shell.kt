@@ -1,11 +1,15 @@
 package applet
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.*
@@ -14,6 +18,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -23,31 +28,64 @@ import java.net.InetAddress
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
-/** One visited page: where it was scrolled to and, while it slides away, what it last showed. */
+/**
+ * One visited page with its rows and where it was scrolled to. It keeps both for as long as Back can reach it, and draws them only while
+ * the account is proven.
+ */
 @OptIn(ExperimentalFoundationApi::class) @Stable private class Screen(val place: Place) {
     val ahead = Ahead()
     val list = ahead.list
-    var last by mutableStateOf<Page?>(null)
-    /** The proof [last] was read under, and the site's page. */
+    val rows = Keys()
+    val kind = Kind()
+    var visit by mutableStateOf(Stay())
+    /** Searching and typing show what this phone knows. Their rows are the ones of the page the site is on. */
+    val local = place.path.startsWith("#search") || place.path.startsWith("#typing")
+    /** What this page shows, and the same page read again from a newer document until it takes over. */
+    var shown by mutableStateOf<Browser?>(null)
+    var fresh by mutableStateOf<Browser?>(null)
+    val page get() = shown?.page
+    /** The proof and the site's page under which it was last in front. */
     var proofs = 0
     var steps = 0
-    val rows = Keys()
-    var visit = Stay()
-    var spot = ListSpot()
-    /** True once a finger or a jump to the top moved the list. From then on the place that was kept no longer matters. */
-    var touched = false
-    val moved get() = touched || list.isScrollInProgress
-    /** The shelves in the order they were shown, for each part of the page. */
-    val orders = HashMap<Int, List<String>>()
-    val kind = Kind()
 
-    /** Out of sight. A mood on Home has no address, so Back finds the plain page. Its place and order would not fit there. */
-    fun left() {
-        if (place.path == "/" && last?.filters?.any { it.selected } == true) { orders.clear(); spot = ListSpot(); list.requestScrollToItem(0) }
-        last = null
-        visit = Stay()
+    /** On screen, also while it moves. A covered page stays built and is neither placed nor found by touch or a screen reader. */
+    var seen by mutableStateOf(false)
+    /** False while the account is not proven. Then only the shapes of the page are drawn. */
+    var open by mutableStateOf(false)
+    var still by mutableStateOf(true)
+    /** How far it is from its place, as a share of one step, and how much of it is there. */
+    var far by mutableFloatStateOf(0f)
+    var there by mutableFloatStateOf(1f)
+    fun put(on: Boolean) { seen = on; far = 0f; there = 1f; still = true }
+
+    /** What this page reads in [source]. Rows that are here already stay until [Pages] lets the newer ones take over. */
+    fun reader(source: String, address: String, renew: Boolean, last: Browser?, make: (MutableMap<Int, List<String>>) -> Browser): Browser {
+        val old = shown
+        if (old != null && old.document == source && (!local || old.path == address)) return old
+        if (local || old?.page == null) {
+            // The site is still on a page that was read before, so nothing of it has to come again.
+            val next = last?.takeIf { !local && it.document == source && it.path == address && it.page != null } ?: make(HashMap())
+            fresh = null
+            return next.also { shown = it }
+        }
+        return fresh?.takeIf { it.document == source } ?: make(if (renew) HashMap() else HashMap(old.orders)).also { fresh = it }
     }
+    fun adopt() { fresh?.let { shown = it; fresh = null } }
 }
+
+/** The pages of one person that are still built, the one in front last. */
+@Stable private class Pile {
+    val screens = HashMap<Long, Screen>()
+    var built by mutableStateOf(emptyList<Screen>())
+    var proofs = -1
+    /** What the site was last read with, for a page that opens where the site still is. */
+    var last: Browser? = null
+}
+
+/** The page in front and the two before it stay built. An older one keeps its rows and place, and is built again when Back reaches it. */
+private const val BUILT = 3
+/** How long a page that was asked for again may fill before it takes the place of the rows on screen. */
+private const val RENEW = 1_500L
 
 private val named = mapOf("/charts" to "Charts", "/new_releases" to "New releases", "/podcasts" to "Podcasts", "/explore" to "Explore")
 
@@ -220,85 +258,152 @@ private val Unanswered = setOf("slow", "failed")
     return cut
 }
 
-/** The pages with an address. The one that leaves keeps its last content until it is gone, never longer. */
+/**
+ * The pages with an address. Opening one covers the page before it, which stays built with its rows and its place, so Back shows exactly
+ * that and needs nothing from the site. While the account is not proven, no page draws anything of it.
+ */
 @Composable private fun MainActivity.Pages(desk: Desk) {
-    val screens = remember(lastOwner) { HashMap<Long, Screen>() }
-    val screen = screens.getOrPut(place.serial) { Screen(place) }
-    // Remembers inside a page how far its rows of covers were moved, for as long as Back can reach that page.
+    val pile = remember(lastOwner) { Pile() }
+    // The first proof keeps what is drawn. Another person starts with pages nobody used.
+    val seat = remember { arrayOf<Any?>(null, 0) }
+    val person = remember(lastOwner) { if (seat[0] != null) seat[1] = seat[1] as Int + 1; seat[0] = lastOwner; seat[1] as Int }
     val kept = key(lastOwner) { rememberSaveableStateHolder() }
+    val here = place
+    val screen = pile.screens.getOrPut(here.serial) { Screen(here) }
+    val proofs = desk.stage.proofs
+    val steps = desk.stage.steps
+    val moves = remember(pile, screen, proofs) {
+        val before = pile.built.lastOrNull()
+        // A new proof starts with pages that stand still, whatever moved when the last one ended.
+        val quiet = before == null || before === screen || pile.proofs != proofs
+        pile.proofs = proofs
+        if (before !== screen) pile.built = (pile.built - screen + screen).takeLast(BUILT)
+        if (quiet) pile.built.forEach { it.put(it === screen) }
+        else {
+            val side = if (way > 0) 1f else if (way < 0) -1 / 3f else if (tabOf(here.path).rank() >= tabOf(before.place.path).rank()) 3 / 8f else -3 / 8f
+            if (!screen.seen) { screen.far = side; screen.there = 0f }
+            screen.seen = true
+            pile.built.forEach { it.still = false }
+        }
+        !quiet
+    }
+    // A covered page stays where the person left it, also when it was still gliding.
+    LaunchedEffect(screen) { pile.built.forEach { if (it !== screen && it.list.isScrollInProgress) it.list.stopScroll(MutatePriority.PreventUserInput) } }
+    LaunchedEffect(moves, screen, proofs) {
+        if (moves) coroutineScope {
+            val way = way
+            for (page in pile.built) if (page === screen) launch {
+                launch { animate(page.there, 1f, animationSpec = if (way == 0) tween(Motion.SMALL, 30, Motion.ease) else tween(220, 40, Motion.ease)) { now, _ -> page.there = now } }
+                animate(page.far, 0f, animationSpec = if (way == 0) tween(Motion.SMALL + 40, easing = Motion.ease) else Motion.page()) { now, _ -> page.far = now }
+            } else if (page.seen) launch {
+                if (way != 0) launch { animate(page.far, if (way > 0) -1 / 3f else 1f, animationSpec = Motion.leave()) { now, _ -> page.far = now } }
+                animate(page.there, 0f, animationSpec = tween(if (way == 0) 110 else 160, easing = if (way < 0) Motion.away else Motion.ease)) { now, _ -> page.there = now }
+                page.seen = false
+            }
+        }
+        pile.built.forEach { if (it !== screen) it.visit = Stay(); it.put(it === screen) }
+        val known = history.mapTo(HashSet()) { it.serial } + place.serial
+        if (pile.built.any { it.place.serial !in known }) pile.built = pile.built.filter { it.place.serial in known }
+    }
     SideEffect {
         val known = history.mapTo(HashSet()) { it.serial } + place.serial
-        screens.keys.filter { it !in known }.forEach { screens.remove(it); kept.removeState(it) }
+        pile.screens.keys.filter { it !in known }.forEach { pile.screens.remove(it); kept.removeState(it) }
+        keeps = { pile.screens[it]?.run { local || page != null } == true }
     }
+
     val proven = !loading && !visiting && (owner != null || signedOut && touring)
-    val here = place
-    val browser = if (!proven) null else remember(client, owner, signedOut, document, here.serial) {
+    // Back does not move the site. It is read only while it is on the page in front.
+    val stands = screen.local || if (here.path.startsWith("#mood")) path.startsWith("#mood") else here.path == path
+    val address = if (screen.local) path else here.path
+    val site = if (!proven || !stands) null else remember(client, owner, signedOut, document, screen, if (screen.local) path else "") {
         val source = document
-        Browser(client!!, source, if (here.path.startsWith("#mood")) here.path else if (here.path.startsWith("#")) path else here.path, owner == null, screen.orders) { route -> arrived(here.serial, source, route) }
+        screen.reader(source, address, renewing, pile.last) { orders -> Browser(client!!, source, address, owner == null, orders) { route -> arrived(here.serial, source, route) } }
     }
-    SideEffect { desk.browser = browser }
-    LaunchedEffect(browser) { browser?.follow() }
-    val page = browser?.page
-    SideEffect { screen.last = page; screen.proofs = desk.stage.proofs; screen.steps = desk.stage.steps }
-    // Coming back finds the page where it was left, once its rows are there again.
-    LaunchedEffect(screen, page != null) {
-        if (page == null) { screen.touched = false; return@LaunchedEffect }
-        val (row, down) = screen.spot
-        if (row != null && !screen.moved) {
-            // The list still tells its place from before the page was left, so it can't say that nothing has to be done.
-            // The site fills a page in pieces, and a row can come back at another place. If it does not come, or a finger was faster, the
-            // list stays as it is.
-            val at = withTimeoutOrNull(2_500) { snapshotFlow { if (screen.moved) -1 else screen.rows.find(row) }.first { it != null } }
-            if (at != null && at >= 0 && !screen.moved) screen.list.scrollToItem(at, down)
-        }
-        snapshotFlow { screen.list.spot() }.collect { if (it != null) screen.spot = it }
+    val page = screen.page
+    SideEffect {
+        if (site != null) pile.last = site
+        desk.browser = if (proven) screen.shown else null
+        desk.site = site
+        desk.adopt = screen::adopt
+        if (proven) { screen.proofs = proofs; screen.steps = steps }
     }
-    if (page != null) LaunchedEffect(screen) { screen.ahead.fill(screen.rows) }
-    LaunchedEffect(top) { if (top > 0) { screen.touched = true; if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
+    LaunchedEffect(site) { site?.follow() }
+    val fresh = screen.fresh
+    LaunchedEffect(screen, fresh, site === fresh) {
+        val old = screen.page
+        if (fresh == null || site !== fresh) return@LaunchedEffect
+        fun failed() = fresh.page == null && fresh.trouble in Unanswered + "album" + "moved"
+        if (renewing) {
+            // The person asked for it, so what is there takes over in one step, once it is not just the first lines.
+            snapshotFlow { fresh.page != null || fresh.trouble.isNotEmpty() }.first { it }
+            withTimeoutOrNull(RENEW) { snapshotFlow { fresh.trouble.isNotEmpty() || (fresh.page?.entries?.size ?: 0) >= minOf(old?.entries?.size ?: 0, 20) }.first { it } }
+            if (failed()) {
+                desk.stage.messages.show("This page could not be refreshed. Pull down to try again.")
+                snapshotFlow { fresh.page != null }.first { it }
+            }
+        } else snapshotFlow { old == null || fresh.page?.covers(old) == true }.first { it }
+        // Nothing changes under a finger.
+        while (screen.shown?.held == true) snapshotFlow { screen.shown?.held }.first { it != true }
+        screen.adopt()
+    }
+    if (page != null && proven) LaunchedEffect(screen) { screen.ahead.fill(screen.rows) }
+    LaunchedEffect(top) { if (top > 0) { if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
     val waiting = loading || checking || proven
     val reason = when {
         pageFailed -> "slow"
-        browser != null -> browser.trouble
+        site != null -> if (site === screen.shown) site.trouble else ""
         !waiting && !visiting && !openingSite && mounted -> "account"
         else -> ""
     }
-    val trouble = if (reason in Unanswered && cutOff(reason, ::reload)) "offline" else reason
-    val expired = signedOut && touring && current !in pending
-    val far = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.roundToPx() }
-    val near = far * 3 / 8
-    // A new proof starts with a new transition. Pages keep where they were scrolled to, and nothing else.
-    val proofs = desk.stage.proofs
-    key(proofs) { AnimatedContent(screen, Modifier.fillMaxSize(), transitionSpec = {
-        when { way > 0 -> Motion.push(far); way < 0 -> Motion.pop(far); else -> Motion.swap(if (tabOf(targetState.place.path).rank() >= tabOf(initialState.place.path).rank()) near else -near) }
-    }, contentKey = { it.place.serial }, label = "page") { shown ->
-        val current = shown === screen
-        val stands = current && !moving
-        // The account can be lost while the site replaces its page, and nothing tells the two apart. So the rows of the page before are
-        // gone from the moment the site is asked for the next one. A step inside the same proven page keeps them.
-        val content = if (current) page else shown.last?.takeIf { shown.proofs == proofs && shown.steps == desk.stage.steps }
-        // A page on its way out shows nothing of an account that is no longer proven.
-        val clear = current || proven || carrying || touring && lastOwner == null
-        DisposableEffect(shown) { onDispose { if (shown !== screen) shown.left() } }
-        // Words typed into a page, and rows that fade out of its lists, go with the page they were for. So from the site's next step on it is
-        // drawn anew as plain shapes, also when the same page was asked for again, until what it waits for is here.
-        val steps = desk.stage.steps
-        var drawn by remember { mutableIntStateOf(steps) }
-        val bare = drawn != steps && !(current && (page != null || trouble.isNotEmpty() || open && (shown.place.path.startsWith("#search") || shown.place.path.startsWith("#typing"))))
-        if (!bare) SideEffect { drawn = steps }
-        // Only the page that Back would close follows the finger, not the one that comes after it.
-        Column(Modifier.fillMaxSize().graphicsLayer {
-            val part = desk.stage.pull(Grip.PAGE, shown.place.serial)
-            translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
-        }.departing(!stands).handled { if (current) { browser?.held = it; if (it) screen.touched = true } }.background(paper)) {
-            if (!clear) return@Column
-            if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
-            if (current && trouble == "account") Unproven(desk)
-            else Pull({ if (current && proven) { screen.orders.clear(); reload() } }, Modifier.weight(1f)) {
-                if (bare) CompositionLocalProvider(LocalKeys provides null, LocalShapes provides true, LocalFront provides false) { Body(desk, shown, null, "", false, remember { LazyListState() }, true) }
-                else CompositionLocalProvider(LocalKeys provides shown.rows, LocalShapes provides (!current && content == null), LocalFront provides (stands && desk.stage.pages.isEmpty() && !desk.stage.lift.there)) { kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, content, if (current) trouble else "", current && browser?.ended == true) } }
-            }
+    val trouble = if (reason in Unanswered && page == null && cutOff(reason, ::reload)) "offline" else reason
+    Box(Modifier.fillMaxSize()) {
+        // They are composed in one lasting order and drawn in the order of the pile. A page that changes places while it is composed again
+        // can miss what it reads next.
+        for (shown in pile.built.sortedBy { it.place.serial }) key(shown.place.serial, person) {
+            Layer(desk, shown, shown === screen, proven, if (shown === screen) trouble else "", kept, pile.built.indexOf(shown).toFloat())
         }
-    } }
+    }
+}
+
+/** One built page. */
+@Composable private fun MainActivity.Layer(desk: Desk, shown: Screen, current: Boolean, proven: Boolean, trouble: String, kept: SaveableStateHolder, level: Float) {
+    val stage = desk.stage
+    val page = shown.page
+    // The account can be lost while the site replaces its page, and nothing tells the two apart. So the rows of a page that leaves are
+    // gone from the moment the site is asked for the next one, and do not come back while it moves.
+    val may = (if (shown.local) open else proven) && (current || shown.proofs == stage.proofs && shown.steps == stage.steps)
+    val hidden = !may && (page != null || shown.local)
+    shown.open = !hidden
+    val stands = current && shown.still
+    val expired = current && signedOut && touring && this@Layer.current !in pending
+    val step = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.toPx() }
+    val seen = remember(shown) { { shown.seen && shown.open } }
+    // Only the page that Back would close follows the finger, not the one that comes after it.
+    Column(Modifier.zIndex(level).fillMaxSize().layout { inside, room ->
+        val whole = inside.measure(room)
+        layout(whole.width, whole.height) { if (shown.seen) whole.place(0, 0) }
+    }.graphicsLayer {
+        val part = stage.pull(Grip.PAGE, shown.place.serial)
+        translationX = shown.far * step + part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
+        alpha = shown.there
+    }.departing(!stands).handled { if (current) shown.shown?.held = it }.background(paper)) {
+        if (expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
+        Pull({ if (current && proven) reload() }, Modifier.weight(1f)) {
+            val front = stands && stage.pages.isEmpty() && !stage.lift.there
+            val account = trouble == "account"
+            // Words typed into a page are never kept out of sight. The other pages stay built under their shapes.
+            if (!(hidden && shown.place.path == "#typing")) CompositionLocalProvider(LocalKeys provides shown.rows, LocalShapes provides (!current && page == null), LocalFront provides (front && !hidden), LocalSeen provides seen) {
+                Box(Modifier.fillMaxSize().layout { inside, room ->
+                    val whole = inside.measure(room)
+                    layout(whole.width, whole.height) { if (shown.open && !account) whole.place(0, 0) }
+                }.hushed(hidden || account)) {
+                    kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, page, if (account) "" else trouble, current && shown.shown.let { it?.ended == true || it !== desk.site }) }
+                }
+            }
+            if (account) Unproven(desk)
+            else if (hidden) CompositionLocalProvider(LocalKeys provides null, LocalShapes provides trouble.isEmpty(), LocalFront provides false) { Body(desk, shown, null, trouble, false, remember { LazyListState() }, true) }
+        }
+    }
 }
 
 private fun Tab?.rank() = this?.ordinal ?: 9

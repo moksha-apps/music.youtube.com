@@ -72,8 +72,8 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
     if (page == null || !page.more && !page.continues) { item("foot") { Spacer(Modifier.height(24.dp)) }; return }
     item("foot") {
         val host = LocalHost.current
-        if (ended) Note("The rest of this page did not arrive.", Modifier.padding(Gutter)) {
-            TextLink("Try again") { host.next() }
+        if (ended) Note("There is more on this page.", Modifier.padding(Gutter)) {
+            TextLink("Load the rest") { host.rest() }
             TextLink("Open original page") { host.visit() }
         } else Loading { SongBones(3) }
     }

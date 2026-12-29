@@ -282,6 +282,9 @@ internal val LocalShapes = compositionLocalOf { false }
 /** One visit to a page or a search field. [asked] is true once its field had the focus, whoever gave it, or was asked to take it. */
 internal class Stay { var asked = false }
 
+/** Whether this part of a page can be seen right now. A page that lies covered stays built, and nothing in it runs or answers Back. */
+internal val LocalSeen = staticCompositionLocalOf<() -> Boolean> { { true } }
+
 /** True while the page stands still and nothing lies over it. */
 internal val LocalFront = compositionLocalOf { true }
 
@@ -452,7 +455,7 @@ fun Note(text: String, modifier: Modifier = Modifier, actions: @Composable RowSc
 fun Loading(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val quiet = modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading" }
     // On its way out a page keeps still, so nothing runs that nobody sees.
-    if (LocalShapes.current) return Column(quiet, content = content)
+    if (LocalShapes.current || !LocalSeen.current()) return Column(quiet, content = content)
     val shown = remember { Animatable(0f) }
     LaunchedEffect(Unit) { delay(120); shown.animateTo(1f, tween(200)) }
     val pulse = rememberInfiniteTransition(label = "loading")
