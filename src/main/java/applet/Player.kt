@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -179,26 +180,37 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
     // Without the finger that moved it, or with another song on it, the cover belongs in its place.
     LaunchedEffect(track?.id, ready) { if (!far.isRunning && far.value != 0f) far.snapTo(0f) }
     DisposableEffect(Unit) { onDispose { scope.launch { far.snapTo(0f) } } }
-    draggable(rememberDraggableState { delta ->
-        if (pull.song == track?.id) { pull.moved += delta; scope.launch { far.snapTo(far.value + delta) } }
-    }, Orientation.Horizontal, ready, onDragStarted = { pull.song = track?.id; pull.moved = 0f }, onDragStopped = { speed ->
-        // Only this finger's own way counts. The cover may still have been returning from the swipe before.
-        val forward = pull.moved < 0
-        val go = pull.song != null && pull.song == track?.id && (abs(pull.moved) > edge || abs(speed) > 1800 && speed < 0 == forward) &&
-            (if (forward) "next" else "previous") in track?.controls.orEmpty()
-        pull.song = null
-        // The cover finds its way back even when the player's page goes away meanwhile.
-        scope.launch {
-            if (go) {
-                turn(forward)
-                // It has faded out by the edge, so it can come back in from the other one without a jump.
-                val edges = width().toFloat()
-                far.animateTo(if (forward) -edges else edges, Motion.quick())
-                far.snapTo(if (forward) edges else -edges)
+    val now by rememberUpdatedState(track)
+    val act by rememberUpdatedState(turn)
+    pointerInput(ready) {
+        if (!ready) return@pointerInput
+        val meter = VelocityTracker()
+        fun end(cancelled: Boolean) {
+            val song = now
+            val speed = if (cancelled) 0f else meter.calculateVelocity().x
+            // Only this finger's own way counts. The cover may still have been returning from the swipe before.
+            val forward = pull.moved < 0
+            // A gesture that Android took away chose nothing, however far it went.
+            val go = !cancelled && pull.song != null && pull.song == song?.id && (abs(pull.moved) > edge || abs(speed) > 1800 && speed < 0 == forward) &&
+                (if (forward) "next" else "previous") in song?.controls.orEmpty()
+            pull.song = null
+            // The cover finds its way back even when the player's page goes away meanwhile.
+            scope.launch {
+                if (go) {
+                    act(forward)
+                    // It has faded out by the edge, so it can come back in from the other one without a jump.
+                    val edges = width().toFloat()
+                    far.animateTo(if (forward) -edges else edges, Motion.quick())
+                    far.snapTo(if (forward) edges else -edges)
+                }
+                far.animateTo(0f, Motion.settle(), if (go) 0f else speed)
             }
-            far.animateTo(0f, Motion.settle(), if (go) 0f else speed)
         }
-    })
+        detectHorizontalDragGestures({ pull.song = now?.id; pull.moved = 0f; meter.resetTracking() }, { end(false) }, { end(true) }) { change, delta ->
+            meter.addPosition(change.uptimeMillis, change.position)
+            if (pull.song == now?.id) { pull.moved += delta; scope.launch { far.snapTo(far.value + delta) } }
+        }
+    }
 }
 
 @Composable private fun FullPlayer(now: Now, deck: Deck, seen: Boolean, shut: () -> Unit, open: (String) -> Unit, swipe: Modifier, placed: (LayoutCoordinates) -> Unit) {

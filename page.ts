@@ -105,6 +105,12 @@ const menuButtons = new WeakMap<Element, string>();
 const itemSelector = 'ytmusic-responsive-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-navigation-button-renderer';
 const menuSelector = 'ytmusic-menu-renderer button';
 
+// The song an address names. One that names two names none.
+const soleVideo = (query: URLSearchParams) => {
+  const found = query.getAll('v');
+  return found.length === 1 ? found[0] : null;
+};
+
 function itemLink(item: Element) {
   return item.querySelector<HTMLAnchorElement>('.title a[href]') ??
     item.querySelector<HTMLAnchorElement>('a[href^="watch?"], a[href^="/watch?"]') ??
@@ -126,7 +132,9 @@ function opensMenu(button: HTMLElement) {
   const menu = button.closest('ytmusic-menu-renderer');
   const around = menu && dataOf(menu);
   const own = dataOf(button);
-  if (own && own !== around && (menu && otherMenu(own, around) || acts({...own, menu: undefined}))) return false;
+  // The menu's own lines and the buttons beside them have actions, and those are not what this button does.
+  const lines = own === around ? {items: undefined, topLevelButtons: undefined} : {};
+  if (own && (otherMenu(own, around) || acts({...own, menu: undefined, ...lines}))) return false;
   if (role) return role === 'menu' || role === 'true';
   return around?.items?.length > 0 && opener.test(read('aria-label') || clean(button));
 }
@@ -361,7 +369,7 @@ function beginOperation(args: Record<string, any>, doc: Document, owner: string)
   let lists = new Set<string>();
   if (typeof args.item === 'string' && args.item) {
     if (!args.item.startsWith('/')) return false;
-    video = new URL(args.item, origin).searchParams.get('v') ?? '';
+    video = soleVideo(new URL(args.item, origin).searchParams) ?? '';
     if (video && !videoId.test(video)) return false;
     if (!video) lists = listsFor(doc, args.item);
     if (!video && !lists.size) return false;
@@ -573,7 +581,7 @@ function playbackLinks(root: Element) {
     if (link.origin !== origin || link.username || link.password || link.pathname !== '/watch' ||
         !visibleControl(link) || link.closest('[aria-hidden=true],[inert]')) continue;
     const url = new URL(link.href);
-    const id = url.searchParams.get('v');
+    const id = soleVideo(url.searchParams);
     if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || url.searchParams.getAll('v').length !== 1) continue;
     const label = (link.getAttribute('aria-label') || clean(link)).trim();
     if (!/^(?:play all|play|shuffle|shuffle play|mix|start mix|radio)$/i.test(label) || names.has(label.toLowerCase())) continue;
@@ -625,7 +633,7 @@ function episodeLink(root: Document | Element, id: string) {
     if (link.origin !== origin || link.username || link.password || link.pathname !== '/watch' ||
         !visibleControl(link) || link.closest('[inert],[aria-hidden=true],ytmusic-player-page,ytmusic-player-bar')) continue;
     const query = new URLSearchParams(link.search);
-    if (query.get('v') !== id || query.getAll('v').length !== 1) continue;
+    if (soleVideo(query) !== id) continue;
     const path = link.pathname + link.search;
     const label = (link.getAttribute('aria-label') || clean(link)).trim();
     // A timestamp alone can be a chapter, even on the right episode.
@@ -898,7 +906,7 @@ function activeItem(doc: Document) {
   for (const address of [link?.href, location.href]) {
     if (!address) continue;
     const url = new URL(address);
-    const id = url.searchParams.get('v');
+    const id = soleVideo(url.searchParams);
     if (url.origin === origin && url.pathname === '/watch' && id && /^[A-Za-z0-9_-]{11}$/.test(id)) return id;
   }
   return null;
@@ -940,10 +948,10 @@ function asksToPlay(target: EventTarget | null) {
   if (!(target instanceof Element) || target.closest('[disabled],[aria-disabled=true],[inert]')) return false;
   // The browser follows the link around a control, whatever the control means. One that leaves this page plays nothing here.
   const link = target.closest<HTMLAnchorElement>('a[href]');
-  if (link && (!['', '_self'].includes(link.target ?? '') || link.download || link.origin !== origin)) return false;
+  if (link && (!['', '_self'].includes(link.target ?? '') || link.hasAttribute('download') || link.origin !== origin)) return false;
   const watch = link?.pathname === '/watch';
   // Without a song in its address nothing says what it would play.
-  if (watch && !videoId.test(new URLSearchParams(link!.search).get('v') ?? '')) return false;
+  if (watch && !videoId.test(soleVideo(new URLSearchParams(link!.search)) ?? '')) return false;
   if (target.closest('ytmusic-you-there-renderer button')) return target.closest('button') === stillThere(target.ownerDocument);
   if (target.closest('ytmusic-player-bar #play-pause-button, ytmusic-player-bar .play-pause-button, ytmusic-player-bar .next-button, ' +
       'ytmusic-player-bar .previous-button, ytmusic-player .ytp-play-button, ytmusic-player .ytp-large-play-button')) return resting(target.ownerDocument);
@@ -1020,7 +1028,7 @@ function chapterLinks(body: HTMLElement, id: string) {
     if (link.origin !== origin || link.username || link.password || link.pathname !== '/watch' ||
         !visibleControl(link) || link.closest('[inert],[aria-hidden=true]')) continue;
     const query = new URLSearchParams(link.search);
-    if (query.get('v') !== id || query.getAll('v').length !== 1 || query.getAll('t').length !== 1) continue;
+    if (soleVideo(query) !== id || query.getAll('t').length !== 1) continue;
     const time = /^(\d{1,6})s?$/.exec(query.get('t') ?? '');
     const text = clean(link);
     if (!time || !/^(?:\d{1,2}:)?\d{1,2}:[0-5]\d$/.test(text)) continue;
@@ -1045,7 +1053,7 @@ function panelEntries(panel: Element, name: string, id: string): PanelEntry[] {
         continue;
       }
       if (link.pathname !== '/watch') continue;
-      const id = new URLSearchParams(link.search).get('v');
+      const id = soleVideo(new URLSearchParams(link.search));
       if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) continue;
       result.push({text, detail: clean(item.querySelector('.subtitle, .secondary-flex-columns')), path: '/watch?v=' + id,
         image: picture(item), section});
@@ -1296,7 +1304,7 @@ function queueDetails(item: Element) {
 // The song this row stands for, or nothing when the site does not say or contradicts itself.
 function queueVideo(item: Element, target?: string) {
   const own = (dataOf(item) as any)?.videoId;
-  const linked = target ? new URL(target, origin).searchParams.get('v') : undefined;
+  const linked = target ? soleVideo(new URL(target, origin).searchParams) : undefined;
   const id = own ?? linked;
   return typeof id === 'string' && videoId.test(id) && (!linked || linked === id) ? id : '';
 }
