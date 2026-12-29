@@ -65,7 +65,6 @@ class MainActivity : ComponentActivity() {
     internal var hold by mutableStateOf<Hold?>(null)
         private set
     /** Entries of the stored list that can't be read. They are written back as they were. */
-    private var odd = emptyList<String>()
     /** The browser profile in use. Empty while [hold] is set. */
     internal val current get() = slots.getOrNull(selected).orEmpty()
     internal var signedOut by mutableStateOf(false)
@@ -107,7 +106,6 @@ class MainActivity : ComponentActivity() {
         val noisy = android.content.IntentFilter("android.media.AUDIO_BECOMING_NOISY")
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
         else registerReceiver(unplugged, noisy)
-        odd = found.odd
         slots = choices.slots
         removed = choices.deleting
         pending = choices.pending
@@ -516,7 +514,7 @@ class MainActivity : ComponentActivity() {
     /** Every write of the profile lists goes through here, so that the selected place always fits the list it was stored with. */
     private fun android.content.SharedPreferences.Editor.profiles(slots: List<String> = this@MainActivity.slots, order: List<String> = displayOrder,
         pending: Set<String> = this@MainActivity.pending, removed: Set<String> = this@MainActivity.removed, selected: Int = this@MainActivity.selected) =
-        putString("slots", (slots + odd).joinToString(",")).putString("order", order.joinToString(",")).putStringSet("pending", pending)
+        putString("slots", slots.joinToString(",")).putString("order", order.joinToString(",")).putStringSet("pending", pending)
             .putStringSet(Records.REMOVED, removed).putInt("selected", selected)
 
     /** Stores what an earlier build left in today's form. A write that failed before is tried again as well. */
