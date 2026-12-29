@@ -31,7 +31,8 @@ import org.json.JSONObject
     /** In the opened playlist itself, not among the songs the site suggests below it. */
     val member get() = section == "In this playlist"
     val watch get() = path.startsWith("/watch?") || path.startsWith("/podcast/")
-    val playable get() = path.takeIf { it.startsWith("/watch?") } ?: actions.firstOrNull { it.path.startsWith("/watch?") }?.path
+    /** What a tap plays. The first line of a shelf also carries the buttons of that shelf, and those never stand in for the line. */
+    val playable get() = path.takeIf { it.startsWith("/watch?") } ?: actions.firstOrNull { id == "detail" && it.path.startsWith("/watch?") }?.path
     /** An artist in the library has a page of its own, with the songs that were saved. */
     val person get() = path.startsWith("/channel/") || path.startsWith("/@") || path.startsWith("/browse/MPLAUC")
     /** The line above the saved songs that plays them in a mixed order. */
@@ -109,6 +110,26 @@ internal fun entry(id: String, row: JSONObject): Entry {
     val more = entries.firstOrNull { it.more.isNotEmpty() }?.more.orEmpty()
     /** Songs read as a list. Everything else reads as covers. */
     val songs = entries.count { it.path.startsWith("/watch?") && !it.wide } * 2 > entries.size
+    /** Episodes read as a list too, whatever the shelf is called. */
+    val episodes = entries.count { it.episode } * 2 > entries.size
+
+    /**
+     * The first song, played from the list that holds this whole shelf. The site says which list that is: with a Play all of its own, with
+     * the page behind the title, or by naming the same list in every line. Without that nothing here would play them all.
+     */
+    val all: String? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val first = entries.firstOrNull()?.path?.takeIf { songs && entries.size > 1 && !unclear(it) }
+        val list = first?.let(::listIn)
+        entries.firstNotNullOfOrNull { row -> row.actions.firstOrNull { it.title.equals("Play all", true) && !unclear(it.path) && listIn(it.path) != null } }?.path?.takeIf { songs }
+            ?: first?.takeIf { list != null && (list == listIn(more) || entries.all { listIn(it.path) == list }) }
+    }
+}
+
+/** The list an address plays or shows. */
+private fun listIn(path: String): String? {
+    if (path.startsWith("/browse/VL")) return path.removePrefix("/browse/VL").substringBefore('?').ifEmpty { null }
+    if (!path.startsWith("/watch?") && !path.startsWith("/playlist?")) return null
+    return Uri.parse(path).sole("list")?.ifEmpty { null }
 }
 
 /** Keeps the shelves named in [seen] in the order the person already saw. What came later stands below them, not above. */

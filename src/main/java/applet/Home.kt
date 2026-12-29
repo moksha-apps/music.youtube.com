@@ -1,5 +1,6 @@
 package applet
 
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
@@ -77,6 +78,7 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Music", face)
         val chips = rememberLazyListState()
+        if (page != null && page.filters.isNotEmpty()) SideEffect { moods = page.filters.map { it.title } }
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) Loading { HomeBones() }
             else if (page == null) Trouble(trouble, "Home")
@@ -116,8 +118,18 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
         Column(Modifier.fillMaxSize()) { content(shown) }
     }
 
+/** The moods Home had last. Until the first answer these are the ones the site gives everyone. */
+private var moods = listOf("Relax", "Energize", "Focus", "Commute", "Workout", "Sleep", "Feel good", "Party", "Romance", "Sad", "Podcasts")
+
 @Composable internal fun ColumnScope.HomeBones() {
-    Row(Modifier.padding(start = Gutter, top = 12.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp)) { listOf(64, 84, 72, 90).forEach { BoneShape(it.dp, 36.dp) } }
+    // The names stand where the chips will be. They take no taps yet, so they keep the quieter ink and a screen reader skips them.
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), false).padding(start = Gutter, top = 12.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp)) {
+        moods.take(6).forEach {
+            Box(Modifier.heightIn(min = 36.dp).background(card, Square).border(1.dp, edge, Square).padding(horizontal = 13.dp, vertical = 6.dp), androidx.compose.ui.Alignment.Center) {
+                Label(it, size = 14, color = muted, weight = androidx.compose.ui.text.font.FontWeight.Medium, lines = 1)
+            }
+        }
+    }
     repeat(2) {
         Row(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 16.dp), Arrangement.spacedBy(12.dp)) {
             repeat(2) {
@@ -139,8 +151,8 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
         PageBar(shelf.by?.title ?: shelf.title, back, detail = if (shelf.by == null) "" else shelf.title) {
             if (named && !host.guest) Tool(Symbol.Clock, "History") { host.open("/history") }
         }
-        if (shelf.songs) LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
-            items(shelf.entries, { it.id }) { SongRow(it) }
+        if (shelf.songs || shelf.episodes) LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
+            items(shelf.entries, { it.id }) { if (shelf.episodes) EpisodeRow(it, cover = true) else SongRow(it) }
         } else {
             LazyVerticalGrid(if (named) GridCells.Fixed(3) else GridCells.Adaptive(150.dp), Modifier.weight(1f), contentPadding = PaddingValues(Gutter),
                 horizontalArrangement = Arrangement.spacedBy(if (named) 10.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {

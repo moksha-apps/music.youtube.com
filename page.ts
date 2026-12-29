@@ -811,6 +811,15 @@ const shortcuts: Record<string, string> = {
   'New releases': '/new_releases', Charts: '/charts', 'Moods & genres': '/moods_and_genres', Podcasts: '/podcasts'
 };
 
+// The show of an episode, where a shelf mixes the episodes of several shows.
+function showOf(item: Element, own: any): Credit[] | undefined {
+  const title = wordsOf(own?.secondTitle).slice(0, 64);
+  if (!title || location.pathname === '/playlist') return;
+  const links = Array.from(item.querySelectorAll<HTMLAnchorElement>('a[href]')).filter(link => clean(link) === wordsOf(own.secondTitle).slice(0, 150));
+  const paths = new Set(links.map(localPath));
+  return [{title, path: paths.size === 1 ? [...paths][0] ?? '' : ''}];
+}
+
 function readEntry(item: Element, title: string, link: HTMLAnchorElement | null, skipping: boolean): Entry | undefined {
   const href = link?.href ?? (Object.hasOwn(shortcuts, title) ? shortcuts[title] : undefined);
   if (!title || !href) return;
@@ -824,16 +833,18 @@ function readEntry(item: Element, title: string, link: HTMLAnchorElement | null,
   // Count skipped occurrences without reading images, collaborators, progress or duration.
   if (skipping) return {href, key, path, subtitle: '', image: '', credits: undefined};
   const byline = clean(item.querySelector('.subtitle, .secondary-flex-columns, .flex-column:nth-child(2)'));
-  const duration = clean(item.querySelector('.duration, .fixed-column'));
-  const explicit = item.querySelector('ytmusic-inline-badge-renderer[aria-label="Explicit"]');
   const episodeId = /^\/podcast\/([A-Za-z0-9_-]{11})$/.exec(url.pathname)?.[1];
+  const own = episodeId ? dataOf(item) : undefined;
+  const duration = clean(item.querySelector('.duration, .fixed-column')) ||
+    wordsOf(own?.playbackProgress?.musicPlaybackProgressRenderer?.durationText).replace(/^[\s·•]+/, '');
+  const explicit = item.querySelector('ytmusic-inline-badge-renderer[aria-label="Explicit"]');
   const episode = episodeId ? readEpisode(item, episodeId, byline) : undefined;
   const progress = episode?.progress;
   const subtitle = [byline, duration && !byline.includes(duration) ? duration : '',
     progress && !byline.includes(progress) ? progress : '',
     explicit?.getClientRects().length ? 'Explicit' : ''].filter(Boolean).join(' · ');
   const image = item.querySelector('img')?.src ?? '';
-  const credits = path.startsWith('/watch?') ? creditsFor(item, path) : undefined;
+  const credits = path.startsWith('/watch?') ? creditsFor(item, path) : showOf(item, own);
   const entry = { href, key, path, subtitle, episode, image: image.startsWith('https://') ? image : '', credits };
   entriesByRow.set(item, entry);
   return entry;
@@ -865,6 +876,9 @@ function headerLinks(bar: Element) {
   }).slice(0, 6);
   return links.length ? links : undefined;
 }
+
+// The place the site gives a song in a chart. It stands in the line's own data, apart from its name.
+const rankOf = (item: Element) => wordsOf(dataOf(item)?.customIndexColumn?.musicCustomIndexColumnRenderer?.text);
 
 function shelfPath(controls: Element | null) {
   const links = Array.from(controls?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []);
@@ -905,7 +919,7 @@ function catalog(doc: Document) {
   const pathname = location.pathname;
   const route = pathname + location.search;
   const album = /^OLAK5uy_/.test(new URLSearchParams(location.search).get('list') ?? '');
-  const numbered = pathname === '/charts' || pathname.startsWith('/browse/') || pathname === '/playlist';
+  const numbered = pathname === '/charts' || pathname === '/explore' || pathname.startsWith('/browse/') || pathname === '/playlist';
   const scope = principal() + ':' + route;
   if (scope !== batchScope) {
     entriesByRow = new WeakMap();
@@ -988,7 +1002,7 @@ function catalog(doc: Document) {
       if (controls) { actions = playbackLinks(controls); sectionPath = shelfPath(controls); }
     }
     const number = numbered
-      ? clean(item.querySelector('.index, .rank, .track-number')) : '';
+      ? clean(item.querySelector('.index, .rank, .track-number')) || rankOf(item) : '';
     rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, episode: entry.episode, actions, sectionPath,
       wide: /16_9$/.test(item.getAttribute?.('aspect-ratio') ?? '') || undefined, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), opens: provenMenu(item), image } });
   }

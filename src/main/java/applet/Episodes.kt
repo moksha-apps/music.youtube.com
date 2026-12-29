@@ -56,18 +56,22 @@ private operator fun List<String>.component6() = get(5)
 }
 
 /** An episode of a show: its name, when it came out, how long it runs, and how much is left. */
-@Composable internal fun EpisodeRow(entry: Entry, modifier: Modifier = Modifier) {
+@Composable internal fun EpisodeRow(entry: Entry, modifier: Modifier = Modifier, cover: Boolean = false) {
     val host = LocalHost.current
     val current = host.song?.takeIf { it.id.isNotEmpty() && it.id == entry.path.substringAfter("/podcast/", "") }
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { if (entry.path.startsWith("/podcast/")) host.open(entry.path, entry) else entry.playable?.let { host.play(it, entry) } }
             .padding(start = Gutter, end = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            if (cover) Cover(entry.image, Modifier.padding(top = 9.dp, end = 8.dp, bottom = 9.dp).size(58.dp))
             Column(Modifier.weight(1f).padding(vertical = 11.dp)) {
                 Label(entry.title, color = if (current != null) accent else ink, weight = if (current != null) FontWeight.Bold else FontWeight.Medium, lines = 2)
-                val facts = entry.facts + listOfNotNull(if (entry.state == "Played") "played" else if (entry.left > 0 && entry.progress == 0) "${entry.left} min left" else null)
+                // Among other shows its own show says more than how often it was played.
+                val show = entry.credits.firstOrNull()?.title.takeIf { cover }
+                val length = entry.facts.filter { minutes(it) > 0 }
+                val facts = (if (show == null || length.isEmpty()) listOfNotNull(show) + entry.facts else listOf(show) + length) + listOfNotNull(if (entry.state == "Played") "played" else if (entry.left > 0 && entry.progress == 0) "${entry.left} min left" else null)
                 if (facts.isNotEmpty()) Label(facts.joinToString(" · "), 13.5f, Modifier.padding(top = 1.dp), muted, lines = 2)
             }
-            if (!host.guest) Tool(Symbol.Save, "Save ${entry.title} for later", tint = accent) { host.later(entry) }
+            if (!host.guest && !cover) Tool(Symbol.Save, "Save ${entry.title} for later", tint = accent) { host.later(entry) }
             Tool(Symbol.More, "Options for ${entry.title}", tint = muted) { host.menu(entry) }
         }
         Divider()
@@ -83,9 +87,13 @@ private operator fun List<String>.component6() = get(5)
     // The row that was tapped knows the date and the progress. The page itself does not repeat them.
     val entry = when {
         header == null -> hint ?: start
-        hint?.episode == true -> header.copy(date = hint.date, left = hint.left, progress = hint.progress, state = hint.state, subtitle = hint.subtitle.ifBlank { header.subtitle }, menu = header.menu.ifEmpty { hint.menu })
+        hint?.episode == true -> header.copy(date = hint.date, left = hint.left, progress = hint.progress, state = hint.state, subtitle = hint.subtitle.ifBlank { header.subtitle }, menu = header.menu.ifEmpty { hint.menu }, credits = header.credits.ifEmpty { hint.credits })
         else -> header
     }
+    // Only an address of the site that says where to go on is Resume. The row that was tapped can carry it for this same episode.
+    val resume = start?.takeIf { it.title.startsWith("Resume") }?.path
+        ?: hint?.resume?.takeIf { header != null && it.startsWith("/watch?") && android.net.Uri.parse(it).sole("v") == header.path.substringAfter("/podcast/", "").substringBefore('?') }
+    val play = resume ?: start?.path ?: header?.playable
     val text = header?.description.orEmpty()
     val marks = remember(text) { chapters(text) }
     Column(Modifier.fillMaxSize()) {
@@ -117,9 +125,8 @@ private operator fun List<String>.component6() = get(5)
                         }
                         if (left.isNotEmpty()) Label(left, Modifier.padding(top = if (entry.progress in 1..99) 6.dp else 0.dp), 13, muted)
                     }
-                    val play = start?.path ?: header?.playable
                     if (play != null) Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
-                        Action(if (start?.title?.startsWith("Resume") == true || entry != null && entry.resume.isNotEmpty()) "Resume" else "Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play, entry) }
+                        Action(if (resume != null) "Resume" else "Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play, entry) }
                         if (entry != null && !host.guest) Action("Save for later", Modifier.weight(1f)) { host.later(entry) }
                     }
                 }
@@ -130,7 +137,6 @@ private operator fun List<String>.component6() = get(5)
                 else -> {
                     val words = if (marks.isEmpty()) text else text.lines().filterNot { moment.matches(it) }.joinToString("\n").trim()
                     if (words.isNotEmpty()) item("text") { Folded(words, Modifier.padding(horizontal = Gutter, vertical = 4.dp), 8, 15f, ink) }
-                    val play = start?.path ?: header?.playable
                     if (marks.isNotEmpty() && play != null) {
                         item("chapters") { Label("Chapters", Modifier.padding(start = Gutter, end = Gutter, top = 12.dp).semantics { heading() }, 16, weight = FontWeight.Bold) }
                         items(marks, { "at${it.second}:${it.title}" }) { mark ->

@@ -199,24 +199,30 @@ internal fun Entry.go(host: Host) {
     }
 }
 
-/** One shelf of a page: songs as rows, everything else as covers that scroll sideways. */
+/**
+ * One shelf of a page: songs and episodes as rows, everything else as covers that scroll sideways. The heading plays them all where the site
+ * says how, and leads to the rest otherwise. With both, the rest stands below the rows.
+ */
 internal fun LazyListScope.shelf(shelf: Shelf, key: String, host: Host, title: Boolean = true, few: Int = 5) {
-    val all = shelf.songs && shelf.entries.size > few
-    if (title && shelf.title.isNotEmpty()) item("$key:title", "title") {
-        val play = shelf.entries.firstOrNull()?.takeIf { shelf.songs && it.playable != null }
-        Heading(shelf.title, more = when {
-            all || shelf.more.isNotEmpty() || !shelf.songs && shelf.entries.size > 4 -> "More"
-            play != null -> "Play all"
-            else -> null
-        }) { if (all || shelf.more.isNotEmpty() || !shelf.songs) host.more(shelf) else play?.let { host.play(it.playable!!, it) } }
+    val lines = shelf.songs || shelf.episodes
+    val long = lines && shelf.entries.size > few
+    val rest = long || shelf.more.isNotEmpty() || !lines && shelf.entries.size > 4
+    val named = title && shelf.title.isNotEmpty()
+    val play = shelf.all.takeIf { named }
+    if (named) item("$key:title", "title") {
+        if (play != null) Heading(shelf.title, more = "Play all") { host.play(play, shelf.entries.first()) }
+        else Heading(shelf.title, more = if (rest) "More" else null) { host.more(shelf) }
     }
-    if (shelf.songs) items(if (all) shelf.entries.take(few) else shelf.entries, { "$key:${it.id}" }, { "song" }) { SongRow(it, Modifier.animateItem()) }
+    val shown = if (long) shelf.entries.take(few) else shelf.entries
+    if (shelf.episodes) items(shown, { "$key:${it.id}" }, { "episode" }) { EpisodeRow(it, Modifier.animateItem(), cover = true) }
+    else if (shelf.songs) items(shown, { "$key:${it.id}" }, { "song" }) { SongRow(it, Modifier.animateItem()) }
     else item("$key:covers", "covers") {
         LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(bottom = 8.dp)) {
             items(shelf.entries, { it.id }) { CoverTile(it, Modifier.width(if (shelf.wide) 230.dp else if (it.person) 108.dp else 144.dp)) }
         }
     }
+    if (play != null && rest) item("$key:more", "more") { TextLink("More from ${shelf.title}", Modifier.padding(start = Gutter - 8.dp)) { host.more(shelf) } }
 }
 
 // ---- Places being filled ---------------------------------------------------
