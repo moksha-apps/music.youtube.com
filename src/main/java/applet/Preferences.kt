@@ -9,7 +9,7 @@ internal class ProfileChoices(private val values: Map<String, *>) {
 
     val classic = values["classic"] == true
     val deleting = validSet("deleting")
-    private val stored = (values["slots"] as? String).orEmpty().split(',')
+    private val stored = Records.entries(values["slots"] as? String)
     val slots = stored.filter { handle.matches(it) && it !in deleting }.distinct()
     val pending = validSet("pending").intersect(slots.toSet())
     val order = ((values["order"] as? String).orEmpty().split(',').filter { it in slots } + slots).distinct()
@@ -37,9 +37,10 @@ internal enum class Start { OPEN, FIRST, CHOOSE, UNREADABLE }
  *
  * A profile named by the order, the pending set or a sign-in must also be in the list or among the removed ones. Otherwise the list
  * lost it, and that name may be the last trace of an account. A name of another shape, or a sign-in with more or fewer parts than
- * any build has written, can't be told from such a trace either. Such records are damaged. The sound profiles beside them still
- * open, at the places they had, and the damaged ones stay stored exactly as they are: until they are read again, no record of any
- * profile is written, converted or tidied. When nobody can tell which profiles were removed, none is offered.
+ * any build has written, can't be told from such a trace either. Neither can an empty or a repeated place in the list, which no build
+ * has written. Such records are damaged. The sound profiles beside them still open, at the places they had, and the damaged ones stay
+ * stored exactly as they are: until they are read again, no record of any profile is written, converted or tidied. A damaged removal
+ * that can only mean one profile keeps just that one away. When nobody can tell which profiles were removed, none is offered.
  */
 internal object Records {
     const val SIGN_IN = "signin.2"
@@ -49,6 +50,9 @@ internal object Records {
     private val handle = Regex("[0-9a-f]{32}")
     /** The parts of a stored sign-in. Every build that kept one wrote four. */
     private const val PARTS = 4
+
+    /** The places of a stored list, also the empty and the repeated ones. The selection counts all of them. An empty text has none. */
+    fun entries(list: String?) = if (list.isNullOrEmpty()) emptyList() else list.split(',')
 
     /**
      * [changes] has to be stored before anything of [choices] is used. Null takes a name away. With [damaged] there are no changes, and
@@ -63,14 +67,16 @@ internal object Records {
         val list = values["slots"]
         val sets = (earlier + REMOVED).filter { it in values }.map { values[it] as? Set<*> }
         val unreadable = Found(Start.UNREADABLE, ProfileChoices(emptyMap<String, Any>()), damaged = true)
-        // Without this record nobody can tell which profiles were removed.
-        if (sets.any { it == null || !it.all(::handled) }) return unreadable
+        val entries = entries(list as? String)
+        // A removal that names nothing in particular could mean any profile in the list.
+        val gone = sets.flatMap { it ?: return unreadable }.map { it to meant(it, entries) }
+        if (gone.any { it.second == null }) return unreadable
         if (list == null) {
             val used = values.keys.any { it in single || it.startsWith("library.") || it.startsWith(Resume.PREFIX) || Ledger.holds(it) }
             return if (used) unreadable else Found(Start.FIRST, ProfileChoices(emptyMap<String, Any>()))
         }
-        val entries = (list as? String ?: return unreadable).split(',').filter(String::isNotEmpty)
-        val removed = sets.flatMap { it.orEmpty() }.filterIsInstance<String>().toSet()
+        if (list !is String) return unreadable
+        val removed = gone.mapNotNull { it.second }.toSet()
         val known = entries.filter(::handled).toSet() + removed
         val changes = HashMap<String, Any?>()
         var sign = values[SIGN_IN]
@@ -82,13 +88,13 @@ internal object Records {
             changes[SIGN_IN] = sign
         }
         val choices = ProfileChoices(values + mapOf("deleting" to removed, "attempt" to sign?.takeIf { signs(it, known) }))
-        val damaged = !entries.all(::handled) || !explained(values, known)
+        val damaged = !entries.all(::handled) || entries.distinct() != entries || gone.any { it.first != it.second } || !explained(values, known)
         val selected = if ("selected" in values) choices.chosen else unsaid(values, choices, damaged)
         if (damaged) return Found(when {
             choices.slots.isEmpty() -> Start.UNREADABLE
             selected == null -> Start.CHOOSE
             else -> Start.OPEN
-        }, choices, damaged = true, places = entries.filter { it !in removed }.distinct(), selected = selected)
+        }, choices, damaged = true, places = entries.filter { it !in removed }, selected = selected)
         if (earlier.any { it in values }) {
             changes[REMOVED] = removed
             changes["slots"] = choices.slots.joinToString(",")
@@ -106,13 +112,12 @@ internal object Records {
 
     /**
      * The profile in use when no record says so. Early builds wrote one only for a switch or a removal, and opened the first place of
-     * the list without it. So the first profile was in use all along, also when adding a second one was cut off before the switch to it.
-     * Every build that knew removals or unfinished sign-ins wrote the record with them. Where one of those exists without it,
-     * something was lost, and only a single profile leaves no doubt.
+     * the list without it. So the first profile was in use all along. That holds only for a sound list with nothing removed and no
+     * sign-in begun or waiting. In any other case something may be lost or cut off, and only a single profile leaves no doubt.
      */
     private fun unsaid(values: Map<String, *>, choices: ProfileChoices, damaged: Boolean): Int? = when {
         choices.slots.size == 1 -> 0
-        damaged || choices.slots.isEmpty() || (earlier + REMOVED + SIGN_IN + "attempt").any { it in values } -> null
+        damaged || choices.slots.isEmpty() || choices.pending.isNotEmpty() || (earlier + REMOVED + SIGN_IN + "attempt").any { it in values } -> null
         else -> 0
     }
 
@@ -128,6 +133,12 @@ internal object Records {
     private fun signs(text: Any, known: Set<String>): Boolean {
         val parts = (text as? String ?: return false).ifEmpty { return true }.split(',')
         return parts.size == PARTS && parts[0] in known && parts[1] in known && parts[2] in setOf("new", "old") && parts[3] in setOf("opened", "")
+    }
+
+    /** The entry that a removal means: a profile, also with other capitals or spaces around it, or the very damaged entry it repeats. */
+    private fun meant(name: Any?, entries: List<String>): String? {
+        val text = name as? String ?: return null
+        return text.trim().lowercase().takeIf(::handled) ?: text.takeIf { it.isNotEmpty() && it in entries }
     }
 
     private fun handled(name: Any?) = name is String && handle.matches(name)

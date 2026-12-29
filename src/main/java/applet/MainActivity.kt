@@ -583,9 +583,13 @@ class MainActivity : ComponentActivity() {
 
     private val unfinished get() = attempt?.takeIf { it.handle == current && it.handle in pending && it.from in slots }
 
+    /** Writes down the sign-in that begins, or ends the one of the account in use with null. One that belongs to another account stays. */
     private fun note(next: SignIn?) {
+        val ended = attempt?.handle ?: current
         attempt = next
-        if (!damaged) prefs.edit().putString(Records.SIGN_IN, next?.stored()).apply()
+        if (damaged) return
+        if (next != null) prefs.edit().putString(Records.SIGN_IN, next.stored()).apply()
+        else if (prefs.getString(Records.SIGN_IN, null)?.substringBefore(',') == ended) prefs.edit().remove(Records.SIGN_IN).apply()
     }
     /** Writes down that a person is about to use this browser profile. False when that could not be stored, and then no page is shown. */
     private fun expose(): Boolean {
