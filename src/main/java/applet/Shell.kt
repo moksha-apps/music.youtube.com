@@ -40,9 +40,8 @@ import kotlinx.coroutines.flow.first
     var visit by mutableStateOf(Stay())
     /** Searching and typing show what this phone knows. Their rows are the ones of the page the site is on. */
     val local = place.path.startsWith("#search") || place.path.startsWith("#typing")
-    /** What this page shows, and the same page read again from a newer document until it takes over. */
+    /** What reads and shows this page. */
     var shown by mutableStateOf<Browser?>(null)
-    var fresh by mutableStateOf<Browser?>(null)
     val page get() = shown?.page
     /** The proof and the site's page under which it was last in front. */
     var proofs = 0
@@ -60,19 +59,13 @@ import kotlinx.coroutines.flow.first
     var there by mutableFloatStateOf(1f)
     fun put(on: Boolean) { seen = on; far = 0f; there = 1f; still = true }
 
-    /** What this page reads in [source]. Rows that are here already stay until [Pages] lets the newer ones take over. */
-    fun reader(source: String, address: String, renew: Boolean, last: Browser?, make: (MutableMap<Int, List<String>>) -> Browser): Browser {
-        val old = shown
-        if (old != null && old.document == source && (!local || old.path == address)) return old
-        if (local || old?.page == null) {
-            // The site is still on a page that was read before, so nothing of it has to come again.
-            val next = last?.takeIf { !local && it.document == source && it.path == address && it.page != null } ?: make(HashMap())
-            fresh = null
-            return next.also { shown = it }
-        }
-        return fresh?.takeIf { it.document == source } ?: make(if (renew) HashMap() else HashMap(old.orders)).also { fresh = it }
+    /** What reads this page in [source]. The one for a newer document goes on with the rows that are here already. */
+    fun reader(source: String, address: String, last: Browser?, make: (Browser?) -> Browser): Browser {
+        val old = shown?.takeIf { !local && it.page != null || it.document == source && (!local || it.path == address) }
+        if (old?.document == source) return old
+        // The site is still on a page that was read before, so nothing of it has to come again.
+        return (last?.takeIf { old == null && !local && it.document == source && it.path == address && it.page != null } ?: make(old)).also { shown = it }
     }
-    fun adopt() { fresh?.let { shown = it; fresh = null } }
 }
 
 /** The pages of one person that are still built, the one in front last. */
@@ -88,8 +81,6 @@ import kotlinx.coroutines.flow.first
 private const val BUILT = 3
 /** How long a page stands before its shapes are built too. By then its next rows are ready. */
 private const val SPARE = 1_500L
-/** How long a page that was asked for again may fill before it takes the place of the rows on screen. */
-private const val RENEW = 1_500L
 
 private val named = mapOf("/charts" to "Charts", "/new_releases" to "New releases", "/podcasts" to "Podcasts", "/explore" to "Explore")
 
@@ -331,7 +322,7 @@ private val Unanswered = setOf("slow", "failed")
     val address = if (screen.local) path else here.path
     val site = if (!proven || !stands) null else remember(client, owner, signedOut, document, screen, if (screen.local) path else "") {
         val source = document
-        screen.reader(source, address, renewing, pile.last) { orders -> Browser(client!!, source, address, owner == null, orders, limit) { route -> arrived(here.serial, source, route) } }
+        screen.reader(source, address, pile.last) { from -> Browser(client!!, source, address, owner == null, limit, from, renewing) { route -> arrived(here.serial, source, route) } }
     }
     // A page the site is still on can be asked for again. The time of the earlier request says nothing about this one.
     if (site != null && limit != 0L && opensAlbum(address) && site.page?.answered != true) SideEffect { site.due = limit }
@@ -340,31 +331,9 @@ private val Unanswered = setOf("slow", "failed")
         if (site != null) pile.last = site
         desk.browser = if (proven) screen.shown else null
         desk.site = site
-        desk.adopt = screen::adopt
         if (proven) { screen.proofs = proofs; screen.steps = steps }
     }
-    LaunchedEffect(site) { site?.follow() }
-    val fresh = screen.fresh
-    LaunchedEffect(screen, fresh, site === fresh) {
-        val old = screen.page
-        if (fresh == null || site !== fresh) return@LaunchedEffect
-        fun failed() = fresh.page == null && fresh.trouble in Unanswered + "album" + "moved"
-        // An album with songs stays until the new one has a song of its own as well. The first lines alone are no album yet.
-        fun whole() = fresh.page?.let { it.answered || !opensAlbum(here.path) || old?.answered != true } == true
-        fun ready() = whole() || fresh.trouble.isNotEmpty() && !failed()
-        if (renewing) {
-            // The person asked for it, so what is there takes over in one step, once it is not just the first lines.
-            snapshotFlow { ready() || failed() }.first { it }
-            withTimeoutOrNull(RENEW) { snapshotFlow { fresh.trouble.isNotEmpty() || (fresh.page?.entries?.size ?: 0) >= minOf(old?.entries?.size ?: 0, 20) }.first { it } }
-            if (failed()) {
-                desk.stage.messages.show("This page could not be refreshed. Pull down to try again.")
-                snapshotFlow { ready() }.first { it }
-            }
-        } else snapshotFlow { old == null || fresh.page?.covers(old) == true }.first { it }
-        // Nothing changes under a finger.
-        snapshotFlow { screen.shown?.held != true && if (renewing) ready() else old == null || desk.follows(fresh.page, old) }.first { it }
-        screen.adopt()
-    }
+    LaunchedEffect(site) { site?.follow { desk.stage.messages.show("This page could not be refreshed. Pull down to try again.") } }
     if (page != null && proven) LaunchedEffect(screen) { screen.ahead.fill(screen.rows) }
     LaunchedEffect(top) { if (top > 0) { if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
     val waiting = loading || checking || proven
@@ -374,7 +343,7 @@ private val Unanswered = setOf("slow", "failed")
     val overdue = limit != 0L && spent == limit && page?.answered != true && opensAlbum(here.path)
     val reason = when {
         pageFailed -> "slow"
-        site != null -> if (site === screen.shown) site.trouble.ifEmpty { if (overdue) "slow" else "" } else ""
+        site != null -> site.trouble.ifEmpty { if (overdue) "slow" else "" }
         !waiting && !visiting && !openingSite && mounted -> "account"
         overdue && !visiting -> "slow"
         else -> ""
@@ -448,7 +417,7 @@ private val Unanswered = setOf("slow", "failed")
                     val whole = inside.measure(room)
                     layout(whole.width, whole.height) { if (shown.open && !account) whole.place(0, 0) }
                 }.hushed(hidden || account)) {
-                    kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, page, if (account) "" else trouble, current && shown.shown.let { it?.ended == true || it !== desk.site }) }
+                    kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, page, if (account) "" else trouble, current && shown.shown.let { it?.ended == true || it?.own != true || it !== desk.site }) }
                 }
             }
             if (account) Unproven(desk)

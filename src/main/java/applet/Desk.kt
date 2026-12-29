@@ -179,10 +179,6 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     fun closePlayer() { full = false; video = false; panel = null; playerSheet = null; if (lift.up) lift.shut() }
 }
 
-/** How long reading the rest of a page may take, from the press to its longer list. */
-private const val REST = 30_000L
-/** How long the site may take to show that a filter was chosen. */
-private const val FILTER = 8_000L
 
 /** Turns what people press into one checked request each, and says what came of it. */
 @Stable internal class Desk(private val app: MainActivity, val stage: Stage, private val session: Session, private val scope: CoroutineScope) : Host {
@@ -207,8 +203,7 @@ private const val FILTER = 8_000L
     var browser by mutableStateOf<Browser?>(null)
     /** What the site shows right now, if it is on the page in front. After Back the site can be on another one. */
     var site by mutableStateOf<Browser?>(null)
-    var adopt: () -> Unit = {}
-    private val standing get() = site != null && site === browser
+    private val standing get() = site != null && site === browser && site?.own == true
     /** One visit to the page in front, by one person. Whatever was chosen there ends with it, also when the same page comes back later. */
     private inner class Visit {
         private val turn = app.visits
@@ -221,42 +216,20 @@ private const val FILTER = 8_000L
     }
     /** Brings the site back to the page in front when it is elsewhere, and goes on with what it shows there, unless the [visit] ended. */
     private fun there(visit: Visit, then: (Page) -> Unit) {
-        if (standing) return browser?.page?.let(then) ?: late()
-        if (site?.page == null) app.reload(renew = false)
+        site?.live?.let { return then(it) }
+        if (standing) return late()
+        app.reload(renew = false)
         scope.launch {
-            withTimeoutOrNull(20_000) { snapshotFlow { !visit.stands || app.owner != null && site?.page != null }.first { it } }
-            if (visit.stands) site?.page?.takeIf { app.owner != null }?.let(then) ?: late()
+            withTimeoutOrNull(20_000) { snapshotFlow { !visit.stands || app.owner != null && site?.live != null }.first { it } }
+            if (visit.stands) site?.live?.takeIf { app.owner != null }?.let(then) ?: late()
         }
     }
-    /** Counts the filters that were pressed. A newer one ends the wait for the one before. */
-    private var filtering = 0
-    /** The filter whose rows are still awaited. The page reads out nothing until they are here, so the rows on screen stay. */
-    private var awaited: String? = null
-    /** Shows the rows of [source] once it says itself that this very [filter] became [on], and never before. */
-    private fun await(filter: SiteFilter, on: Boolean, source: Browser, visit: Visit) {
-        val turn = ++filtering
-        awaited = filter.title
-        fun over() = !visit.stands || turn != filtering
-        fun shows(): Boolean {
-            val mine = source.page?.filters.orEmpty().singleOrNull { it.token == filter.token && it.title == filter.title }
-            return app.owner != null && site === source && mine != null && mine.known && mine.selected == on
-        }
+    /** Waits until [source] has the rows of [wish]. Until then, and when they don't come, the rows on screen stay. */
+    private fun await(wish: Wish, source: Browser, visit: Visit) {
         scope.launch {
-            try { withTimeoutOrNull(FILTER) { snapshotFlow { over() || shows() }.first { it } } } finally { if (turn == filtering) awaited = null }
-            if (over()) return@launch
-            // What was true before a finger left has to be true after it.
-            if (!shows() || !take(source, visit) { !over() && shows() }) if (!over()) said.show("YouTube Music hasn’t confirmed ${filter.title}. Refresh this page to see it.", "Refresh") { if (visit.stands) app.reload() }
+            if (!source.answer(wish) { visit.stands && site === source } && visit.stands)
+                said.show("YouTube Music hasn’t confirmed ${wish.title}. These are the rows from before.", "Refresh") { if (visit.stands) app.reload() }
         }
-    }
-    /**
-     * The one way in which newer rows take the place of those on screen without a refresh. Nothing changes under a finger. After it left,
-     * [source] still has to be the site's own page, no other reading may be going on, and what the caller [fits] on still has to hold.
-     */
-    private suspend fun take(source: Browser, visit: Visit, fits: () -> Boolean): Boolean {
-        snapshotFlow { browser?.held != true || !visit.stands }.first { it }
-        if (!visit.stands || app.owner == null || site !== source || resting == app.place.serial || !fits()) return false
-        if (browser !== source) adopt()
-        return true
     }
     private fun late() = said.show("YouTube Music didn’t answer. Pull down to load this page again.")
     /** Presses can only name a row the site still has. */
@@ -341,62 +314,31 @@ private const val FILTER = 8_000L
     override fun local(place: Local) {
         if (place.page) { stage.sheet = null; if (stage.pages.lastOrNull() != place) stage.push(place) } else stage.sheet = place
     }
-    override fun next() { val page = browser ?: return; if (standing) scope.launch { page.turn() } }
-    /** The page whose rest is being read. Until that ends nothing else puts newer rows in its place. */
-    var resting by mutableStateOf<Long?>(null)
-        private set
+    /** Later rows that somebody asked for. Another choice ends the reading of them. */
     private var reading: Job? = null
-    /** The visit in which the rest was asked for. What came of it is settled once, so nothing that arrives later replaces the list by itself. */
-    private var rested = -1
-    /** True when the page of the site may take the place of the one on screen by itself. */
-    fun follows(fresh: Page?, old: Page) = resting != app.place.serial && awaited == null && rested != app.visits && fresh != null && fresh.covers(old)
-    /** Another choice ends the reading of the rest before it does anything itself. */
-    private fun leaveRest() { reading?.cancel(); reading = null; resting = null }
+    override fun next() {
+        val source = site ?: return
+        if (standing && reading?.isActive != true) reading = scope.launch {
+            snapshotFlow { source.pending }.first { it == null }
+            source.rest { site === source && app.owner != null }
+        }
+    }
+    private fun waiting() = site?.pending?.also { said.show("The rows for $it are still on their way. Try again in a moment.") } != null
     override fun rest() {
-        if (standing) return next()
-        val old = browser?.page ?: return
-        val mine = app.place.serial
-        if (resting == mine) return
-        awaited?.let { return said.show("The rows for $it are still on their way. Try again in a moment.") }
-        leaveRest()
+        if (browser?.page == null || reading?.isActive == true || waiting()) return
         val visit = Visit()
-        resting = mine
-        rested = app.visits
-        if (site?.page == null) app.reload(renew = false)
         reading = scope.launch {
-            val job = coroutineContext.job
-            try {
-                var source: Browser? = null
-                fun live() = visit.stands && app.owner != null && source != null && site === source
-                fun size() = source?.page?.entries?.size ?: 0
-                fun agrees() = source?.page?.agrees(old) == true
-                // The rows on screen stay until the site has all of them, in the same order, and more after them.
-                fun longer() = agrees() && size() > old.entries.size
-                withTimeoutOrNull(REST) {
-                    snapshotFlow { !visit.stands || app.owner != null && site?.page != null }.first { it }
-                    source = site
-                    var again = false
-                    while (live() && agrees() && !longer()) {
-                        val before = size()
-                        // The same rows again, or none, and it would never end.
-                        if (source?.turn() != true) break
-                        // The site lost track of its filters and began again. Once is enough to follow it.
-                        if (size() < before && !again) { again = true; continue }
-                        if (size() <= before) break
-                    }
-                }
-                // This is the outcome, however long a finger rests on the list and whatever still arrives.
-                if (!visit.stands) return@launch
-                val now = source?.page
-                val from = source
-                when {
-                    !live() || now == null || from == null -> late()
-                    longer() -> { snapshotFlow { browser?.held != true || !visit.stands }.first { it }; if (reading === job) resting = null; if (!take(from, visit, ::longer) && visit.stands) late() }
-                    !agrees() -> said.show("This page changed on YouTube Music. Refresh it to see the rest.", "Refresh") { if (visit.stands) app.reload() }
-                    !now.more && !now.continues -> said.show("YouTube Music has no more rows here.")
-                    else -> late()
-                }
-            } finally { if (reading === job) { reading = null; resting = null } }
+            // The site can be elsewhere. Then it opens this page again and goes through the rows that are here.
+            if (site?.live == null) app.reload(renew = false)
+            withTimeoutOrNull(20_000) { snapshotFlow { !visit.stands || app.owner != null && site?.live != null }.first { it } }
+            val source = site
+            val found = source?.rest { visit.stands && app.owner != null && site === source }
+            if (visit.stands) when (found) {
+                Rest.More -> Unit
+                Rest.Changed -> said.show("This page changed on YouTube Music. Refresh it to see the rest.", "Refresh") { if (visit.stands) app.reload() }
+                Rest.End -> said.show("YouTube Music has no more rows here.")
+                else -> late()
+            }
         }
     }
     override fun more(shelf: Shelf) { if (shelf.more.isNotEmpty()) open(shelf.more, shelf.by ?: Entry("", shelf.title)) else local(Local.ShelfOf(shelf)) }
@@ -419,17 +361,19 @@ private const val FILTER = 8_000L
         if (busyPage()) return
         val unsure = "YouTube Music doesn’t say whether ${filter.title} is on. Choose it on the page."
         if (!filter.known) return refused(unsure)
-        awaited?.let { return said.show("The rows for $it are still on their way. Try again in a moment.") }
+        if (waiting()) return
         val on = !filter.selected
-        leaveRest()
+        reading?.cancel()
         val visit = Visit()
         there(visit) { page ->
             val named = page.filters.filter { it.title == filter.title }
             val now = named.firstOrNull { it.token == filter.token } ?: named.singleOrNull() ?: return@there refused("That filter changed. Pull down to refresh the page.")
             if (!now.known) return@there refused(unsure)
             val source = site ?: return@there late()
-            fun take() = await(now, on, source, visit)
-            if (now.selected == on) take()
+            val press = now.selected != on
+            val wish = source.wish(now.title, on, press)
+            fun take() = await(wish, source, visit)
+            if (!press) take()
             else app.choose(now.token, now.title, false, on, visit::stands) { if (it == null) late() else if (it) take() else refused("That filter changed. Pull down to refresh the page.") }
         }
     }
@@ -498,16 +442,12 @@ private const val FILTER = 8_000L
         val route = browser?.page?.entries?.firstOrNull()?.route ?: return
         if (!button.opens) return handoff("Change “${button.title}”?", "This page opens on YouTube Music, with the same button.") { finish(route) }
         val old = browser?.page ?: return
-        leaveRest()
+        reading?.cancel()
         val visit = Visit()
         there(visit) { page ->
             val named = page.choosers.filter { it.title == button.title && it.opens }
-            val now = (named.firstOrNull { it.token == button.token } ?: named.singleOrNull())?.takeIf { page.covers(old) } ?: return@there refused("That list changed. Pull down to refresh the page.")
-            val source = site ?: return@there late()
-            scope.launch {
-                if (!take(source, visit) { source.page?.covers(old) == true }) { if (visit.stands) late(); return@launch }
-                stage.show(if (route.substringBefore('?') == "/charts") Local.Options("Charts for", find = "Find a country") else Local.Options(now.title), main.start { ask("pagePress", JSONObject().put("document", app.document).put("route", route).put("token", now.token).put("title", now.title)) })
-            }
+            val now = (named.firstOrNull { it.token == button.token } ?: named.singleOrNull())?.takeIf { page.extends(old) } ?: return@there refused("That list changed. Pull down to refresh the page.")
+            stage.show(if (route.substringBefore('?') == "/charts") Local.Options("Charts for", find = "Find a country") else Local.Options(now.title), main.start { ask("pagePress", JSONObject().put("document", app.document).put("route", route).put("token", now.token).put("title", now.title)) })
         }
     }
     override fun elsewhere(title: String, detail: String, path: String) = handoff(title, detail) { finish(path) }
@@ -533,10 +473,17 @@ private const val FILTER = 8_000L
             /** Nobody closed it and the account is the same, so its result may be said. */
             fun mine() = still(turn) && stage.work === operation
             try {
+                // Another order or country makes another list, and the person asked for it. One that is on already changes nothing.
+                val source = site?.takeIf { stage.sheet is Local.Options && !operation.player && !choice.on }
+                val wish = source?.wish(choice.title, null)
                 val taken = operation.press(choice)
                 if (!mine()) return@launch
                 if (taken != true) { stage.sheet = null; return@launch refused(player = operation.player) }
-                if (stage.sheet is Local.Options) { stage.sheet = null; return@launch }
+                if (stage.sheet is Local.Options) {
+                    stage.sheet = null
+                    if (source != null && wish != null) await(wish, source, Visit())
+                    return@launch
+                }
                 // The menu goes away and the credits should follow. If they don't, the sheet does not stay empty.
                 if (operation.until(6_000) { operation.rows?.firstOrNull { it.kind == "credit" } } == null && mine()) { stage.sheet = null; refused("YouTube Music didn’t show the credits.", operation.player) }
             } finally { if (pressing === operation) pressing = null }

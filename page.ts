@@ -869,34 +869,6 @@ function homeFilters(doc: Document) {
   return list;
 }
 
-// A filter that was pressed here. Until its rows are here the page is not read out, so the app keeps the list from before the press.
-let picked: {chip: HTMLElement; button: HTMLElement; title: string; on: boolean; scope: string; before: string[]; now: string} | null = null;
-type Line = {key: string; value: {title: string; path: string; section: string}};
-const linesOf = (rows: Line[]) => rows.filter(row => row.key !== 'trouble' && row.key !== 'notice').map(row => JSON.stringify([row.value.section, row.value.title, row.value.path]));
-const startsWith = (list: string[], start: string[]) => start.every((line, at) => list[at] === line);
-
-// The mark can come before its rows and after them. So the very chip has to carry the mark, the list has to be another one than at the
-// press and not just more or less of it, and two looks in a row have to find the same.
-function picking(rows: Line[]) {
-  if (!picked) return false;
-  if (picked.scope !== batchScope) { picked = null; return false; }
-  const {chip, button, title, on, before} = picked;
-  const list = linesOf(rows);
-  const now = JSON.stringify(list);
-  if (!list.length || !visibleControl(chip) || !visibleControl(button) || clean(button) !== title || chipState(chip, button) !== on ||
-      before.length && (startsWith(list, before) || startsWith(before, list))) {
-    picked.now = '';
-    return true;
-  }
-  if (picked.now !== now) {
-    picked.now = now;
-    scheduleCatalog();
-    return true;
-  }
-  picked = null;
-  return false;
-}
-
 // The site owns all playlist edits, including the privacy and collaboration
 // controls. Only open a live dialog launcher, never a form or submit button.
 const dialogLaunchers = new WeakMap<Element, string>();
@@ -1171,13 +1143,13 @@ function catalog(doc: Document) {
     batch = 0;
     batchChips = '';
   }
-  // Another filter makes another list at the same address, so its later rows never follow the earlier ones of the list before. Every
-  // chip counts with its token and its mark. Without the same ones nobody knows whose rows come next, and the list starts again.
+  // Another filter makes another list at the same address, so its later rows never follow the earlier ones of the list before. Only the
+  // marks tell the lists apart. A strip that is drawn again with the same marks, or is out of sight for a moment, changes nothing.
   const chips = pathname === '/' || pathname === '/search' ? homeFilters(doc) : [];
-  const marks = JSON.stringify(chips);
-  if (marks !== batchChips) {
+  const marks = JSON.stringify(chips.filter(chip => chip.selected || !chip.known).map(chip => [chip.title, chip.known]));
+  if (chips.length && marks !== batchChips) {
+    if (batchChips) batch = 0;
     batchChips = marks;
-    batch = 0;
   }
   const seen = new Map<string, number>();
   let skip = batch * batchSize;
@@ -2009,7 +1981,7 @@ startAgent(definePageModule({
       const route = location.pathname + location.search;
       const owner = principal();
       if (!owner || args.document !== documentKey || args.route !== route ||
-          batchScope !== owner + ':' + route || args.batch !== batch || picked) return false;
+          batchScope !== owner + ':' + route || args.batch !== batch) return false;
       if (args.direction === 'more') {
         const marker = continuation(doc);
         if (!marker) return false;
@@ -2033,12 +2005,8 @@ startAgent(definePageModule({
           if (button instanceof HTMLAnchorElement && button.hasAttribute('href') && button.origin !== origin) return false;
           // The press is a toggle, so it counts only when it leads to what was asked for.
           if (typeof args.on === 'boolean' && chipState(chip, button) !== !args.on) return false;
-          // One press at a time, or nobody could tell whose rows come next.
-          if (picked && picked.scope === batchScope) return false;
-          if (typeof args.on === 'boolean') {
-            batch = 0;
-            picked = {chip, button, title: args.title, on: args.on, scope: batchScope, before: linesOf(catalog(doc)), now: ''};
-          }
+          // The next list starts at its first row, also when its rows come before the mark.
+          batch = 0;
           pressed = true;
           button.click();
           scheduleCatalog();
@@ -2443,7 +2411,6 @@ startAgent(definePageModule({
         if (!principal()) { last = ''; entriesByRow = new WeakMap(); return; }
         if (location.pathname === '/watch') return;
         const rows = reading();
-        if (picking(rows)) return;
         const data = JSON.stringify(rows);
         if (data !== last && (rows.length || doc.querySelector('ytmusic-message-renderer, ytmusic-background-promo-renderer'))) {
           page.feed('catalog').publish(rows, { complete: rows.length === 0, truncated: rows[0]?.value.more === true });

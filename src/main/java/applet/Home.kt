@@ -68,7 +68,8 @@ private val Whole = Modifier.fillMaxHeight()
     // Only the page in front may ask. One that is covered keeps its place in the list and would ask for rows of another page.
     val front = LocalFront.current
     val seen = LocalSeen.current
-    LaunchedEffect(near, going, front, page?.entries?.size) { if (near && going && front && seen()) host.next() }
+    // The same rows from a newer document can be asked for more, which the ones before them could not.
+    LaunchedEffect(near, going, front, page?.entries?.size, page?.entries?.lastOrNull()?.document) { if (near && going && front && seen()) host.next() }
 }
 
 internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
