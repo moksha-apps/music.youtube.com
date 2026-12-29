@@ -123,12 +123,13 @@ private fun tabOf(path: String) = when {
     DisposableEffect(desk) { this@Dashboard.desk = desk; onDispose { desk?.stop(); if (this@Dashboard.desk === desk) this@Dashboard.desk = null } }
     LaunchedEffect(problem) { if (problem.isNotEmpty()) { stage.messages.show(problem, plain = true); problem = "" } }
     val fresh = current in pending && !touring && owner == null && lastOwner == null
+    val presses = remember(stage) { Presses { stage.front(place.serial) } }
 
-    CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs) {
+    CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs, LocalPresses provides presses) {
         // What went wrong comes first, also for an account that nobody signed in to yet.
         val unloaded = fresh && mounted && pageFailed && !checking && !loading && !visiting
         val front = if (broken || late || unloaded) Front.OPENING else if (fresh) Front.WELCOME else if (desk == null) Front.OPENING else Front.APP
-        AnimatedContent(front, Modifier.fillMaxSize(), transitionSpec = { fadeIn(Motion.page()) togetherWith fadeOut(Motion.page()) }, label = "front") { shown ->
+        AnimatedContent(front, Modifier.fillMaxSize().guarded(presses), transitionSpec = { fadeIn(Motion.page()) togetherWith fadeOut(Motion.page()) }, label = "front") { shown ->
             val away = front != shown || moving
             if (shown == Front.APP) { if (desk != null) Box(Modifier.fillMaxSize().departing(away)) { Frame(desk) } }
             else Box(Modifier.fillMaxSize().departing(away)) {
@@ -204,7 +205,11 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
         }
         PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { stage.pull(Grip.PANEL) }, { Mini(desk, now) }, front) { name ->
             // What a panel opens over itself goes with the player's own proof and with the panel.
-            CompositionLocalProvider(LocalProof provides stage.losses, LocalFront provides (stage.lift.up && stage.panel == name)) { Panel(desk, name) }
+            CompositionLocalProvider(LocalProof provides stage.losses, LocalFront provides (stage.lift.up && stage.panel == name)) {
+                val outer = LocalPresses.current
+                val presses = remember(outer) { Presses { listOf(outer?.mark(), stage.losses) } }
+                CompositionLocalProvider(LocalPresses provides presses) { Box(Modifier.fillMaxSize().guarded(presses)) { Panel(desk, name) } }
+            }
         }
         if (stage.lift.up) MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
@@ -394,6 +399,14 @@ private val Unanswered = setOf("slow", "failed")
     val expired = current && signedOut && touring && this@Layer.current !in pending
     val step = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.toPx() }
     val seen = remember(shown) { { shown.seen && shown.open } }
+    // The very rows a finger rests on. They are let go when it leaves, when they are withdrawn and when another page comes to the front.
+    val grip = remember(shown) { arrayOfNulls<Browser>(1) }
+    fun rest(on: Boolean) {
+        val under = if (on && current) shown.shown else null
+        if (grip[0] !== under) { grip[0]?.held = false; grip[0] = under }
+        under?.held = true
+    }
+    DisposableEffect(shown, current, stage.proofs, stage.steps) { onDispose { rest(false) } }
     LaunchedEffect(shown) {
         snapshotFlow { shown.still && shown.page != null }.first { it }
         ready = true
@@ -411,7 +424,7 @@ private val Unanswered = setOf("slow", "failed")
         val part = stage.pull(Grip.PAGE, shown.place.serial)
         translationX = shown.far * step + part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
         alpha = shown.there
-    }.departing(!stands).handled { if (current) shown.shown?.held = it }.background(paper)) {
+    }.departing(!stands).handled(::rest).background(paper)) {
         if (expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
         Pull({ if (current && proven) reload() }, Modifier.weight(1f)) {
             val front = stands && stage.pages.isEmpty() && !stage.lift.there

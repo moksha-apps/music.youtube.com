@@ -1039,10 +1039,11 @@ class MainActivity : ComponentActivity() {
         binding?.cancel()
         if (!browsing) endBrowseGuard()
         if (browseGuard?.isActive != true) guardPlayback()
+        val had = owner != null || signedOut
         owner = null
         signedOut = false
         // Private words, sheets and unfinished requests go with the proof, before the next frame.
-        desk?.lost(moving)
+        desk?.lost(moving, had)
         if (!named) heading = 0L
         status = "Open YouTube Music to sign in or choose a channel."
     }
@@ -1635,6 +1636,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }.show()
         }
+    }
+
+    /** Back counts on release, so it has to mean the same thing then as it did when the key went down. */
+    @android.annotation.SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) { if (event.repeatCount == 0) stage?.keyDown(place.serial) }
+            else if (stage?.keyUp(place.serial) == false)
+                return super.dispatchKeyEvent(android.view.KeyEvent.changeFlags(event, event.flags or android.view.KeyEvent.FLAG_CANCELED))
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onStart() {

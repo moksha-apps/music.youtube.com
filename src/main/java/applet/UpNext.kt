@@ -273,8 +273,9 @@ internal fun Transport.queueView(): QueueView {
     val back by animateColorAsState(if (row.current) current() else if (lifted) card else Color.Transparent, Motion.press(), label = "row")
     val usable = if (checked != null) row.movable || checked else !row.current && ready && row.playable
     val haptic = LocalHapticFeedback.current
+    val presses = LocalPresses.current
     Row(modifier.fillMaxWidth().background(back).combinedClickable(enabled = usable, role = if (checked == null) Role.Button else Role.Checkbox,
-        onLongClick = if (!row.movable) null else ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold() }), onClick = press)
+        onLongClick = if (!row.movable) null else ({ if (presses?.stands != false) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold() } }), onClick = press)
         .heightIn(min = 64.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (checked != null) Box(Modifier.size(46.dp), Alignment.Center) { CheckBox(checked) }
         else if (row.current) Spacer(Modifier.width(Gutter))

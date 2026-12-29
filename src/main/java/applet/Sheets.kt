@@ -96,6 +96,8 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
     val dismiss by rememberUpdatedState { if (value != null) close() }
     Dialog({ dismiss() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
+        val outer = LocalPresses.current
+        val presses = remember(outer) { outer?.again() ?: Presses { null } }
         // Taps wait until the whole sheet was seen, and a finger that pulls it afterwards changes nothing.
         val ready = arrival.drawn && LocalWindowInfo.current.isWindowFocused
         val scope = rememberCoroutineScope()
@@ -130,7 +132,7 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
                 }
             }
         }
-        Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalPresses provides presses) { Box(Modifier.fillMaxSize().guarded(presses)) {
             Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value); if (shown === value) arrival.draw(open.value) }
                 .pointerInput(ready) { if (ready) detectTapGestures { dismiss() } })
             val shape = RoundedCornerShape(topStart = SheetCorner, topEnd = SheetCorner)
@@ -149,7 +151,7 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
                     if (!ready) Shield(Modifier.matchParentSize())
                 }
             }
-        }
+        } }
     }
 }
 
@@ -245,8 +247,10 @@ internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true 
     val decline by rememberUpdatedState { settle(shown.refuse) }
     Dialog({ decline() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
+        val outer = LocalPresses.current
+        val presses = remember(outer) { outer?.again() ?: Presses { null } }
         val ready = arrival.drawn && LocalWindowInfo.current.isWindowFocused
-        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value); if (shown === question) arrival.draw(open.value) }
+        CompositionLocalProvider(LocalPresses provides presses) { Box(Modifier.fillMaxSize().guarded(presses).drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value); if (shown === question) arrival.draw(open.value) }
             .pointerInput(ready) { if (ready) detectTapGestures { decline() } }.safeDrawingPadding().padding(24.dp), Alignment.Center) {
             Column(Modifier.departing(!ready).widthIn(max = 360.dp).fillMaxWidth()
                 .graphicsLayer { val k = .96f + .04f * open.value; scaleX = k; scaleY = k; alpha = open.value }
@@ -260,7 +264,7 @@ internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true 
                     Action(shown.yes, tone = if (shown.danger) Tone.DANGER else Tone.MAIN, height = 44.dp) { settle(shown.answer) }
                 }
             }
-        }
+        } }
     }
 }
 

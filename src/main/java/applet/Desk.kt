@@ -48,18 +48,18 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     /** How far a Back gesture has pulled what it would close, from 0 to 1. */
     val pulled = Animatable(0f)
     /** The very thing a gesture took hold of, and how much was open then. */
-    private data class Hold(val grip: Grip, val what: Any?, val depth: Int)
+    private data class Hold(val grip: Grip, val what: Any?, val depth: Int, val input: Int)
     /** What the gesture took hold of. It stays the same while that leaves, so nothing else moves with it. */
-    private var hold by mutableStateOf(Hold(Grip.NONE, null, 0))
+    private var hold by mutableStateOf(Hold(Grip.NONE, null, 0, 0))
     /** What Back would close now. A menu or a question has its own window, and nothing beneath it closes. */
     private fun top(place: Any?) = when {
-        sheet != null || playerSheet != null || question != null -> Hold(Grip.NONE, this, 0)
-        full -> Hold(Grip.NONE, "full", 0)
-        held.isNotEmpty() -> Hold(Grip.NONE, held.last(), held.size)
-        panel != null -> Hold(Grip.PANEL, panel, 0)
-        lift.up -> Hold(Grip.PLAYER, null, 0)
-        pages.isNotEmpty() -> Hold(Grip.LOCAL, pages.last(), pages.size)
-        else -> Hold(Grip.PAGE, place, 0)
+        sheet != null || playerSheet != null || question != null -> Hold(Grip.NONE, this, 0, input)
+        full -> Hold(Grip.NONE, "full", 0, input)
+        held.isNotEmpty() -> Hold(Grip.NONE, held.last(), held.size, input)
+        panel != null -> Hold(Grip.PANEL, panel, 0, input)
+        lift.up -> Hold(Grip.PLAYER, null, 0, input)
+        pages.isNotEmpty() -> Hold(Grip.LOCAL, pages.last(), pages.size, input)
+        else -> Hold(Grip.PAGE, place, 0, input)
     }
 
     val busy get() = full || held.isNotEmpty() || panel != null || lift.up || pages.isNotEmpty()
@@ -70,7 +70,19 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     /** Counts the times the site was told to replace its page. What was read before that is never drawn again. */
     var steps by mutableIntStateOf(0)
         private set
+    /** Grows whenever something that was on screen is withdrawn. A press that began before that means nothing any more. */
+    var input = 0
+        private set
+    fun withdraw() { input++ }
     fun step() { steps++ }
+    private data class Front(val input: Int, val place: Any?, val page: Local?, val depth: Int, val sheet: Local?, val small: PlayerSheet?, val question: Question?, val full: Boolean)
+    /** What a finger or a key would meet now. [place] is the page with an address that is open. */
+    fun front(place: Any?): Any = Front(input, place, pages.lastOrNull(), pages.size, sheet, playerSheet, question, full)
+    /** What the Back key went down on. */
+    private var key: Hold? = null
+    fun keyDown(place: Any?) { key = top(place) }
+    /** False when Back would close something else now than it would have when the key went down. */
+    fun keyUp(place: Any?): Boolean = (key == null || key == top(place)).also { key = null }
     /** Null when no gesture is running, false for one whose page was taken away. That one moves and closes nothing. */
     private var gesture: Boolean? = null
 
@@ -660,8 +672,9 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
      * Ends everything that belonged to the account or page that is gone, and takes its content off the screen. On the way to a page the
      * person asked for, with [moving], the page before still slides away, but only as its shapes and what is public about it.
      */
-    fun lost(moving: Boolean = false) {
+    fun lost(moving: Boolean = false, had: Boolean = true) {
         stop()
+        if (had) stage.withdraw()
         stage.close(private = true)
         if (moving) stage.step() else stage.drop()
     }

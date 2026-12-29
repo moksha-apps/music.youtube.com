@@ -25,8 +25,9 @@ internal val LocalProof = compositionLocalOf { 0 }
     val scope = rememberCoroutineScope()
     val proof = LocalProof.current
     val pulled = remember(proof) { Animatable(0f) }
-    // A finger that was already down when the account was lost pulls nothing. The next touch does.
-    val touched = remember { mutableIntStateOf(proof) }
+    // A finger that was already down when the account was lost or another page came pulls nothing. The next touch does.
+    val presses = LocalPresses.current
+    val touched = remember { arrayOf(presses?.mark()) }
     val mark = with(LocalDensity.current) { 72.dp.toPx() }
     val touch = LocalHapticFeedback.current
     val run by rememberUpdatedState(refresh)
@@ -43,21 +44,20 @@ internal val LocalProof = compositionLocalOf { 0 }
                 return Offset(0f, available.y)
             }
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (available.y <= 0 || touched.intValue != proof || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y <= 0 || touched[0] != presses?.mark() || source != NestedScrollSource.UserInput) return Offset.Zero
                 move(available.y)
                 return Offset(0f, available.y)
             }
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (pulled.value == 0f) return Velocity.Zero
-                if (pulled.value >= mark && touched.intValue == proof) run()
+                if (pulled.value >= mark && touched[0] == presses?.mark()) run()
                 pulled.animateTo(0f, Motion.settle(), available.y.coerceAtMost(0f))
                 return available
             }
         }
     }
-    val now by rememberUpdatedState(proof)
     Box(modifier.pointerInput(Unit) {
-        awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); touched.intValue = now }
+        awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); touched[0] = presses?.mark() }
     }.nestedScroll(nested)) {
         val tint = accent
         Box(Modifier.fillMaxSize().graphicsLayer { translationY = pulled.value * .6f }, content = content)

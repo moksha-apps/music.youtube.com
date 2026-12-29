@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.key.*
@@ -308,11 +309,18 @@ internal val LocalFront = compositionLocalOf { true }
     }
 }
 
-/** Tells whether a finger rests on this, without taking anything from what it touches. */
+/** Tells when a finger comes to rest on this and when the last one leaves, without taking anything from what it touches. */
 internal fun Modifier.handled(tell: (Boolean) -> Unit): Modifier = composed {
     val now by rememberUpdatedState(tell)
     DisposableEffect(Unit) { onDispose { now(false) } }
-    pointerInput(Unit) { awaitPointerEventScope { while (true) now(awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) } }
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val fingers = awaitPointerEvent(PointerEventPass.Initial).changes
+                if (fingers.none { it.pressed }) now(false) else if (fingers.any { it.changedToDownIgnoreConsumed() }) now(true)
+            }
+        }
+    }
 }
 
 /** Takes keys, focus and the screen reader away from what lies hidden, and leaves touch to whatever covers it. */

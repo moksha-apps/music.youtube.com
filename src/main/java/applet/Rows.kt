@@ -86,9 +86,10 @@ internal val LocalArtwork = staticCompositionLocalOf { Artwork() }
     val down by source.collectIsPressedAsState()
     val scale = animateFloatAsState(if (down) .97f else 1f, Motion.press(), label = "press")
     val touch = LocalHapticFeedback.current
+    val presses = LocalPresses.current
     return graphicsLayer { scaleX = scale.value; scaleY = scale.value }.clip(Square)
         .combinedClickable(source, LocalIndication.current, enabled, role = Role.Button, onClickLabel = label,
-            onLongClick = hold?.let { { touch.performHapticFeedback(HapticFeedbackType.LongPress); it() } }, onClick = press)
+            onLongClick = hold?.let { { if (presses?.stands != false) { touch.performHapticFeedback(HapticFeedbackType.LongPress); it() } } }, onClick = press)
 }
 
 /** Three bars over the cover of the current song. They move only while it plays and is on screen. */
@@ -144,8 +145,10 @@ internal val LocalArtwork = staticCompositionLocalOf { Artwork() }
 @Composable private fun Modifier.combined(entry: Entry, tap: () -> Unit): Modifier {
     val host = LocalHost.current
     val touch = LocalHapticFeedback.current
+    val presses = LocalPresses.current
     return combinedClickable(role = Role.Button, onClick = tap, onLongClick = if (entry.menu.isEmpty() && !entry.watch) null else {
-        { touch.performHapticFeedback(HapticFeedbackType.LongPress); host.menu(entry) }
+        // A finger that lies still sends nothing, so only this look finds out that the row is not the one it went down on.
+        { if (presses?.stands != false) { touch.performHapticFeedback(HapticFeedbackType.LongPress); host.menu(entry) } }
     })
 }
 
