@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
         removed = choices.deleting
         pending = choices.pending
         displayOrder = choices.order
-        selected = choices.chosen ?: 0
+        selected = found.selected ?: 0
         damaged = found.damaged
         places = found.places
         val aside = Kept.aside?.takeIf { damaged && it.first in slots }

@@ -52,10 +52,11 @@ internal object Records {
 
     /**
      * [changes] has to be stored before anything of [choices] is used. Null takes a name away. With [damaged] there are no changes, and
-     * nothing may be written either. [places] is the list as it was numbered on screen, with the entries that can't be read.
+     * nothing may be written either. [places] is the list as it was numbered on screen, with the entries that can't be read. [selected]
+     * is the profile to open among [choices]' slots, and null when nobody can tell.
      */
     class Found(val start: Start, val choices: ProfileChoices, val changes: Map<String, Any?> = emptyMap(), val damaged: Boolean = false,
-                val places: List<String> = emptyList())
+                val places: List<String> = emptyList(), val selected: Int? = null)
 
     fun read(stored: Map<String, *>): Found {
         val values = stored.filterValues { it != null }
@@ -81,24 +82,38 @@ internal object Records {
             changes[SIGN_IN] = sign
         }
         val choices = ProfileChoices(values + mapOf("deleting" to removed, "attempt" to sign?.takeIf { signs(it, known) }))
-        if (!entries.all(::handled) || !explained(values, known)) return Found(when {
+        val damaged = !entries.all(::handled) || !explained(values, known)
+        val selected = if ("selected" in values) choices.chosen else unsaid(values, choices, damaged)
+        if (damaged) return Found(when {
             choices.slots.isEmpty() -> Start.UNREADABLE
-            choices.chosen == null -> Start.CHOOSE
+            selected == null -> Start.CHOOSE
             else -> Start.OPEN
-        }, choices, damaged = true, places = entries.filter { it !in removed }.distinct())
+        }, choices, damaged = true, places = entries.filter { it !in removed }.distinct(), selected = selected)
         if (earlier.any { it in values }) {
             changes[REMOVED] = removed
             changes["slots"] = choices.slots.joinToString(",")
             changes["order"] = choices.order.joinToString(",")
             changes["pending"] = choices.pending
-            changes["selected"] = choices.chosen
+            changes["selected"] = selected
             earlier.forEach { changes[it] = null }
         }
         return Found(when {
             choices.slots.isEmpty() -> Start.FIRST
-            choices.chosen == null -> Start.CHOOSE
+            selected == null -> Start.CHOOSE
             else -> Start.OPEN
-        }, choices, changes)
+        }, choices, changes, selected = selected)
+    }
+
+    /**
+     * The profile in use when no record says so. Early builds wrote one only for a switch or a removal, and opened the first place of
+     * the list without it. So the first profile was in use all along, also when adding a second one was cut off before the switch to it.
+     * Every build that knew removals or unfinished sign-ins wrote the record with them. Where one of those exists without it,
+     * something was lost, and only a single profile leaves no doubt.
+     */
+    private fun unsaid(values: Map<String, *>, choices: ProfileChoices, damaged: Boolean): Int? = when {
+        choices.slots.size == 1 -> 0
+        damaged || choices.slots.isEmpty() || (earlier + REMOVED + SIGN_IN + "attempt").any { it in values } -> null
+        else -> 0
     }
 
     /** Whether the other records have their own type and name only profiles that are [known]. A missing record names none. */
