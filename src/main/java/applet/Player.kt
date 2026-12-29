@@ -434,7 +434,7 @@ internal fun one(label: String) = label.lowercase() in setOf("repeat one", "repe
             Tool(Symbol.Rewind, "Back 15 seconds", tint = Cream, enabled = ready) { deck.seek((track.position - 15).coerceAtLeast(0)) }
         } else {
             val mixed = on(track?.shuffleLabel.orEmpty())
-            Tool(Symbol.Shuffle, if (mixed) "Turn shuffle off" else "Shuffle", tint = if (mixed) Peach else Cream, enabled = can("shuffle")) { deck.send("shuffle") }
+            Tool(Symbol.Shuffle, if (ready && track.shuffleLabel.isEmpty()) "Shuffle, state unknown" else if (mixed) "Turn shuffle off" else "Shuffle", tint = if (mixed) Peach else Cream, enabled = can("shuffle")) { deck.send("shuffle") }
             Tool(Symbol.Previous, "Previous", tint = Cream, enabled = can("previous")) { deck.send("previous") }
         }
         Big(now, deck, skips)
@@ -444,7 +444,7 @@ internal fun one(label: String) = label.lowercase() in setOf("repeat one", "repe
         } else {
             Tool(Symbol.Next, "Next", tint = Cream, enabled = can("next")) { deck.next() }
             val label = track?.repeatLabel.orEmpty()
-            Tool(if (one(label)) Symbol.RepeatOne else Symbol.Repeat, if (one(label)) "Repeating this song" else if (on(label)) "Repeating all" else "Repeat",
+            Tool(if (one(label)) Symbol.RepeatOne else Symbol.Repeat, if (ready && label.isEmpty()) "Repeat, state unknown" else if (one(label)) "Repeating this song" else if (on(label)) "Repeating all" else "Repeat",
                 tint = if (on(label)) Peach else Cream, enabled = can("repeat")) { deck.send("repeat") }
         }
     }

@@ -1045,13 +1045,18 @@ function keyFor(path: string) {
 
 function activeItem(doc: Document) {
   const link = doc.querySelector<HTMLAnchorElement>('ytmusic-player a.ytp-title-link[href]');
-  for (const address of [link?.href, location.href]) {
-    if (!address) continue;
+  const song = (address?: string) => {
+    if (!address) return null;
     const url = new URL(address);
     const id = soleVideo(url.searchParams);
-    if (url.origin === origin && url.pathname === '/watch' && id && /^[A-Za-z0-9_-]{11}$/.test(id)) return id;
-  }
-  return null;
+    return url.origin === origin && url.pathname === '/watch' && id && videoId.test(id) ? id : null;
+  };
+  const named = song(link?.href);
+  const open = song(location.href);
+  // While an ad covers the player its title can be the ad's own, and the address keeps the song.
+  if (inAd(doc)) return open ?? named;
+  // Two names mean that the site is between two songs. Until they agree it plays neither for certain.
+  return named && open && named !== open ? null : named ?? open;
 }
 
 // At phone width the open player shows its own set of buttons, and those of the bar are hidden or have no size.
@@ -1118,15 +1123,57 @@ function asksToPlay(target: EventTarget | null) {
 }
 const playable = (aim: any) => !!(aim?.watchEndpoint || aim?.watchPlaylistEndpoint);
 
-function available(doc: Document) {
+const hostOf = (node: Element) => node.closest('ytmusic-player-bar') ?? node.closest('ytmusic-player-controls');
+/** Whether a finger could press [button] where it stands: it has a size, can be seen, is on the screen and has nothing over it. */
+function reachable(doc: Document, button: HTMLElement) {
+  const box = Array.from(button.getClientRects()).find(box => box.width !== 0 && box.height !== 0);
+  if (!box || button.closest('[hidden],[aria-hidden=true],[inert]') || getComputedStyle(button).visibility !== 'visible' ||
+      button.checkVisibility?.({checkOpacity: true, checkVisibilityCSS: true}) === false) return false;
+  // The applet itself lays the video over everything for the small picture.
+  if (staged.size || !doc.elementFromPoint) return true;
+  const hit = doc.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  if (!hit) return false;
+  // The icon in the button can take the touch, and so can the space around it. Another button there is not this one.
+  const taken = hit.closest('button');
+  return taken ? taken === button : !!hostOf(button)?.contains(hit) || button.contains(hit);
+}
+
+/**
+ * The buttons of the one set that is really there for the song [id]. While two sets can be pressed at once, or the set names another
+ * song, there are none: a press could land in the player from before.
+ */
+function available(doc: Document, id = activeItem(doc)) {
+  const found: [string, HTMLButtonElement][] = [];
+  for (const [name, selector] of Object.entries(selectors))
+    for (const button of doc.querySelectorAll<HTMLButtonElement>(selector)) if (reachable(doc, button)) found.push([name, button]);
   const buttons = new Map<string, HTMLButtonElement>();
-  for (const [name, selector] of Object.entries(selectors)) {
-    // One that stands on the page without a size cannot be seen, so it does not make the visible one ambiguous.
-    const visible = Array.from(doc.querySelectorAll<HTMLButtonElement>(selector)).filter(b =>
-      Array.from(b.getClientRects()).some(box => box.width !== 0 && box.height !== 0) && !b.disabled && exposed(b));
-    if (visible.length === 1) buttons.set(name, visible[0]);
+  // A disabled button counts here as well, because it shows that its set is on the screen.
+  const sets = new Set(found.filter(([name]) => name !== 'audio' && name !== 'video').map(([, button]) => hostOf(button)));
+  const host = sets.size === 1 ? [...sets][0] : null;
+  const named = Array.from(host?.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]') ?? []).filter(exposed);
+  const clear = sets.size < 2 && (!id || named.every(link => matchesWatch(link.href, id)));
+  for (const name of Object.keys(selectors)) {
+    if (!clear && name !== 'audio' && name !== 'video') continue;
+    const same = found.filter(([other]) => other === name);
+    if (same.length === 1 && !same[0][1].disabled && exposed(same[0][1])) buttons.set(name, same[0][1]);
+  }
+  // The buttons to jump belong to an episode. Beside those of a song only a link to a podcast proves one.
+  if ((buttons.has('rewind') || buttons.has('forward')) && found.some(([name]) => name === 'shuffle' || name === 'repeat') &&
+      !headerLinks(host ?? doc.body)?.some(link => /^\/podcast\/|[?&]list=MPSP/.test(link.path))) {
+    buttons.delete('rewind');
+    buttons.delete('forward');
   }
   return buttons;
+}
+
+/** What Shuffle or Repeat is set to, in the site's own words. Empty while it does not say, or says two things. */
+function modeOf(name: string, button?: HTMLElement) {
+  if (!button) return '';
+  const label = (button.getAttribute('aria-label') ?? '').trim();
+  const pressed = button.getAttribute('aria-pressed');
+  const said = /^(shuffle|repeat)\s*:?\s+(on|off|all|one)$/i.exec(label);
+  if (said) return said[1].toLowerCase() !== name || pressed === 'true' && /off/i.test(said[2]) || pressed === 'false' && !/off/i.test(said[2]) ? '' : label;
+  return label.toLowerCase() === name && (pressed === 'true' || pressed === 'false') ? `${name} ${pressed === 'true' ? 'on' : 'off'}` : '';
 }
 
 function playerTabs(doc: Document) {
@@ -1832,7 +1879,7 @@ startAgent(definePageModule({
           const button = available(doc).get(args.action);
           if (!button) return false;
           if (args.action === 'shuffle' || args.action === 'repeat') {
-            if (!args.label || button.getAttribute('aria-label') !== args.label) return false;
+            if (!args.label || modeOf(args.action, button) !== args.label) return false;
           } else if (button.getAttribute('aria-pressed') === 'true') return false;
           if (args.action === 'next' || args.action === 'previous') {
             if (doc.hidden || !begin(doc, media, args, true)) return false;
@@ -1956,8 +2003,15 @@ startAgent(definePageModule({
         return;
       }
       skipTarget = undefined;
-      const bar = doc.querySelector('ytmusic-player-bar');
-      const buttons = available(doc);
+      const buttons = available(doc, id);
+      const bars = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-player-bar'));
+      const host = Array.from(buttons.values(), hostOf).find(set => set);
+      // The words belong to the same set as the buttons. Of several bars only the one on the screen can speak for this song.
+      const seen = bars.filter(exposed);
+      const bar = bars.length < 2 ? doc.querySelector('ytmusic-player-bar') : bars.find(one => one === host) ?? (seen.length === 1 ? seen[0] : null);
+      const modes = {shuffle: modeOf('shuffle', buttons.get('shuffle')), repeat: modeOf('repeat', buttons.get('repeat'))};
+      // Without a state nobody can tell what a press would do, so the app shows the button as unknown.
+      const controls = Array.from(buttons.keys()).filter(name => name !== 'shuffle' && name !== 'repeat' || modes[name]);
       const mode = ['audio', 'video'].find(name => buttons.get(name)?.getAttribute('aria-pressed') === 'true') ?? '';
       const cover = bar?.querySelector<HTMLImageElement>('img.image, .image img, yt-img-shadow img');
       const image = cover?.currentSrc || cover?.src || '';
@@ -1967,12 +2021,11 @@ startAgent(definePageModule({
       }
       lastCover = image;
       const asked = stillThere(doc);
-      const info = { proof, ...(restAt === id && {rests: true}), ...(press?.heard === id && {heard: press.token}), ...(lost && {lost}), controls: Array.from(buttons.keys()), mode, ...(asked && {still: tokenFor(asked)}),
+      const info = { proof, ...(restAt === id && {rests: true}), ...(press?.heard === id && {heard: press.token}), ...(lost && {lost}), controls, mode, ...(asked && {still: tokenFor(asked)}),
         videoMenu: videoMenu(doc, media)?.token, songMenu: songMenu(doc)?.token,
         rating: playerRating(doc, id),
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
-        repeat: buttons.get('repeat')?.getAttribute('aria-label') ?? '',
-        shuffle: buttons.get('shuffle')?.getAttribute('aria-label') ?? '',
+        ...modes,
         tabs: Array.from(playerTabs(doc).keys()), volume: Math.round(media.volume * 100), muted: media.muted,
         links: bar ? headerLinks(bar) : undefined, speed: media.playbackRate,
         videoWidth: media instanceof HTMLVideoElement ? media.videoWidth : 0,
@@ -2018,6 +2071,11 @@ startAgent(definePageModule({
       if (press?.id) hold();
       state();
       schedule();
+    }, true);
+    // The player opens, closes and turns with styles alone, and then another set of buttons is the one on the screen.
+    window.addEventListener?.('resize', () => schedule());
+    for (const event of ['transitionend','animationend']) doc.addEventListener(event, e => {
+      if ((e.target as Element | null)?.closest?.('ytmusic-player-bar,ytmusic-player-page,ytmusic-player-controls')) schedule();
     }, true);
     let timer = 0;
     let last = '';
