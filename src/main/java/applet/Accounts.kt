@@ -26,7 +26,7 @@ import androidx.compose.ui.zIndex
 internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
 
 /** Stands in for the whole app until an account is chosen. Nothing was opened or changed before it. */
-@Composable internal fun HoldPage(hold: Hold, accounts: List<Account>, removed: List<String>, open: (Account) -> Unit, add: () -> Unit, finish: (String) -> Unit, retry: () -> Unit, info: () -> Unit) =
+@Composable internal fun HoldPage(hold: Hold, accounts: List<Account>, open: (Account) -> Unit, add: () -> Unit, retry: () -> Unit, info: () -> Unit) =
     Column(Modifier.fillMaxSize().background(paper).statusBarsPadding()) {
         if (hold == Hold.CHOOSE) LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             item("top") {
@@ -34,7 +34,6 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
             }
             items(accounts, { it.handle }) { account -> AccountRow(account, account.state, { }) { open(account) } }
             item("add") { SheetRow("Add another account", Symbol.Plus, press = add) }
-            removedRows(removed, finish)
         }
         else Blank(if (hold == Hold.UNREADABLE) "Your accounts can’t be read" else "Your accounts could not be saved",
             if (hold == Hold.UNREADABLE) "The list of accounts on this phone is damaged. Nothing was opened, changed or erased. Clearing this app’s storage in Android’s settings starts over and signs out every account here."
@@ -43,13 +42,6 @@ internal enum class Hold { CHOOSE, UNREADABLE, UNSAVED }
             Action("Android settings", action = info)
         }
     }
-
-/** Removed accounts that may still have data here. They have no number and can't be opened. The one thing left is to finish. */
-private fun LazyListScope.removedRows(removed: List<String>, finish: (String) -> Unit) {
-    if (removed.isEmpty()) return
-    item("gone") { Eyebrow("Removed", Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp)) }
-    items(removed, { "gone-$it" }) { handle -> SheetRow("Removed account", Symbol.Trash, detail = "Its sign-in may still be on this phone", value = "Finish removing", press = { finish(handle) }) }
-}
 
 @Composable private fun AccountRow(account: Account, detail: String, end: @Composable () -> Unit, press: () -> Unit) = Column {
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = press).heightIn(min = 60.dp).padding(start = Gutter, end = 8.dp),
@@ -67,7 +59,7 @@ private fun LazyListScope.removedRows(removed: List<String>, finish: (String) ->
 }
 
 /** The quick switcher behind the picture in every top bar. */
-@Composable internal fun SwitcherSheet(accounts: List<Account>, signedIn: Boolean, removed: Int, pick: (Account) -> Unit, add: () -> Unit, manage: () -> Unit, channels: () -> Unit, settings: () -> Unit) {
+@Composable internal fun SwitcherSheet(accounts: List<Account>, signedIn: Boolean, pick: (Account) -> Unit, add: () -> Unit, manage: () -> Unit, channels: () -> Unit, settings: () -> Unit) {
     SheetTitle("Accounts")
     accounts.forEach { account ->
         AccountRow(account, account.state, { if (account.current) Box(Modifier.size(44.dp), Alignment.Center) { Mark(Symbol.Check, accent, 20) } }) { pick(account) }
@@ -75,13 +67,12 @@ private fun LazyListScope.removedRows(removed: List<String>, finish: (String) ->
     SheetRow("Add another account", Symbol.Plus, press = add)
     if (signedIn) SheetRow("Switch channel", Symbol.Switch, value = "Opens page", press = channels)
     SheetRow("Manage accounts", Symbol.People, press = manage)
-    if (removed > 0) SheetNote(if (removed == 1) "A removed account may still have data on this phone. Finish it in Manage accounts." else "$removed removed accounts may still have data on this phone. Finish them in Manage accounts.")
     SheetRow("Settings", Symbol.Settings, press = settings)
     SheetNote("Each account keeps its own sign-in and settings inside the YouTube Music applet.")
 }
 
 /** Everything about the accounts on this phone, in the order the switcher lists them. */
-@Composable internal fun AccountsPage(accounts: List<Account>, removed: List<String>, finish: (String) -> Unit, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, reorder: (Account, Int) -> Unit) {
+@Composable internal fun AccountsPage(accounts: List<Account>, back: () -> Unit, options: (Account) -> Unit, add: () -> Unit, reorder: (Account, Int) -> Unit) {
     val list = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     // The order under the finger, saved when the finger lifts.
@@ -137,17 +128,18 @@ private fun LazyListScope.removedRows(removed: List<String>, finish: (String) ->
                 }
             }
             item("add") { SheetRow("Add another account", Symbol.Plus, press = add) }
-            removedRows(removed, finish)
             item("foot") { SheetNote("Each account keeps its own Google sign-in. Removing one here never changes the account itself.") }
         }
     }
 }
 
-@Composable internal fun AccountSheet(account: Account, use: () -> Unit, google: () -> Unit, remove: () -> Unit) {
+@Composable internal fun AccountSheet(account: Account, proven: Boolean, use: () -> Unit, google: () -> Unit, remove: () -> Unit) {
     SheetTitle(account.name, account.state)
     if (!account.current) SheetRow(if (account.waiting) "Continue signing in" else "Use this account", Symbol.Switch, press = use)
     else if (account.waiting) SheetRow("Finish sign-in", Symbol.Person, value = "Opens page", press = google)
     else SheetRow("Google account and channels", Symbol.Site, value = "Opens page", press = google)
-    if (account.current) SheetRow("Remove from this phone", Symbol.Trash, danger = true, press = remove)
+    // Only the account that is signed in right now can be asked about.
+    if (account.current && proven) SheetRow("Remove from this phone", Symbol.Trash, danger = true, press = remove)
+    else if (account.current) SheetNote("This account can be removed here once it is signed in and checked.")
     else SheetNote("Switch to this account to remove it from this phone.")
 }

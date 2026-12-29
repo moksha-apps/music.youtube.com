@@ -59,9 +59,8 @@ class MainActivity : ComponentActivity() {
     internal var pending by mutableStateOf(setOf<String>())
     private var attempt by mutableStateOf<SignIn?>(null)
     private var changingProfile by mutableStateOf(false)
-    /** Removed profiles that may still have data here. They are in no other list, and only [finishRemoval] touches them. */
-    internal var removed by mutableStateOf(setOf<String>())
-        private set
+    /** Profiles removed earlier. They only stay on record here, so that none of them returns. Nothing shows, opens or erases them. */
+    private var removed = setOf<String>()
     /** Why no browser was opened. Null in ordinary use. */
     internal var hold by mutableStateOf<Hold?>(null)
         private set
@@ -595,27 +594,28 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Whether a removal may still go on that was asked about just now. The answer counts only for the account that was proven when the
-     * question opened, in the same browser profile, while the app is in front.
+     * question opened, in the same browser profile, while the app is in front. Without a proven account the answer is always no.
      */
     internal fun asker(): suspend () -> Boolean {
         val who = owner
         val at = current
         fun same() = foreground && !visiting && !changingProfile && owner == who && current == at
         return {
-            same() && (who == null || try { client?.accountScope("main") == who } catch (_: ClientFailure) { false }) && same()
+            same() && who != null && try { client?.accountScope("main") == who } catch (_: ClientFailure) { false } && same()
         }
     }
 
     /** Removes the account in use, once [asked] says that the question still holds. */
     internal fun remove(handle: String, asked: suspend () -> Boolean) {
         scope.launch {
-            if (asked() && handle == current) forgetCurrent()
+            if (asked() && handle == current) forgetCurrent(asked = true)
             else stage?.messages?.show("The account changed, so nothing was removed.", plain = true)
         }
     }
 
-    /** Takes the browser profile in use out of every list and goes on with [next]. Without one, the person chooses among those left. */
-    private fun forgetCurrent(next: String? = null) {
+    /** Takes the browser profile in use out of every list and goes on with [next]. Without one, the person chooses among those left.
+     * [asked] says that a person removed an account and is told how it ended. */
+    private fun forgetCurrent(next: String? = null, asked: Boolean = false) {
         val handle = current
         val remaining = slots - handle
         request?.cancel()
@@ -656,35 +656,15 @@ class MainActivity : ComponentActivity() {
             carried = null
             client?.close()
             client = null
-            // This is the process that was asked, so it may erase now. If Android still holds the data, only a new question goes on.
-            if (erase(handle)) prefs.edit().putStringSet(Records.REMOVED, removed).apply()
+            // This is the process that was asked, so it may erase now. Nothing tries again later.
+            val done = erase(handle) && withContext(Dispatchers.IO) { prefs.edit().putStringSet(Records.REMOVED, removed).commit() }
+            if (asked) Kept.erased = done
             recreate()
         }
     }
 
     private suspend fun erase(handle: String) = withContext(Dispatchers.IO) {
         runCatching { Session.removeProfile(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, handle) }.getOrDefault(false)
-    }
-
-    private var erasing = false
-    /** Erases what an earlier removal left behind. Only the answer to a new question comes here. */
-    internal fun finishRemoval(handle: String, asked: suspend () -> Boolean) {
-        if (erasing || handle !in removed || handle in slots) return
-        erasing = true
-        scope.launch {
-            try {
-                if (!asked()) { stage?.messages?.show("The account changed, so nothing was erased.", plain = true); return@launch }
-                if (!erase(handle)) { stage?.messages?.show("Android still holds that data. Close the app fully, open it again and finish there.", plain = true); return@launch }
-                removed = removed - handle
-                prefs.edit().putStringSet(Records.REMOVED, removed).apply {
-                    prefs.all.keys.filter { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") || it in Ledger.names(handle) }.forEach(::remove)
-                }.apply()
-                ledger.forget(handle)
-                Kept.forget(handle)
-                carried = null
-                stage?.messages?.show("The removed account’s data is erased.", plain = true)
-            } finally { erasing = false }
-        }
     }
 
     private fun confirmSwitch(proceed: () -> Unit) {

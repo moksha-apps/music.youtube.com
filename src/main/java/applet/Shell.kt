@@ -38,24 +38,27 @@ private fun tabOf(path: String) = when {
     else -> null
 }
 
+private fun MainActivity.appInfo() =
+    system(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
+
 @Composable internal fun MainActivity.Dashboard() {
     val scope = rememberCoroutineScope()
     val stage = remember { Stage(scope) }
     DisposableEffect(stage) { this@Dashboard.stage = stage; onDispose { if (this@Dashboard.stage === stage) this@Dashboard.stage = null } }
+    LaunchedEffect(stage) {
+        val erased = Kept.erased ?: return@LaunchedEffect
+        Kept.erased = null
+        if (erased) stage.messages.show("The account is removed from this phone.", plain = true)
+        else stage.messages.show("The account left the list, but its data may still be on this phone. Clearing the app’s storage erases it, with every account here.",
+            "Android settings", plain = true) { appInfo() }
+    }
     hold?.let { why ->
         Box(Modifier.fillMaxSize()) {
-            HoldPage(why, accountList(), removed.sorted(), { pick(it.handle) }, { pick(null) }, { askFinish(stage, it) }, { recreate() }) {
-                system(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
-            }
+            HoldPage(why, accountList(), { pick(it.handle) }, { pick(null) }, { recreate() }) { appInfo() }
             MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
         key(stage.cut) { Confirm(stage.question) { stage.question = null } }
         return
-    }
-    LaunchedEffect(Unit) {
-        if (removed.isEmpty() || Kept.told) return@LaunchedEffect
-        Kept.told = true
-        stage.messages.show("A removed account may still have data here.", "Review", plain = true) { stage.pages.add(Local.Accounts) }
     }
     val session = client
     val desk = remember(session) { session?.let { Desk(this, stage, it, scope) } }
@@ -66,7 +69,7 @@ private fun tabOf(path: String) = when {
     CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs) {
         Crossfade(fresh || desk == null, Modifier.fillMaxSize(), Motion.page(), "welcome") { welcome ->
             if (welcome) Box(Modifier.fillMaxSize()) {
-                Welcome(status, mounted && !openingSite && !loading, slots.size > 1 || removed.isNotEmpty(), ::visit,
+                Welcome(status, mounted && !openingSite && !loading, slots.size > 1, ::visit,
                     if (signedOut) ({ tour() }) else null, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
                 Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                     if (desk != null) LocalPages(desk)
@@ -81,15 +84,8 @@ private fun tabOf(path: String) = when {
 
 private object Idle : Host
 
-@Composable private fun MainActivity.Accounts(stage: Stage, back: () -> Unit) = AccountsPage(accountList(), removed.sorted(), { askFinish(stage, it) }, back,
+@Composable private fun MainActivity.Accounts(stage: Stage, back: () -> Unit) = AccountsPage(accountList(), back,
     { stage.sheet = Local.AccountMenu(it.handle) }, { switchAccount(null) }) { account, to -> reorder(account.handle, to) }
-
-/** Asks again before anything of a removed account is erased. */
-private fun MainActivity.askFinish(stage: Stage, handle: String) {
-    val asked = asker()
-    stage.question = Question("Finish removing this account?", "It was removed before, but its sign-in and site data may still be on this phone. They are erased now. The Google account and its playlists stay on YouTube.",
-        "Erase", danger = true) { finishRemoval(handle, asked) }
-}
 
 /** True while something of an account may be on screen: its proof is live, or the guest looks around and there is none. */
 private val MainActivity.open get() = owner != null || touring && lastOwner == null
@@ -351,14 +347,13 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         if (sheet.private && !open || !playerShown && sheet.player) return@Sheet
         val work = last
         when (sheet) {
-            Local.Switcher -> SwitcherSheet(accountList(), owner != null, removed.size, { stage.sheet = null; if (!it.current) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
+            Local.Switcher -> SwitcherSheet(accountList(), owner != null, { stage.sheet = null; if (!it.current) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
                 { stage.sheet = null; if (desk == null) stage.pages.add(Local.Accounts) else desk.local(Local.Accounts) }, { stage.close(); visit() }) { desk?.local(Local.Settings) }
             is Local.AccountMenu -> accountList().firstOrNull { it.handle == sheet.handle }?.let { account ->
-                AccountSheet(account, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }) {
+                AccountSheet(account, owner != null, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }) {
                     stage.sheet = null
                     val asked = asker()
-                    stage.question = Question("Remove ${account.name}?", "It leaves this app now, with its sign-in and site data. If Android still holds the data, Manage accounts lists it under Removed until you finish it there." +
-                        " The Google account and its playlists stay on YouTube.", "Remove", danger = true) { remove(account.handle, asked) }
+                    stage.question = Question("Remove ${account.name}?", "It leaves this app now, with its sign-in and site data. The Google account and its playlists stay on YouTube.", "Remove", danger = true) { remove(account.handle, asked) }
                 }
             }
             is Local.Share -> {
