@@ -85,10 +85,11 @@ internal fun kindOf(path: String, header: Entry? = null): String {
         AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open -> Box(Modifier.departing(open != searching || moving)) {
             if (open) {
                 val focus = remember { FocusRequester() }
-                FocusOnce(focus, remember { Stay() }, searching && !moving)
+                val visit = remember { Stay() }
+                FocusOnce(focus, visit, searching && !moving)
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = Gutter), verticalAlignment = Alignment.CenterVertically) {
                     Tool(Symbol.Back, "Close search") { searching = false; term = "" }
-                    Field(term, { term = it }, if (podcast) "Search these episodes" else "Search these songs", Modifier.weight(1f), Symbol.Search, focus = focus) {
+                    Field(term, { term = it }, if (podcast) "Search these episodes" else "Search these songs", Modifier.weight(1f), Symbol.Search, focus = focus, visit = visit) {
                         if (term.isNotEmpty()) Tool(Symbol.Close, "Clear", tint = muted) { term = "" }
                     }
                 }

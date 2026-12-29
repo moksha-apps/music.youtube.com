@@ -105,7 +105,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = Gutter, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Tool(Symbol.Back, "Back", press = close)
-            Field(typed, { if (shown) memory.phrase = it }, HINT, Modifier.weight(1f), Symbol.Search, limit = 180, focus = focus,
+            Field(typed, { if (shown) memory.phrase = it }, HINT, Modifier.weight(1f), Symbol.Search, limit = 180, focus = focus, visit = visit,
                 done = { if (query.isNotEmpty()) search(query) }) {
                 if (typed.isNotEmpty()) Tool(Symbol.Close, "Clear", tint = muted) { memory.phrase = "" }
             }

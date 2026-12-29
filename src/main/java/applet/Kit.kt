@@ -279,22 +279,22 @@ internal fun Modifier.still() = pointerInput(Unit) { awaitPointerEventScope { wh
 /** True on a page that slides away without its rows. Its shapes stand in for them at once, without a fade or a pulse. */
 internal val LocalShapes = compositionLocalOf { false }
 
-/** One visit to a page or a search field. */
+/** One visit to a page or a search field. [asked] is true once its field had the focus, whoever gave it, or was asked to take it. */
 internal class Stay { var asked = false }
 
 /** True while the page stands still and nothing lies over it. */
 internal val LocalFront = compositionLocalOf { true }
 
 /**
- * Opens the keyboard for a field once in a [visit]: when the page is in front for the first time. If the person or Android takes the
- * focus away, also before it arrived, only a tap on the field brings it back.
+ * Opens the keyboard for a field once in a [visit]: when the page is in front for the first time. The [Field] knows the same visit, so
+ * one that was already used is left alone. If the person or Android takes the focus away, only a tap on the field brings it back.
  */
 @Composable internal fun FocusOnce(focus: androidx.compose.ui.focus.FocusRequester, visit: Stay, ready: Boolean) {
     val front = ready && LocalFront.current && androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(front) {
         if (!front || visit.asked) return@LaunchedEffect
         visit.asked = true
-        androidx.compose.runtime.withFrameNanos { }
+        // In the same step as the look at what happened so far, so nothing the person does can fall in between.
         runCatching { focus.requestFocus() }
     }
 }
@@ -373,7 +373,7 @@ fun CheckBox(on: Boolean) {
 /** A text field on warm card with a hairline that turns wine while it has focus. */
 @Composable
 internal fun Field(value: String, change: (String) -> Unit, hint: String, modifier: Modifier = Modifier, icon: Symbol? = null,
-          lines: Int = 1, limit: Int = 200, fill: Color = card, focus: androidx.compose.ui.focus.FocusRequester? = null, done: (() -> Unit)? = null,
+          lines: Int = 1, limit: Int = 200, fill: Color = card, focus: androidx.compose.ui.focus.FocusRequester? = null, visit: Stay? = null, done: (() -> Unit)? = null,
           trailing: @Composable RowScope.() -> Unit = {}) {
     var focused by remember { mutableStateOf(false) }
     val rim by animateColorAsState(if (focused) alarm else edge, Motion.quick(), label = "field")
@@ -383,7 +383,7 @@ internal fun Field(value: String, change: (String) -> Unit, hint: String, modifi
         Box(Modifier.weight(1f).padding(vertical = 11.dp), Alignment.CenterStart) {
             if (value.isEmpty()) Label(hint, color = muted, lines = 1)
             androidx.compose.foundation.text.BasicTextField(value, { change(it.take(limit)) },
-                Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused; if (focused) visit?.asked = true }
                     .then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = hint },
                 singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 8,
                 textStyle = TextStyle(color = ink, fontFamily = Display, fontSize = 15.sp, lineHeight = 21.sp),
