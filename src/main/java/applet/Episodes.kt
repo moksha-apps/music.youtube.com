@@ -101,7 +101,7 @@ private operator fun List<String>.component6() = get(5)
             if (header != null) { Tool(Symbol.Share, "Share this episode") { host.share(header) }; Tool(Symbol.More, "Options for this episode") { host.menu(entry!!) } }
         }
         if (entry == null && trouble.isNotEmpty()) { Trouble(trouble, "This episode"); return@Column }
-        LazyColumn(Modifier.weight(1f), list) {
+        Rows(Modifier.weight(1f), list) {
             item("header") {
                 Column(Modifier.padding(start = Gutter, end = Gutter, top = 14.dp, bottom = 12.dp)) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), Arrangement.spacedBy(14.dp)) {

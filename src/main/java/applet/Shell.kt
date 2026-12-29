@@ -30,13 +30,17 @@ import kotlinx.coroutines.flow.first
     var last by mutableStateOf<Page?>(null)
     /** The proof [last] was read under. */
     var proofs = 0
-    var spot = 0 to 0
+    val rows = Keys()
+    var spot = ListSpot()
+    /** True once a finger or a jump to the top moved the list. From then on the place that was kept no longer matters. */
+    var touched = false
+    val moved get() = touched || list.isScrollInProgress
     /** The shelves in the order they were shown, for each part of the page. */
     val orders = HashMap<Int, List<String>>()
 
     /** Out of sight. A mood on Home has no address, so Back finds the plain page. Its place and order would not fit there. */
     fun left() {
-        if (place.path == "/" && last?.filters?.any { it.selected } == true) { orders.clear(); spot = 0 to 0; list.requestScrollToItem(0) }
+        if (place.path == "/" && last?.filters?.any { it.selected } == true) { orders.clear(); spot = ListSpot(); list.requestScrollToItem(0) }
         last = null
     }
 }
@@ -233,16 +237,19 @@ private val Unanswered = setOf("slow", "failed")
     SideEffect { screen.last = page; screen.proofs = desk.stage.proofs }
     // Coming back finds the page where it was left, once its rows are there again.
     LaunchedEffect(screen, page != null) {
+        if (page == null) { screen.touched = false; return@LaunchedEffect }
         val (row, down) = screen.spot
-        if (page != null && row > screen.list.firstVisibleItemIndex) {
-            // The site fills a page in pieces. A finger that scrolls meanwhile decides for itself.
-            val there = withTimeoutOrNull(2_500) { snapshotFlow { screen.list.isScrollInProgress to (screen.list.layoutInfo.totalItemsCount > row) }.first { it.first || it.second } }
-            if (there?.first != true) screen.list.scrollToItem(row, down)
+        if (row != null && !screen.moved) {
+            // The list still tells its place from before the page was left, so it can't say that nothing has to be done.
+            // The site fills a page in pieces, and a row can come back at another place. If it does not come, or a finger was faster, the
+            // list stays as it is.
+            val at = withTimeoutOrNull(2_500) { snapshotFlow { if (screen.moved) -1 else screen.rows.find(row) }.first { it != null } }
+            if (at != null && at >= 0 && !screen.moved) screen.list.scrollToItem(at, down)
         }
-        if (page != null) snapshotFlow { screen.list.firstVisibleItemIndex to screen.list.firstVisibleItemScrollOffset }.collect { screen.spot = it }
+        snapshotFlow { screen.list.spot() }.collect { if (it != null) screen.spot = it }
     }
     if (page != null) LaunchedEffect(screen) { screen.ahead.fill() }
-    LaunchedEffect(top) { if (top > 0) { if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
+    LaunchedEffect(top) { if (top > 0) { screen.touched = true; if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
     val waiting = loading || checking || proven
     val reason = when {
         pageFailed -> "slow"
@@ -267,12 +274,12 @@ private val Unanswered = setOf("slow", "failed")
         Column(Modifier.fillMaxSize().graphicsLayer {
             val part = desk.stage.pull(Grip.PAGE, shown.place.serial)
             translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
-        }.departing(!current).handled { if (current) browser?.held = it }.background(paper)) {
+        }.departing(!current).handled { if (current) { browser?.held = it; if (it) screen.touched = true } }.background(paper)) {
             if (!clear) return@Column
             if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
             if (current && trouble == "account") Unproven(desk)
             else Pull({ if (current && proven) { screen.orders.clear(); reload() } }, Modifier.weight(1f)) {
-                kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, if (current) page else shown.last?.takeIf { shown.proofs == proofs }, if (current) trouble else "", current && browser?.ended == true) }
+                CompositionLocalProvider(LocalKeys provides shown.rows) { kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, if (current) page else shown.last?.takeIf { shown.proofs == proofs }, if (current) trouble else "", current && browser?.ended == true) } }
             }
         }
     } }

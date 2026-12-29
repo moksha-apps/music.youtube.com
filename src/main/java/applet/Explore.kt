@@ -35,7 +35,7 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
     Column(Modifier.fillMaxSize()) {
         TopBar("Explore", face)
         Pull({ host.retry() }, Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = 14.dp)) {
+            Rows(Modifier.fillMaxSize(), list, PaddingValues(top = 14.dp)) {
                 item("doors") {
                     Pairs(doors, Modifier.padding(bottom = 6.dp)) { (name, path, symbol), space ->
                         Row(space.give { host.open(path, Entry(path, name, path = path)) }.heightIn(min = 56.dp).background(card).border(1.dp, edge, Square)
@@ -102,7 +102,7 @@ private fun releases(page: Page): Map<String, List<Entry>>? {
             if (!ready) Loading { Row(Modifier.padding(Gutter), Arrangement.spacedBy(8.dp)) { repeat(3) { BoneShape(92.dp, 36.dp) } }; CoverBones(); SongBones(6) }
             else if (page == null) Trouble(trouble, title)
             else Pull({ host.retry() }) {
-                LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = 8.dp)) {
+                Rows(Modifier.fillMaxSize(), list, PaddingValues(top = 8.dp)) {
                     if (page.choosers.isNotEmpty()) item("choosers") {
                         ChipRow { items(page.choosers, { it.token }) { Chip(it.title, false, icon = if (path == "/charts") Symbol.Globe else null, after = Symbol.Down) { host.choose(it) } } }
                     }
@@ -127,7 +127,7 @@ private fun releases(page: Page): Map<String, List<Entry>>? {
                         val rest = page.shelves.firstOrNull { shelf -> shelf.more.isNotEmpty() && shelf.more != path && shelf.entries.any { it.type == kind } }
                         if (rest != null) item("rest") { TextLink("More from ${rest.title}", Modifier.padding(start = Gutter - 8.dp)) { host.more(rest) } }
                         foot(page, ended)
-                        return@LazyColumn
+                        return@Rows
                     }
                     if (picks.size > 1) item("picks") {
                         ChipRow(chosen = if (only.isEmpty()) 0 else picks.indexOf(only) + 1) {
@@ -165,7 +165,7 @@ private fun releases(page: Page): Map<String, List<Entry>>? {
                 Bone(.4f, Modifier.padding(Gutter), 12)
                 Pairs(List(12) { it }, gap = 8) { _, space -> BoneShape(0.dp, 0.dp, space.heightIn(min = 54.dp)) }
             } else if (page == null) Trouble(trouble, "Moods and genres")
-            else LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 24.dp)) {
+            else Rows(Modifier.fillMaxSize(), list, PaddingValues(bottom = 24.dp)) {
                 page.shelves.forEachIndexed { index, shelf ->
                     if (shelf.title.isNotEmpty()) item("$index") { Eyebrow(shelf.title, Modifier.padding(start = Gutter, top = 20.dp, bottom = 10.dp)) }
                     items(shelf.entries.chunked(2), { it.first().id }) { pair ->

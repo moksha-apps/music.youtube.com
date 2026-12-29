@@ -41,7 +41,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
         Resting("", Modifier.padding(start = Gutter, end = Gutter, top = 12.dp, bottom = 8.dp), type) {
             if (!host.guest) Tool(Symbol.Microphone, "Search by voice", tint = muted) { host.voice() }
         }
-        LazyColumn(Modifier.weight(1f), list, PaddingValues(top = 8.dp, bottom = 24.dp)) {
+        Rows(Modifier.weight(1f), list, PaddingValues(top = 8.dp, bottom = 24.dp)) {
             if (shown && memory.voiceNotice.isNotEmpty()) item("voice") {
                 Note(memory.voiceNotice, Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { TextLink("Type instead", action = type) }
             }
@@ -175,7 +175,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
             } else if (page == null) Trouble(trouble, "Search")
             else if (page.rows.isEmpty()) Nothing(page, "Nothing for “$phrase”", "Check the spelling, or try fewer words.", Art.Bottle, Modifier.fillMaxHeight()) {
                 Action("Change search", tone = Tone.MAIN, action = edit)
-            } else LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 24.dp)) {
+            } else Rows(Modifier.fillMaxSize(), list, PaddingValues(bottom = 24.dp)) {
                 if (page.filters.isNotEmpty()) item("kinds") {
                     val chosen = page.filters.firstOrNull { it.selected }
                     val all = page.filters.none { it.title.equals("All", true) }

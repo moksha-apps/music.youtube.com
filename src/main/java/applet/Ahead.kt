@@ -2,8 +2,10 @@
 package applet
 
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -55,4 +57,35 @@ internal class Ahead(private val plain: LazyListPrefetchStrategy = LazyListPrefe
         const val PAUSE = 50L
         const val MOST = 8
     }
+}
+
+/** The row at the top of a list, by its key, and how far it was scrolled past the edge. */
+internal data class ListSpot(val row: Any? = null, val down: Int = 0)
+
+internal fun LazyListState.spot() = layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleItemIndex }?.let { ListSpot(it.key, firstVisibleItemScrollOffset) }
+
+/** Knows where each row of a page's list is, also the rows that are not on the screen. A list itself tells only the visible ones. */
+@Stable internal class Keys {
+    var rows by mutableStateOf<(LazyListScope.() -> Unit)?>(null)
+    fun find(row: Any): Int? = rows?.let { Order().apply(it).keys.indexOf(row) }?.takeIf { it >= 0 }
+
+    private class Order : LazyListScope {
+        val keys = ArrayList<Any?>()
+        override fun item(key: Any?, contentType: Any?, content: @Composable LazyItemScope.() -> Unit) { keys += key }
+        override fun items(count: Int, key: ((index: Int) -> Any)?, contentType: (index: Int) -> Any?, itemContent: @Composable LazyItemScope.(index: Int) -> Unit) {
+            repeat(count) { keys += key?.invoke(it) }
+        }
+        override fun stickyHeader(key: Any?, contentType: Any?, content: @Composable LazyItemScope.(Int) -> Unit) { keys += key }
+    }
+}
+
+internal val LocalKeys = staticCompositionLocalOf<Keys?> { null }
+
+/** The list of a page. Back finds the row it was left at through [LocalKeys]. */
+@Composable internal fun Rows(modifier: Modifier, list: LazyListState, padding: PaddingValues = PaddingValues(), content: LazyListScope.() -> Unit) {
+    val keys = LocalKeys.current
+    val shown by rememberUpdatedState(content)
+    SideEffect { keys?.rows = content }
+    DisposableEffect(keys) { onDispose { if (keys?.rows === shown) keys.rows = null } }
+    LazyColumn(modifier, list, padding, content = content)
 }

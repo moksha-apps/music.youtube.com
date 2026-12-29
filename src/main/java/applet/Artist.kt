@@ -36,7 +36,7 @@ private fun Page.byArtist(artist: String): List<Shelf> {
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) Loading { SongBones(8) }
             else if (page == null) Trouble(trouble, "This page")
-            else LazyColumn(Modifier.fillMaxSize(), list) {
+            else Rows(Modifier.fillMaxSize(), list) {
                 val ways = page.header?.actions.orEmpty()
                 val shuffle = ways.firstOrNull { it.title.contains("shuffle", true) }?.path
                 val first = page.rows.firstOrNull { it.playable != null }
@@ -67,7 +67,7 @@ private fun Page.byArtist(artist: String): List<Shelf> {
         return
     }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), list) {
+        Rows(Modifier.fillMaxSize(), list) {
             item("header") {
                 Box(Modifier.fillMaxWidth().height(290.dp).clipToBounds()) {
                     // The picture trails the page a little and stretches no layout.
@@ -142,7 +142,7 @@ private fun Page.byArtist(artist: String): List<Shelf> {
             Tool(Symbol.Share, "Share ${header.title}") { host.share(header) }
             Tool(Symbol.More, "Options for ${header.title}") { host.pageMenu(header) }
         }
-        LazyColumn(Modifier.weight(1f), list) {
+        Rows(Modifier.weight(1f), list) {
             item("header") {
                 Row(Modifier.fillMaxWidth().padding(Gutter), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                     Face(header.image, 84)

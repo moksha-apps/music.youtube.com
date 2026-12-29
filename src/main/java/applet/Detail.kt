@@ -105,7 +105,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
             }
         } }
         if (page == null && trouble.isNotEmpty() && hint == null) { Trouble(trouble, "This page"); return@Column }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), list) {
+        Rows(Modifier.weight(1f).fillMaxWidth(), list) {
             item("header") { if (!searching) DetailHeader(header, kind, page?.header, tracks) }
             when {
                 page == null && trouble.isNotEmpty() -> item("trouble") { Trouble(trouble, "This page") }

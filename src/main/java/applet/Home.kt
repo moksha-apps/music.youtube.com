@@ -88,7 +88,7 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
             else if (page == null) Trouble(trouble, "Home")
             else Pull({ host.retry() }) {
                 Endless(list, page)
-                LazyColumn(Modifier.fillMaxSize(), list) {
+                Rows(Modifier.fillMaxSize(), list) {
                     if (page.rows.isEmpty()) item("empty") { Nothing(page, "Nothing here yet", "The site has nothing for Home right now.") }
                     if (page.filters.isNotEmpty()) item("moods") {
                         LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp), chips, PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

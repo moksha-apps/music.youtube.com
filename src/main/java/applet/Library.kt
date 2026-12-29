@@ -88,7 +88,7 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
             if (!ready) Loading { SongBones(9, 54.dp) }
             else if (page == null) Trouble(trouble, "Your library")
             else Pull({ host.retry() }) {
-                LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = if (tiles) 14.dp else 0.dp)) {
+                Rows(Modifier.fillMaxSize(), list, PaddingValues(top = if (tiles) 14.dp else 0.dp)) {
                     if (podcasts) items(episodeLists, { "list:${it.first}" }) { (id, name) ->
                         val found = lists[id]?.first()
                         PlaceRow(found ?: Entry("list:$id", name, "Auto playlist", path = "/playlist?list=$id"), menu = false,
@@ -176,7 +176,7 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
             if (!ready) Loading { Bone(.24f, Modifier.padding(Gutter), 12); SongBones(9) }
             else if (page == null) Trouble(trouble, "History")
             else if (rows.isEmpty()) Nothing(page, "Nothing played yet", "Songs appear here as you play them.", Art.Orbit, Modifier.fillMaxHeight(), seed = 1) { Action("Find something", tone = Tone.MAIN, icon = Symbol.Search) { host.open("#search") } }
-            else LazyColumn(Modifier.fillMaxSize(), list) {
+            else Rows(Modifier.fillMaxSize(), list) {
                 if (term.isNotBlank()) {
                     item("count") { Eyebrow(if (found.size == 1) "1 song" else "${found.size} songs", Modifier.padding(start = Gutter, top = 16.dp, bottom = 8.dp)) }
                     items(found, { it.id }) { row ->
