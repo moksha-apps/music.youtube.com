@@ -336,6 +336,12 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             add(MenuLine(14, "Sleep timer", Symbol.Moon, run = { stage.sheet = null; stage.playerSheet = PlayerSheet.SLEEP }))
             add(MenuLine(15, "Stats for nerds", Symbol.Stats, run = { stage.sheet = null; stage.playerSheet = PlayerSheet.STATS }))
         }
+        // Only your own playlist can be put in another order.
+        val list = browser?.page?.header?.takeIf { entry.member && !menu.whole && !menu.player && !guest && it.kind == "Your playlist" }
+        if (list != null) add(MenuLine(29, "Move to the top", Symbol.MoveTop, run = {
+            stage.sheet = null
+            handoff("Move “${entry.title}” to the top?", "“${list.title}” opens on YouTube Music, where you can change its order.") { finish(list.route) }
+        }))
         // The site has no button here that surely opens its menu, so the rest is on its page.
         if (!menu.player && !guest && entry.menu.isEmpty() && entry.route.isNotEmpty())
             add(MenuLine(30, "More options", Symbol.Site, run = { stage.sheet = null; handoff("See all options of “${entry.title}”?", "This list opens on YouTube Music, with its own menu for each line.") { finish(entry.route) } }))
