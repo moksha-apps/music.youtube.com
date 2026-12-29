@@ -122,12 +122,12 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
     val now = desk.now()
     var front by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { repeatOnLifecycle(Lifecycle.State.STARTED) { front = true; try { awaitCancellation() } finally { front = false } } }
-    // Keys go to the player as soon as it covers the page.
+    // Keys go to the player as soon as it covers the page, and back to the page without the button they were on.
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(stage.lift.up) { if (stage.lift.up) focus.clearFocus() }
+    LaunchedEffect(stage.lift.up) { focus.clearFocus() }
     Box(Modifier.fillMaxSize()) {
-        // Under the open player the page is not drawn, and neither touch nor a screen reader finds it.
-        Column(Modifier.fillMaxSize().drawWithContent { if (stage.lift.far.value < 1f) drawContent() }.departing(stage.lift.up)) {
+        // Under the open player the page is not drawn. Neither touch nor a screen reader finds it until the player is wholly gone.
+        Column(Modifier.fillMaxSize().drawWithContent { if (stage.lift.far.value < 1f) drawContent() }.departing(stage.lift.there)) {
             Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
                 Box(Modifier.fillMaxSize().hushed(stage.pages.isNotEmpty())) { Pages(desk) }
                 LocalPages(desk)
@@ -288,8 +288,8 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val memory = catalogMemory
     val list = screen.list
     val base = place.path.substringBefore('?')
-    // A name or cover carried over from the page before is the account's too. It waits for the proof.
-    val hint = place.hint.takeIf { open || carrying && place.serial == this.place.serial }
+    // A name or cover from the page before stays through the person's own step to a public page. What is the account's own waits for the proof.
+    val hint = place.hint.takeIf { open || carrying && place.serial == this.place.serial && catalogued(place.path) }
     if (base == "/library" || base in collections) LaunchedEffect(page, open) { if (open && page != null) memory.keep(base, page.rows) }
     when {
         base == "#search" -> SearchHome(memory, list, "", open, { desk.type() }, desk::search)
@@ -310,8 +310,10 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         }
         base == "/library" || base in collections -> LibraryPage(base, page, trouble, list, memory.order, memory.grid, { order, grid -> memory.display(base, order, grid) }, ended)
         // The site keeps an artist's discography under a channel address, so this comes before the artist's own page.
-        hint?.kind == ARTIST_SHELF -> if (base == "/playlist") ArtistSongsPage(hint, page, trouble, list, ended)
-            else ShelvesPage(place.path, hint.title, page, trouble, list, ended, hint)
+        place.hint?.kind == ARTIST_SHELF -> (hint ?: Entry("", "", kind = ARTIST_SHELF)).let {
+            if (base == "/playlist") ArtistSongsPage(it, page, trouble, list, ended)
+            else ShelvesPage(place.path, it.title, page, trouble, list, ended, it)
+        }
         base.startsWith("/podcast/") -> EpisodePageView(hint, page, trouble, list)
         base.startsWith("/channel/") || base.startsWith("/@") -> if (page != null && page.header == null) ShelvesPage(place.path, hint?.title.orEmpty(), page, trouble, list, ended)
             else ArtistPage(place.path, hint, page, trouble, list, ended)

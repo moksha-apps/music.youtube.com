@@ -19,6 +19,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.text.BasicText
 
+/** True for an address that is the same page for everyone: a release, an artist or a podcast. Playlists and mixes can be a person's own. */
+internal fun catalogued(path: String): Boolean {
+    val list = android.net.Uri.parse(path).sole("list").orEmpty()
+    return path.startsWith("/podcast/") || path.startsWith("/channel/") || path.startsWith("/@") || path.startsWith("/browse/MPREb") || path.startsWith("/browse/MPSP") ||
+        path.startsWith("/playlist") && (list.startsWith("OLAK5uy_") || list.startsWith("RDCLAK5uy_") || list.startsWith("MPSP"))
+}
+
 /** What kind of page an address opens, before the site has said anything. */
 internal fun kindOf(path: String, header: Entry? = null): String {
     val list = android.net.Uri.parse(path).sole("list").orEmpty()

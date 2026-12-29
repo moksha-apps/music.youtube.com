@@ -257,7 +257,8 @@ class MainActivity : ComponentActivity() {
                             val expected = owner ?: movingOwner
                             if (expected != null && playing && !starting && playerReady && foreground && !visiting)
                                 monitorPlayer(session, expected)
-                            invalidateOwner(browsing = browseGuard?.isActive == true)
+                            // The document that a step replaces gives up its proof on the way. That one is expected.
+                            invalidateOwner(browsing = browseGuard?.isActive == true, moving = loading && heading != 0L)
                             if (!visiting && foreground && !loading && !openingSite) checkOwner()
                         }
                         else -> Unit
@@ -953,7 +954,8 @@ class MainActivity : ComponentActivity() {
     private var heading by mutableLongStateOf(0L)
     internal val changingPage get() = navigation?.isActive == true
 
-    private fun invalidateOwner(browsing: Boolean = false, moving: Boolean = loading && heading != 0L) {
+    /** Only a step to another page may pass [moving]. Leaving the app, or losing the account in any other way, clears the screen at once. */
+    private fun invalidateOwner(browsing: Boolean = false, moving: Boolean = false) {
         if (!visiting) soundDialog?.dismiss()
         proof?.cancel()
         checking = false

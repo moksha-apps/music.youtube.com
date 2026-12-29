@@ -82,6 +82,8 @@ private val tabs = listOf("Up next", "Lyrics", "Comments", "Related", "Details")
     val far = Animatable(0f)
     var up by mutableStateOf(false)
         private set
+    /** True until the player is wholly gone, also while it closes or a finger holds it halfway. */
+    val there by derivedStateOf { up || far.value > .001f }
     fun open() { up = true; scope.launch { far.animateTo(1f, Motion.page()) } }
     fun shut() { up = false; scope.launch { far.animateTo(0f, Motion.leave()) } }
     fun drag(part: Float) { scope.launch { far.snapTo((far.value - part).coerceIn(0f, 1f)) } }
@@ -103,8 +105,7 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
  */
 @Composable internal fun PlayerLayer(now: Now, deck: Deck, lift: Lift, mini: () -> Rect, bar: () -> Rect, panel: String?, open: (String?) -> Unit,
                                      frame: (Rect?) -> Unit = {}, pulled: () -> Float = { 0f }, miniature: @Composable () -> Unit = {}, front: Boolean = true, body: @Composable (String) -> Unit) {
-    val shown by remember { derivedStateOf { lift.far.value > .001f } }
-    if (!shown && !lift.up) return
+    if (!lift.there) return
     val spots = remember { Spots() }
     val tuck = animateFloatAsState(if (panel != null) 1f else 0f, if (panel != null) Motion.page() else Motion.leave(), label = "panel")
     // A Back gesture draws the panel a little way down before it closes.
@@ -125,7 +126,11 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
     val seen by remember { derivedStateOf { lift.up && lift.far.value > .9f && tucked.value < .1f } }
     // The mini player fades out before the large one fades in, so only one of them is ever there.
     val small by remember { derivedStateOf { lift.far.value < .25f } }
-    val firm by remember { derivedStateOf { lift.up && lift.far.value > .3f } }
+    // Its buttons work once they can be seen, not while they are still faint.
+    val firm by remember { derivedStateOf { lift.up && lift.far.value > .85f } }
+    val opened by remember { derivedStateOf { tucked.value > .7f } }
+    // A panel that opens takes the drag away from the finger. The player never stays where that left it.
+    LaunchedEffect(panel != null) { if (!lift.far.isRunning && lift.far.value > 0f && lift.far.value < 1f) lift.release(0f) }
     val drag = Modifier.draggable(rememberDraggableState { lift.drag(it / height) }, Orientation.Vertical,
         onDragStopped = { lift.release(it / height) })
     Box(Modifier.fillMaxSize().onSizeChanged { height = it.height.coerceAtLeast(1); width = it.width.coerceAtLeast(1) }.graphicsLayer { translationY = (1f - lift.far.value) * bar().top }
@@ -135,15 +140,15 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
         }.hushed(!lift.up).background(Night).onGloballyPositioned { spots.root = it }
         .still().then(if (panel == null || !lift.up) drag else Modifier)) {
         if (small) Box(Modifier.graphicsLayer { alpha = (1f - lift.far.value * 4f).coerceIn(0f, 1f) }.departing(true)) { miniature() }
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((lift.far.value - .25f) / .6f).coerceIn(0f, 1f) }) {
-            if (!folded) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (tucked.value * 1.8f).coerceAtMost(1f) }.departing(panel != null)) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((lift.far.value - .25f) / .6f).coerceIn(0f, 1f) }.hushed(!firm)) {
+            if (!folded) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (tucked.value * 1.8f).coerceAtMost(1f) }.departing(panel != null || folding)) {
                 FullPlayer(now, deck, seen && front && panel == null, lift::shut, open, Modifier.pointerSwipe(now.track, swipe, scope, { width }) { forward ->
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val song = live.track
                     if (song != null) if (forward) deck.next() else deck.send("previous")
                 }) { found -> spots.root?.let { spots.full = it.localBoundingBoxOf(found, false) } }
             }
-            if (folding || panel != null) Column(Modifier.fillMaxSize().graphicsLayer { alpha = ((tucked.value - .3f) / .7f).coerceIn(0f, 1f) }.departing(panel == null)) {
+            if (folding || panel != null) Column(Modifier.fillMaxSize().graphicsLayer { alpha = ((tucked.value - .3f) / .7f).coerceIn(0f, 1f) }.departing(panel == null || !opened)) {
                 PanelHead(now, deck, drag, { open(null) }) { found -> spots.root?.let { spots.head = it.localBoundingBoxOf(found, false) } }
                 val names = tabs.filter { it in now.track?.tabs.orEmpty() }
                 var last by remember { mutableStateOf(panel.orEmpty()) }
