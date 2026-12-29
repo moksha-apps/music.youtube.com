@@ -288,9 +288,10 @@ internal val LocalShapes = compositionLocalOf { false }
 
 /**
  * One visit to a page or a search field. [asked] is true once its field had the focus, whoever gave it, or was asked to take it. [writing]
- * is true while the person writes in it. It stays true when only the account check took the focus away.
+ * is true while the person writes in it. It stays true when only the account check took the focus away. [hid] is true once the person put
+ * the keyboard away and left the field as it was.
  */
-internal class Stay { var asked = false; var writing = false }
+internal class Stay { var asked = false; var writing = false; var hid = false }
 
 /** Whether this part of a page can be seen right now. A page that lies covered stays built, and nothing in it runs or answers Back. */
 internal val LocalSeen = staticCompositionLocalOf<() -> Boolean> { { true } }
@@ -304,12 +305,13 @@ internal val LocalLive = staticCompositionLocalOf<() -> Boolean> { { true } }
 /**
  * Opens the keyboard for a field once in a [visit]: when the page is in front for the first time. The [Field] knows the same visit, so
  * one that was already used is left alone. If the person or Android takes the focus away, only a tap on the field brings it back. If an
- * account check did, the field gets it back with the proof. The keyboard connects anew then, and nothing it still held from before counts.
+ * account check did, the field gets it back with the proof, unless the person had put the keyboard away. The focus would bring that back.
+ * The keyboard connects anew then, and nothing it still held from before counts.
  */
 @Composable internal fun FocusOnce(focus: androidx.compose.ui.focus.FocusRequester, visit: Stay, ready: Boolean) {
     val front = ready && LocalFront.current && androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(front, LocalProof.current) {
-        if (!front || visit.asked && !visit.writing) return@LaunchedEffect
+        if (!front || visit.asked && (!visit.writing || visit.hid)) return@LaunchedEffect
         visit.asked = true
         // In the same step as the look at what happened so far, so nothing the person does can fall in between.
         runCatching { focus.requestFocus() }
@@ -411,6 +413,20 @@ internal fun Field(value: String, change: (String) -> Unit, hint: String, modifi
     fun mine() = live() && presses?.mark() == drawn
     // Leaving the page ends what the keyboard still writes into it.
     LaunchedEffect(here) { if (!here && focused) manager.clearFocus() }
+    if (visit != null) {
+        // A keyboard that goes while the field keeps the focus in the window in front was put away by the person.
+        val keys = WindowInsets.ime
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val window = androidx.compose.ui.platform.LocalWindowInfo.current
+        val may by rememberUpdatedState(live)
+        LaunchedEffect(visit, keys, density, window) {
+            var up = false
+            snapshotFlow { keys.getBottom(density) > 0 }.collect { now ->
+                if (now) { if (focused) visit.hid = false } else if (up && focused && may() && window.isWindowFocused) visit.hid = true
+                up = now
+            }
+        }
+    }
     val rim by animateColorAsState(if (focused) alarm else edge, Motion.quick(), label = "field")
     Row(modifier.fillMaxWidth().heightIn(min = 46.dp).clip(Square).background(fill).border(1.dp, rim, Square)
         .padding(start = 12.dp), Arrangement.spacedBy(10.dp), if (lines == 1) Alignment.CenterVertically else Alignment.Top) {
