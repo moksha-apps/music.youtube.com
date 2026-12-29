@@ -98,7 +98,7 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
         val last = shown.rows
         val off = busy || all.isEmpty() || shown.mode != mode
         val press: (Choice) -> Unit = { if (!off) press(it) }
-        Column(Modifier.departing(shown.mode != current)) {
+        Column(Modifier.departing(shown.mode != current || moving)) {
             when (shown.mode) {
                 "credits" -> {
                     SheetTitle("Song credits", title)

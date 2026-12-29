@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -45,6 +46,14 @@ private fun <T : Any> leaving(value: T?, open: Animatable<Float, AnimationVector
     return value ?: last
 }
 
+/** True once a surface has fully arrived. Taps wait for that, and a finger that pulls it afterwards changes nothing. */
+@Composable
+private fun arrived(there: Boolean, open: Animatable<Float, AnimationVector1D>): Boolean {
+    var done by remember(there) { mutableStateOf(false) }
+    LaunchedEffect(there) { if (there) { snapshotFlow { open.value }.first { it >= 1f }; done = true } }
+    return there && done
+}
+
 @Composable
 internal fun PlainWindow() {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
@@ -60,7 +69,9 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
     val open = remember { Animatable(0f) }
     var speed by remember { mutableFloatStateOf(0f) }
     val shown = leaving(value, open) { speed.also { speed = 0f } } ?: return
+    val ready = arrived(value != null, open)
     val dismiss by rememberUpdatedState { if (value != null) close() }
+    val outside by rememberUpdatedState { if (ready) dismiss() }
     Dialog({ dismiss() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
         val scope = rememberCoroutineScope()
@@ -97,7 +108,7 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
         }
         Box(Modifier.fillMaxSize()) {
             Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value) }
-                .pointerInput(Unit) { detectTapGestures { dismiss() } })
+                .pointerInput(Unit) { detectTapGestures { outside() } })
             val shape = RoundedCornerShape(topStart = SheetCorner, topEnd = SheetCorner)
             Column(Modifier.align(Alignment.BottomCenter).departing(value == null).statusBarsPadding().padding(top = 24.dp).widthIn(max = 560.dp).fillMaxWidth()
                 .onSizeChanged { height = it.height }
@@ -108,7 +119,11 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
                 .draggable(rememberDraggableState { drag(it) }, Orientation.Vertical, onDragStopped = { release(it) })
                 .navigationBarsPadding().imePadding().semantics { paneTitle = "Options" }) {
                 Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 9.dp, bottom = 5.dp).size(36.dp, 4.dp).background(Haze, CircleShape))
-                Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) { content(shown) }
+                // On its way in a finger can already pull the sheet, but its rows wait.
+                Box(Modifier.weight(1f, false)) {
+                    Column(Modifier.hushed(!ready).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) { content(shown) }
+                    if (!ready) Shield(Modifier.matchParentSize())
+                }
             }
         }
     }
@@ -200,12 +215,14 @@ data class Question(val title: String, val detail: String, val yes: String, val 
 fun Confirm(question: Question?, close: () -> Unit) {
     val open = remember { Animatable(0f) }
     val shown = leaving(question, open) ?: return
+    val ready = arrived(question != null, open)
     fun decline() { if (question != null) { close(); shown.refuse() } }
+    val outside by rememberUpdatedState { if (ready) decline() }
     Dialog(::decline, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value) }
-            .pointerInput(Unit) { detectTapGestures { decline() } }.safeDrawingPadding().padding(24.dp), Alignment.Center) {
-            Column(Modifier.departing(question == null).widthIn(max = 360.dp).fillMaxWidth()
+            .pointerInput(Unit) { detectTapGestures { outside() } }.safeDrawingPadding().padding(24.dp), Alignment.Center) {
+            Column(Modifier.departing(!ready).widthIn(max = 360.dp).fillMaxWidth()
                 .graphicsLayer { val k = .96f + .04f * open.value; scaleX = k; scaleY = k; alpha = open.value }
                 .clip(Square).background(card).border(1.dp, line, Square).pointerInput(Unit) { detectTapGestures { } }
                 .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 14.dp)) {

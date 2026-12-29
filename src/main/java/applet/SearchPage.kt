@@ -15,7 +15,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import kotlinx.coroutines.delay
 
 private const val HINT = "Songs, artists, albums, podcasts"
 private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.Orbit), Triple("Charts", "/charts", Art.Waves),
@@ -88,9 +87,9 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     }
 
 /** Typing. The bars step aside, and what is already on this phone answers first. With Library chosen, only rows from the library do. */
-@Composable internal fun TypingPage(memory: CatalogMemory, around: List<Entry>, shown: Boolean, close: () -> Unit, search: (String) -> Unit) {
+@Composable internal fun TypingPage(memory: CatalogMemory, around: List<Entry>, shown: Boolean, visit: Stay, close: () -> Unit, search: (String) -> Unit) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(60); runCatching { focus.requestFocus() } }
+    FocusOnce(focus, visit, shown)
     // Typed words belong to the account they were typed for. They wait, unseen, until it is certain again.
     val typed = if (shown) memory.phrase else ""
     val own = memory.mine && !LocalHost.current.guest

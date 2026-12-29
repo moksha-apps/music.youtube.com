@@ -163,7 +163,7 @@ internal fun Transport.queueView(): QueueView {
     val back by rememberUpdatedState(::cancel)
 
     Column(Modifier.fillMaxSize()) {
-        AnimatedContent(selecting, transitionSpec = { Motion.still() }, label = "queue head") { on -> Box(Modifier.departing(on != selecting)) {
+        AnimatedContent(selecting, transitionSpec = { Motion.still() }, label = "queue head") { on -> Box(Modifier.departing(on != selecting || moving)) {
             if (on) {
                 val count = rest.count { it.key in picked.orEmpty() }
                 Column {

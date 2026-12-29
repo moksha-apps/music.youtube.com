@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.first
     /** The proof [last] was read under. */
     var proofs = 0
     val rows = Keys()
+    var visit = Stay()
     var spot = ListSpot()
     /** True once a finger or a jump to the top moved the list. From then on the place that was kept no longer matters. */
     var touched = false
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.first
     fun left() {
         if (place.path == "/" && last?.filters?.any { it.selected } == true) { orders.clear(); spot = ListSpot(); list.requestScrollToItem(0) }
         last = null
+        visit = Stay()
     }
 }
 
@@ -84,9 +86,10 @@ private fun tabOf(path: String) = when {
         // What went wrong comes first, also for an account that nobody signed in to yet.
         val unloaded = fresh && mounted && pageFailed && !checking && !loading && !visiting
         val front = if (broken || late || unloaded) Front.OPENING else if (fresh) Front.WELCOME else if (desk == null) Front.OPENING else Front.APP
-        Crossfade(front, Modifier.fillMaxSize(), Motion.page(), "front") { shown ->
-            if (shown == Front.APP) { if (desk != null) Box(Modifier.fillMaxSize().departing(front != shown)) { Frame(desk) } }
-            else Box(Modifier.fillMaxSize().departing(front != shown)) {
+        AnimatedContent(front, Modifier.fillMaxSize(), transitionSpec = { fadeIn(Motion.page()) togetherWith fadeOut(Motion.page()) }, label = "front") { shown ->
+            val away = front != shown || moving
+            if (shown == Front.APP) { if (desk != null) Box(Modifier.fillMaxSize().departing(away)) { Frame(desk) } }
+            else Box(Modifier.fillMaxSize().departing(away)) {
                 Box(Modifier.fillMaxSize().hushed(stage.pages.isNotEmpty())) { if (shown == Front.OPENING) Opening(when { broken -> Trouble.FAILED; late -> Trouble.SLOW; unloaded -> Trouble.UNLOADED; else -> null }, current in pending,
                     slots.size > 1, { if (unloaded) reloadHome() else recreate() }, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
                 // An account that is proven has nothing to read here any more, also while this page is on its way out.
@@ -147,7 +150,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
             }
             AnimatedVisibility(place.path != "#typing",
                 enter = expandVertically(Motion.page()), exit = shrinkVertically(Motion.leave())) {
-                Column(Modifier.departing(place.path == "#typing").background(paper).navigationBarsPadding()) {
+                Column(Modifier.departing(place.path == "#typing" || moving).background(paper).navigationBarsPadding()) {
                     Tabs(tabOf(place.path) ?: tab) { next ->
                         stage.close()
                         val same = place.path == next.path || next == Tab.LIBRARY && place.path == catalogMemory.collection
@@ -267,6 +270,7 @@ private val Unanswered = setOf("slow", "failed")
         when { way > 0 -> Motion.push(far); way < 0 -> Motion.pop(far); else -> Motion.swap(if (tabOf(targetState.place.path).rank() >= tabOf(initialState.place.path).rank()) near else -near) }
     }, contentKey = { it.place.serial }, label = "page") { shown ->
         val current = shown === screen
+        val stands = current && !moving
         // A page on its way out shows nothing of an account that is no longer proven.
         val clear = current || proven || carrying || touring && lastOwner == null
         DisposableEffect(shown) { onDispose { if (shown !== screen) shown.left() } }
@@ -274,12 +278,12 @@ private val Unanswered = setOf("slow", "failed")
         Column(Modifier.fillMaxSize().graphicsLayer {
             val part = desk.stage.pull(Grip.PAGE, shown.place.serial)
             translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
-        }.departing(!current).handled { if (current) { browser?.held = it; if (it) screen.touched = true } }.background(paper)) {
+        }.departing(!stands).handled { if (current) { browser?.held = it; if (it) screen.touched = true } }.background(paper)) {
             if (!clear) return@Column
             if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
             if (current && trouble == "account") Unproven(desk)
             else Pull({ if (current && proven) { screen.orders.clear(); reload() } }, Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalKeys provides shown.rows) { kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, if (current) page else shown.last?.takeIf { shown.proofs == proofs }, if (current) trouble else "", current && browser?.ended == true) } }
+                CompositionLocalProvider(LocalKeys provides shown.rows, LocalFront provides (stands && desk.stage.pages.isEmpty() && !desk.stage.lift.there)) { kept.SaveableStateProvider(shown.place.serial) { Body(desk, shown, if (current) page else shown.last?.takeIf { shown.proofs == proofs }, if (current) trouble else "", current && browser?.ended == true) } }
             }
         }
     } }
@@ -306,7 +310,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     if (base == "/library" || base in collections) LaunchedEffect(page, open) { if (open && page != null) memory.keep(base, page.rows) }
     when {
         base == "#search" -> SearchHome(memory, list, "", open, { desk.type() }, desk::search)
-        base == "#typing" -> TypingPage(memory, if (open) page?.rows.orEmpty() else emptyList(), open, ::back, desk::search)
+        base == "#typing" -> TypingPage(memory, if (open) page?.rows.orEmpty() else emptyList(), open, screen.visit, ::back, desk::search)
         base == "/" -> HomePage(page, trouble, list, ended)
         base == "/explore" -> ExplorePage(page, trouble, list, ended)
         base == "/moods_and_genres" -> MoodsPage(page, trouble, list, ended)
@@ -357,7 +361,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             val part = stage.pull(Grip.LOCAL, local)
             translationX = part * 24.dp.toPx()
             alpha = 1f - part * .15f
-        }.departing(local != open).background(paper).pointerInput(Unit) { detectTapGestures { } }) { if (clear && (!local.private || proven)) LocalPage(desk, local) { stage.back() } }
+        }.departing(local != open || moving).background(paper).pointerInput(Unit) { detectTapGestures { } }) { if (clear && (!local.private || proven)) LocalPage(desk, local) { stage.back() } }
     }
     val settling = stage.pages.any { it is Local.Settings }
     LaunchedEffect(settling, owner) {

@@ -154,10 +154,10 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
     val days = remember(page) { page?.shelves.orEmpty().flatMap { day -> day.entries.map { it.id to day.title } }.toMap() }
     val found = remember(rows, term) { val needle = term.trim(); if (needle.isEmpty()) rows else rows.filter { it.title.contains(needle, true) || it.subtitle.contains(needle, true) } }
     Column(Modifier.fillMaxSize()) {
-        AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open -> Box(Modifier.departing(open != searching)) {
+        AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open -> Box(Modifier.departing(open != searching || moving)) {
             if (open) {
                 val focus = remember { FocusRequester() }
-                LaunchedEffect(Unit) { focus.requestFocus() }
+                FocusOnce(focus, remember { Stay() }, searching && !moving)
                 Column {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = Gutter), verticalAlignment = Alignment.CenterVertically) {
                         Tool(Symbol.Back, "Close search") { searching = false; term = "" }

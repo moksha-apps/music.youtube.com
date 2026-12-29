@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.*
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Rect
@@ -94,7 +95,10 @@ private val tabs = listOf("Up next", "Lyrics", "Comments", "Related", "Details")
     }
 }
 
-private class Spots { var mini = Rect.Zero; var full by mutableStateOf(Rect.Zero); var head by mutableStateOf(Rect.Zero); var root: LayoutCoordinates? = null }
+private class Spots { var stop by mutableStateOf(Rect.Zero); var pause by mutableStateOf(Rect.Zero); var full by mutableStateOf(Rect.Zero); var head by mutableStateOf(Rect.Zero); var root: LayoutCoordinates? = null }
+
+/** Tells the player where its Pause is. That one keeps working while everything else waits for the player to stand still. */
+private val LocalPause = staticCompositionLocalOf<(LayoutCoordinates) -> Unit> { { } }
 
 private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.left) * far, a.top + (b.top - a.top) * far,
     a.right + (b.right - a.right) * far, a.bottom + (b.bottom - a.bottom) * far)
@@ -126,9 +130,8 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
     val seen by remember { derivedStateOf { lift.up && lift.far.value > .9f && tucked.value < .1f } }
     // The mini player fades out before the large one fades in, so only one of them is ever there.
     val small by remember { derivedStateOf { lift.far.value < .25f } }
-    // Its buttons work once they can be seen, not while they are still faint.
-    val firm by remember { derivedStateOf { lift.up && lift.far.value > .85f } }
-    val opened by remember { derivedStateOf { tucked.value > .7f } }
+    // Buttons work once the player, or the panel over it, has come to rest.
+    val calm by remember(panel != null) { derivedStateOf { lift.up && lift.far.value > .99f && if (panel != null) tucked.value > .99f else tucked.value < .01f } }
     // A panel that opens takes the drag away from the finger. The player never stays where that left it.
     LaunchedEffect(panel != null) { if (!lift.far.isRunning && lift.far.value > 0f && lift.far.value < 1f) lift.release(0f) }
     val drag = Modifier.draggable(rememberDraggableState { lift.drag(it / height) }, Orientation.Vertical,
@@ -138,18 +141,18 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
             val from = bar().height
             clipRect(bottom = from + (size.height - from) * (lift.far.value * 1.5f).coerceAtMost(1f)) { this@drawWithContent.drawContent() }
         }.hushed(!lift.up).background(Night).onGloballyPositioned { spots.root = it }
-        .still().then(if (panel == null || !lift.up) drag else Modifier)) {
-        if (small) Box(Modifier.graphicsLayer { alpha = (1f - lift.far.value * 4f).coerceIn(0f, 1f) }.departing(true)) { miniature() }
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((lift.far.value - .25f) / .6f).coerceIn(0f, 1f) }.hushed(!firm)) {
-            if (!folded) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (tucked.value * 1.8f).coerceAtMost(1f) }.departing(panel != null || folding)) {
-                FullPlayer(now, deck, seen && front && panel == null, lift::shut, open, Modifier.pointerSwipe(now.track, swipe, scope, { width }) { forward ->
+        .still().then(if (panel == null || !calm) drag else Modifier)) {
+        if (small) Box(Modifier.graphicsLayer { alpha = (1f - lift.far.value * 4f).coerceIn(0f, 1f) }.hushed(true)) { miniature() }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((lift.far.value - .25f) / .6f).coerceIn(0f, 1f) }.hushed(!calm)) {
+            if (!folded) Box(Modifier.zIndex(if (folding) 0f else 1f).fillMaxSize().graphicsLayer { alpha = 1f - (tucked.value * 1.8f).coerceAtMost(1f) }.hushed(panel != null)) {
+                CompositionLocalProvider(LocalPause provides { at -> spots.root?.let { spots.pause = it.localBoundingBoxOf(at, false) } }) { FullPlayer(now, deck, seen && front && panel == null, lift::shut, open, Modifier.pointerSwipe(now.track, swipe, scope, { width }) { forward ->
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val song = live.track
                     if (song != null) if (forward) deck.next() else deck.send("previous")
-                }) { found -> spots.root?.let { spots.full = it.localBoundingBoxOf(found, false) } }
+                }) { found -> spots.root?.let { spots.full = it.localBoundingBoxOf(found, false) } } }
             }
-            if (folding || panel != null) Column(Modifier.fillMaxSize().graphicsLayer { alpha = ((tucked.value - .3f) / .7f).coerceIn(0f, 1f) }.departing(panel == null || !opened)) {
-                PanelHead(now, deck, drag, { open(null) }) { found -> spots.root?.let { spots.head = it.localBoundingBoxOf(found, false) } }
+            if (folding || panel != null) Column(Modifier.fillMaxSize().graphicsLayer { alpha = ((tucked.value - .3f) / .7f).coerceIn(0f, 1f) }.hushed(panel == null)) {
+                PanelHead(now, deck, if (calm) drag else Modifier, { open(null) }, { at -> spots.root?.let { spots.stop = it.localBoundingBoxOf(at, false) } }) { found -> spots.root?.let { spots.head = it.localBoundingBoxOf(found, false) } }
                 val names = tabs.filter { it in now.track?.tabs.orEmpty() }
                 var last by remember { mutableStateOf(panel.orEmpty()) }
                 if (panel != null) last = panel
@@ -158,12 +161,12 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
                     AnimatedContent(last, Modifier.weight(1f).fillMaxWidth(), transitionSpec = {
                         val side = if (names.indexOf(targetState) >= names.indexOf(initialState)) 1 else -1
                         Motion.swap(side * 36)
-                    }, label = "panel") { name -> Box(Modifier.fillMaxSize().departing(name != last)) { body(name) } }
+                    }, label = "panel") { name -> Box(Modifier.fillMaxSize().departing(name != last || moving)) { body(name) } }
                 }
             }
         }
-        // On its way in or out nothing can be pressed by accident, but a finger still catches the sheet.
-        if (!firm) Box(Modifier.fillMaxSize().still())
+        // On its way in or out nothing can be pressed by accident. A finger still catches the sheet, and Pause still stops the music.
+        if (!calm) Shield { if (!now.sounds || lift.far.value < .4f) Rect.Zero else if (folding) spots.stop else spots.pause }
         // The travelling cover. Its size changes in layout only while it moves.
         val track = now.track
         val hidden = now.video && settled || track?.failed == true && !folding
@@ -181,9 +184,6 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
         }
     }
 }
-
-/** Touches on empty night paper stop here, so nothing beneath the player reacts. */
-private fun Modifier.still() = pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
 
 /** One finger on the cover: the song it began on, and how far it went. */
 private class Pull { var song: String? = null; var moved = 0f }
@@ -414,7 +414,7 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
             Label("Visit advertiser", size = 15, color = Cream, weight = FontWeight.Bold)
         }
         // An ad can be paused here. Only the site's own player can go on with it.
-        if (sounds) PlayPause(true, Cream, 24) { deck.send("pause") }
+        if (sounds) Box(Modifier.onGloballyPositioned(LocalPause.current)) { PlayPause(true, Cream, 24) { deck.send("pause") } }
         else Action("Go on in the player", tone = Tone.GOLD, action = deck::visit)
         if (can || !promo?.countdown.isNullOrBlank()) Box(Modifier.clip(Square).background(if (can) Peach else Cream.copy(.85f)).clickable(enabled = can, role = Role.Button) { deck.send("skipAd") }
             .heightIn(min = 46.dp).padding(horizontal = 20.dp), Alignment.Center) {
@@ -464,7 +464,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     LaunchedEffect(guess) { if (guess != playing) { delay(3_000); guess = playing } }
     val source = remember { MutableInteractionSource() }
     val usable = track == null || playing || !track.pauseOnly
-    Box(Modifier.size(72.dp).graphicsLayer { alpha = if (usable) 1f else .5f }.clip(Square).background(Peach)
+    Box(Modifier.onGloballyPositioned(LocalPause.current).size(72.dp).graphicsLayer { alpha = if (usable) 1f else .5f }.clip(Square).background(Peach)
         .clickable(source, LocalIndication.current, usable, role = Role.Button) {
             if (track == null) deck.send("pause") else { val go = if (guess) "pause" else "play"; guess = !guess; deck.send(go) }
         }.semantics { contentDescription = if (track == null || guess) "Pause" else "Play" }, Alignment.Center) {
@@ -499,7 +499,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     }
 }
 
-@Composable private fun PanelHead(now: Now, deck: Deck, drag: Modifier, back: () -> Unit, placed: (LayoutCoordinates) -> Unit) {
+@Composable private fun PanelHead(now: Now, deck: Deck, drag: Modifier, back: () -> Unit, pause: (LayoutCoordinates) -> Unit, placed: (LayoutCoordinates) -> Unit) {
     val track = now.track
     val far = animateFloatAsState(track?.takeIf { it.duration > 0 }?.let { it.position.toFloat() / it.duration }?.coerceIn(0f, 1f) ?: 0f, tween(500, easing = LinearEasing), label = "progress")
     Row(drag.fillMaxWidth().background(Night).statusBarsPadding().clickable(onClickLabel = "Back to the player", onClick = back)
@@ -514,7 +514,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
             if (track != null) Label(track.artist, size = 13, color = Haze, lines = 1)
         }
         if (track != null) {
-            PlayPause(now.sounds, Cream, 24, !track.pauseOnly || now.sounds) { deck.send(if (now.sounds) "pause" else "play") }
+            Box(Modifier.onGloballyPositioned(pause)) { PlayPause(now.sounds, Cream, 24, !track.pauseOnly || now.sounds) { deck.send(if (now.sounds) "pause" else "play") } }
             if (!track.episode) Tool(Symbol.Next, "Next", tint = Cream, enabled = "next" in track.controls && !track.pauseOnly) { deck.next() }
         }
         Tool(Symbol.Down, "Back to the player", tint = Cream, press = back)
@@ -547,7 +547,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     LaunchedEffect(shown, track.playing) { if (shown && track.playing) { delay(3_500); shown = false } }
     Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Show the controls") { shown = !shown }) {
         AnimatedVisibility(shown, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick())) {
-            Column(Modifier.fillMaxSize().departing(!shown).background(Night.copy(.5f)).safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.SpaceBetween) {
+            Column(Modifier.fillMaxSize().departing(!shown || moving).background(Night.copy(.5f)).safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
                         Label(track.title, size = 17, color = Cream, weight = FontWeight.Bold, lines = 1)

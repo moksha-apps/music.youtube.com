@@ -81,10 +81,10 @@ internal fun kindOf(path: String, header: Entry? = null): String {
     Endless(list, page)
     if (searching) HoldBack { searching = false; term = "" }
     Column(Modifier.fillMaxSize()) {
-        AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open -> Box(Modifier.departing(open != searching)) {
+        AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open -> Box(Modifier.departing(open != searching || moving)) {
             if (open) {
                 val focus = remember { FocusRequester() }
-                LaunchedEffect(Unit) { focus.requestFocus() }
+                FocusOnce(focus, remember { Stay() }, searching && !moving)
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = Gutter), verticalAlignment = Alignment.CenterVertically) {
                     Tool(Symbol.Back, "Close search") { searching = false; term = "" }
                     Field(term, { term = it }, if (podcast) "Search these episodes" else "Search these songs", Modifier.weight(1f), Symbol.Search, focus = focus) {

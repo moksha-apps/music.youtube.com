@@ -257,6 +257,45 @@ internal fun Modifier.departing(gone: Boolean): Modifier = composed {
     }.hushed(gone)
 }
 
+/** True while this part of a page still arrives or already leaves. Until it stands still a tap could meet the wrong thing. */
+internal val androidx.compose.animation.AnimatedVisibilityScope.moving @Composable get() = transition.currentState != transition.targetState
+
+/** Touches stop here, so nothing beneath reacts. What is around it still gets them, a drag for example. */
+internal fun Modifier.still() = pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+
+/** Covers what lies beneath with [still], except for the one place that [free] names. */
+@Composable internal fun Shield(modifier: Modifier = Modifier, free: () -> androidx.compose.ui.geometry.Rect = { androidx.compose.ui.geometry.Rect.Zero }) =
+    androidx.compose.ui.layout.Layout({ repeat(4) { Spacer(Modifier.still()) } }, modifier.fillMaxSize()) { parts, limits ->
+        val wide = limits.maxWidth; val high = limits.maxHeight
+        val hole = free()
+        val left = hole.left.toInt().coerceIn(0, wide); val right = hole.right.toInt().coerceIn(left, wide)
+        val top = hole.top.toInt().coerceIn(0, high); val bottom = hole.bottom.toInt().coerceIn(top, high)
+        fun put(part: Int, width: Int, height: Int) = parts[part].measure(androidx.compose.ui.unit.Constraints.fixed(width, height))
+        val above = put(0, wide, top); val below = put(1, wide, high - bottom)
+        val before = put(2, left, bottom - top); val after = put(3, wide - right, bottom - top)
+        layout(wide, high) { above.place(0, 0); below.place(0, bottom); before.place(0, top); after.place(right, top) }
+    }
+
+/** One visit to a page or a search field. */
+internal class Stay { var asked = false }
+
+/** True while the page stands still and nothing lies over it. */
+internal val LocalFront = compositionLocalOf { true }
+
+/**
+ * Opens the keyboard for a field once in a [visit]: when the page is in front for the first time. If the person or Android takes the
+ * focus away, also before it arrived, only a tap on the field brings it back.
+ */
+@Composable internal fun FocusOnce(focus: androidx.compose.ui.focus.FocusRequester, visit: Stay, ready: Boolean) {
+    val front = ready && LocalFront.current && androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(front) {
+        if (!front || visit.asked) return@LaunchedEffect
+        visit.asked = true
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { focus.requestFocus() }
+    }
+}
+
 /** Tells whether a finger rests on this, without taking anything from what it touches. */
 internal fun Modifier.handled(tell: (Boolean) -> Unit): Modifier = composed {
     val now by rememberUpdatedState(tell)
