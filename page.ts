@@ -883,6 +883,22 @@ const stillThere = (doc: Document) => {
     ? asked[0] : undefined;
 };
 
+// Whether a press asks the site to play something: a play control, the video itself, or a line that carries a song to play.
+// Everything else on the page is only a touch.
+function asksToPlay(target: EventTarget | null) {
+  if (!(target instanceof Element) || target.closest('[disabled],[aria-disabled=true],[inert]')) return false;
+  if (target.closest('ytmusic-you-there-renderer button')) return target.closest('button') === stillThere(target.ownerDocument);
+  if (target.closest('ytmusic-player-bar #play-pause-button, ytmusic-player-bar .play-pause-button, ytmusic-player-bar .next-button, ' +
+      'ytmusic-player-bar .previous-button, ytmusic-player .ytp-play-button, ytmusic-player .ytp-large-play-button, ytmusic-play-button-renderer')) return true;
+  const control = target.closest<HTMLElement>('a[href], button, [role=button], [role=menuitem], ytmusic-menu-navigation-item-renderer');
+  if (!control) return !!target.closest('ytmusic-player .html5-video-container, ytmusic-player video');
+  if (control instanceof HTMLAnchorElement && control.origin === origin && control.pathname === '/watch') return true;
+  // The control, or the line it belongs to, names the song or the list to play.
+  const owner = control.closest<HTMLElement>('ytmusic-menu-navigation-item-renderer, ytmusic-button-renderer, yt-button-renderer') ?? control;
+  const aim = dataOf(owner)?.navigationEndpoint;
+  return !!(aim?.watchEndpoint || aim?.watchPlaylistEndpoint);
+}
+
 function available(doc: Document) {
   const buttons = new Map<string, HTMLButtonElement>();
   for (const [name, selector] of Object.entries(selectors)) {
@@ -1634,7 +1650,7 @@ startAgent(definePageModule({
       const ad = doc.querySelector('.ad-showing');
       if (lapsed) {
         lapsed = false;
-        // A person who pressed Play on the visible site since then keeps their choice.
+        // A person who pressed Play on the visible site since then, with the account proven again, keeps their choice.
         if (blocked) pause(doc);
       }
       if (!media || !owner || !id || media.error || ad) retireQueue();
@@ -1793,12 +1809,15 @@ startAgent(definePageModule({
       schedule();
     });
     const userPlayback = (e: Event) => {
-      if (e.isTrusted && !doc.hidden) blocked = false;
+      // The account has to be certain at this very moment as well.
+      if (e.isTrusted && !doc.hidden && principal()) blocked = false;
     };
-    doc.addEventListener('pointerdown', userPlayback, true);
-    doc.addEventListener('click', userPlayback, true);
+    doc.addEventListener('click', e => { if (asksToPlay(e.target)) userPlayback(e); }, true);
     doc.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'MediaPlayPause') userPlayback(e);
+      // A key on a control arrives as its click. Elsewhere Space is the site's own key for Play.
+      const free = !(e.target instanceof Element && e.target.closest('a,button,input,textarea,select,[contenteditable],[role=button],[role=slider],' +
+        '[role=tab],[role=option],[role=checkbox],[role^=menuitem]'));
+      if (e.key === 'MediaPlayPause' || e.key === 'MediaPlay' || e.key === ' ' && free) userPlayback(e);
     }, true);
     doc.addEventListener('visibilitychange', () => {
       if (doc.hidden) { blocked = true; pause(doc); }
