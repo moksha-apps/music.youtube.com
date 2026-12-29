@@ -104,7 +104,7 @@ private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to
     val days = remember(page) { page?.shelves.orEmpty().flatMap { day -> day.entries.map { it.id to day.title } }.toMap() }
     val found = remember(rows, term) { val needle = term.trim(); if (needle.isEmpty()) rows else rows.filter { it.title.contains(needle, true) || it.subtitle.contains(needle, true) } }
     Column(Modifier.fillMaxSize()) {
-        AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open ->
+        AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open -> Box(Modifier.departing(open != searching)) {
             if (open) {
                 val focus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focus.requestFocus() }
@@ -121,7 +121,7 @@ private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to
                 if (rows.isNotEmpty()) Tool(Symbol.Search, "Search your history") { searching = true }
                 Tool(Symbol.More, "History options") { host.local(Local.HistoryOptions) }
             }
-        }
+        } }
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) Loading { Bone(.24f, Modifier.padding(Gutter), 12); SongBones(9) }
             else if (page == null) Trouble(trouble, "History")

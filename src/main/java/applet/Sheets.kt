@@ -60,7 +60,7 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
     val open = remember { Animatable(0f) }
     var speed by remember { mutableFloatStateOf(0f) }
     val shown = leaving(value, open) { speed.also { speed = 0f } } ?: return
-    val dismiss by rememberUpdatedState(close)
+    val dismiss by rememberUpdatedState { if (value != null) close() }
     Dialog({ dismiss() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
         val scope = rememberCoroutineScope()
@@ -99,7 +99,7 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
             Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value) }
                 .pointerInput(Unit) { detectTapGestures { dismiss() } })
             val shape = RoundedCornerShape(topStart = SheetCorner, topEnd = SheetCorner)
-            Column(Modifier.align(Alignment.BottomCenter).statusBarsPadding().padding(top = 24.dp).widthIn(max = 560.dp).fillMaxWidth()
+            Column(Modifier.align(Alignment.BottomCenter).departing(value == null).statusBarsPadding().padding(top = 24.dp).widthIn(max = 560.dp).fillMaxWidth()
                 .onSizeChanged { height = it.height }
                 .graphicsLayer { translationY = (1f - open.value) * size.height }
                 .clip(shape).background(card).border(1.dp, edge, shape)
@@ -205,7 +205,7 @@ fun Confirm(question: Question?, close: () -> Unit) {
         PlainWindow()
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value) }
             .pointerInput(Unit) { detectTapGestures { decline() } }.safeDrawingPadding().padding(24.dp), Alignment.Center) {
-            Column(Modifier.widthIn(max = 360.dp).fillMaxWidth()
+            Column(Modifier.departing(question == null).widthIn(max = 360.dp).fillMaxWidth()
                 .graphicsLayer { val k = .96f + .04f * open.value; scaleX = k; scaleY = k; alpha = open.value }
                 .clip(Square).background(card).border(1.dp, line, Square).pointerInput(Unit) { detectTapGestures { } }
                 .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 14.dp)) {

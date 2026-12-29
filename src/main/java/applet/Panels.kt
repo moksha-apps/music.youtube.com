@@ -91,7 +91,7 @@ import kotlinx.coroutines.*
             }
         }
         AnimatedContent(picked != null, transitionSpec = { Motion.still() using SizeTransform(false) { _, _ -> Motion.quick() } }, label = "lyrics foot") { choosing ->
-            Column(Modifier.fillMaxWidth().background(card)) {
+            Column(Modifier.departing(choosing != (picked != null)).fillMaxWidth().background(card)) {
                 Divider()
                 if (!choosing) Foot("Lyrics supplied by the site’s own provider") {
                     Action("Share a line", icon = Symbol.Share, enabled = !track.pauseOnly, height = 44.dp) { picked = setOf(current ?: list.firstVisibleItemIndex) }

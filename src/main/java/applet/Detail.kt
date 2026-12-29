@@ -70,7 +70,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
     Endless(list, page)
     if (searching) HoldBack { searching = false; term = "" }
     Column(Modifier.fillMaxSize()) {
-        AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open ->
+        AnimatedContent(searching, transitionSpec = { Motion.still() }, label = "search") { open -> Box(Modifier.departing(open != searching)) {
             if (open) {
                 val focus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focus.requestFocus() }
@@ -92,7 +92,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                     tint = if (library.on) accent else ink) { host.header(page.header, library) }
                 if (page?.header != null) Tool(Symbol.More, "Options for ${page.header.title}") { host.pageMenu(page.header) }
             }
-        }
+        } }
         if (page == null && trouble.isNotEmpty() && hint == null) { Trouble(trouble, "This page"); return@Column }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), list) {
             item("header") { if (!searching) DetailHeader(header, kind, page?.header, tracks) }

@@ -38,9 +38,20 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     val held: SnapshotStateList<() -> Unit> = mutableStateListOf()
     /** How far a Back gesture has pulled what it would close, from 0 to 1. */
     val pulled = Animatable(0f)
+    /** The very thing a gesture took hold of, and how much was open then. */
+    private data class Hold(val grip: Grip, val what: Any?, val depth: Int)
     /** What the gesture took hold of. It stays the same while that leaves, so nothing else moves with it. */
-    var grip by mutableStateOf(Grip.PAGE)
-        private set
+    private var hold by mutableStateOf(Hold(Grip.NONE, null, 0))
+    /** What Back would close now. A menu or a question has its own window, and nothing beneath it closes. */
+    private fun top(place: Any?) = when {
+        sheet != null || playerSheet != null || question != null -> Hold(Grip.NONE, this, 0)
+        full -> Hold(Grip.NONE, "full", 0)
+        held.isNotEmpty() -> Hold(Grip.NONE, held.last(), held.size)
+        panel != null -> Hold(Grip.PANEL, panel, 0)
+        lift.up -> Hold(Grip.PLAYER, null, 0)
+        pages.isNotEmpty() -> Hold(Grip.LOCAL, pages.last(), pages.size)
+        else -> Hold(Grip.PAGE, place, 0)
+    }
 
     val busy get() = full || held.isNotEmpty() || panel != null || lift.up || pages.isNotEmpty()
 
@@ -57,22 +68,17 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         gesture = false
         scope.launch { pulled.snapTo(0f); if (lift.up) lift.far.snapTo(1f) }
     }
-    fun grab() {
+    /** [place] is the page with an address that is open now. */
+    fun grab(place: Any?) {
         gesture = true
-        grip = when {
-            full || held.isNotEmpty() -> Grip.NONE
-            panel != null -> Grip.PANEL
-            lift.up -> Grip.PLAYER
-            pages.isNotEmpty() -> Grip.LOCAL
-            else -> Grip.PAGE
-        }
+        hold = top(place)
         drag(0f)
     }
-    /** How far [part] is pulled. */
-    fun pull(part: Grip) = if (grip == part) pulled.value else 0f
-    /** False when the gesture had lost its page, so letting go does nothing. */
-    fun letGo(): Boolean = (gesture != false).also { gesture = null }
-    fun drag(part: Float) { if (gesture == true) scope.launch { if (gesture != true) return@launch; if (grip == Grip.PLAYER) lift.far.snapTo(1f - part * .12f) else pulled.snapTo(part) } }
+    /** How far [part] is pulled. With [what], only while the gesture holds that very one. */
+    fun pull(part: Grip, what: Any? = null) = if (hold.grip == part && (what == null || hold.what == what)) pulled.value else 0f
+    /** False when what the gesture held is not what would close now, so letting go does nothing. */
+    fun letGo(place: Any?): Boolean = (gesture == null || gesture == true && hold == top(place)).also { gesture = null }
+    fun drag(part: Float) { if (gesture == true) scope.launch { if (gesture != true) return@launch; if (hold.grip == Grip.PLAYER) lift.far.snapTo(1f - part * .12f) else pulled.snapTo(part) } }
     fun rest() { gesture = null; scope.launch { if (lift.up) lift.far.animateTo(1f, Motion.settle()) }; scope.launch { pulled.animateTo(0f, Motion.settle()) } }
 
     /** Takes away the menus and sheets of what is playing. An open panel stays, empty until the player proves itself again. */
@@ -91,7 +97,8 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
 
     /** Closes the topmost thing. False when only the page itself is left. */
     fun back(): Boolean {
-        scope.launch { pulled.animateTo(0f, Motion.quick()) }
+        // What leaves keeps the way it was pulled, or it would move back while it goes. Afterwards nothing is pulled.
+        scope.launch { pulled.animateTo(0f, androidx.compose.animation.core.snap(Motion.LEAVE + 60)) }
         when {
             full -> full = false
             held.isNotEmpty() -> held.last()()
@@ -384,7 +391,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
             track != null && live.sleepAtEnd == track.id, track == null,
             // Without a song that is proven right now there is no picture either.
-            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, stage.covers)
+            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers)
     }
     /** A song that waits without a player. It has a Play button and nothing that would need one. */
     private fun resting(spot: Spot) = Track(spot.id, spot.title.ifEmpty { "Your last song" }, spot.artist.ifEmpty { "Paused at ${timestamp(spot.second)}" }, false, spot.second, spot.length, false, false,
@@ -416,10 +423,11 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         override val mark get() = transport?.mark
         override fun skip(failure: Failure, since: Int?) {
             val live = transport ?: return
-            if (since != null && !live.goesOn(since)) return
+            if (since != null && (live.stays || !live.goesOn(since))) return
             // Five seconds may have passed. Another song, account or player is not the one that failed.
             if (live.failure == failure && !live.skipFailed()) app.stopFailed()
         }
+        override fun stay(failure: Failure) { transport?.stay(failure) }
         override fun next() { transport?.next() }
         override fun seek(second: Long) { transport?.command("seek", seconds = second) }
         override fun rate() = handoff("Rate this song?", "The player opens on YouTube Music, with the same thumbs.", true) { app.openPlayer() }

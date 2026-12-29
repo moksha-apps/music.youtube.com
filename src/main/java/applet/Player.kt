@@ -33,6 +33,8 @@ import kotlin.math.roundToInt
                               val sleepAt: Long = 0, val sleepAtEnd: Boolean = false, val checking: Boolean = false, val video: Boolean = false,
                               /** The start that failed, while [track] is a song the site can’t play. */
                               val failure: Failure? = null,
+                              /** Whether the listener chose to stay with that failure. */
+                              val stays: Boolean = false,
                               /** Grows whenever the picture was covered from outside. */
                               val covers: Int = 0)
 
@@ -44,6 +46,8 @@ internal interface Deck {
     /** Leaves the song that failed to start. Does nothing when another start took its place. A skip that comes by itself names the
      *  [mark] it began at, and a Pause since then ends it. */
     fun skip(failure: Failure, since: Int? = null) {}
+    /** Keeps the song that failed where it is, until the listener chooses something else. */
+    fun stay(failure: Failure) {}
     fun next() {}
     fun seek(second: Long) {}
     /** Opens the site's player at this song, where it can be rated. */
@@ -86,7 +90,7 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
  * small header above Up next, Lyrics, Comments and Related.
  */
 @Composable internal fun PlayerLayer(now: Now, deck: Deck, lift: Lift, mini: () -> Rect, bar: () -> Rect, panel: String?, open: (String?) -> Unit,
-                                     frame: (Rect?) -> Unit = {}, pulled: () -> Float = { 0f }, miniature: @Composable () -> Unit = {}, body: @Composable (String) -> Unit) {
+                                     frame: (Rect?) -> Unit = {}, pulled: () -> Float = { 0f }, miniature: @Composable () -> Unit = {}, front: Boolean = true, body: @Composable (String) -> Unit) {
     val shown by remember { derivedStateOf { lift.far.value > .001f } }
     if (!shown && !lift.up) return
     val spots = remember { Spots() }
@@ -104,23 +108,25 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
     val live by rememberUpdatedState(now)
     LaunchedEffect(settled, now.video, now.covers, spots.full) { frame(if (settled && now.video) spots.full else null) }
     DisposableEffect(Unit) { onDispose { frame(null) } }
+    // The large player is really there: up, not behind a panel, and on a screen that is on.
+    val seen by remember { derivedStateOf { lift.up && lift.far.value > .9f && tucked.value < .1f } }
     val drag = Modifier.draggable(rememberDraggableState { lift.drag(it / height) }, Orientation.Vertical,
         onDragStopped = { lift.release(it / height) })
     Box(Modifier.fillMaxSize().onSizeChanged { height = it.height.coerceAtLeast(1); width = it.width.coerceAtLeast(1) }.graphicsLayer { translationY = (1f - lift.far.value) * bar().top }
         .drawWithContent {
             val from = bar().height
             clipRect(bottom = from + (size.height - from) * (lift.far.value * 1.5f).coerceAtMost(1f)) { this@drawWithContent.drawContent() }
-        }.background(Night).onGloballyPositioned { spots.root = it }
+        }.departing(!lift.up).background(Night).onGloballyPositioned { spots.root = it }
         .still()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((lift.far.value - .25f) / .6f).coerceIn(0f, 1f) }) {
-            if (!folded) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (tucked.value * 1.8f).coerceAtMost(1f) }.then(drag)) {
-                FullPlayer(now, deck, lift::shut, open, Modifier.pointerSwipe(now.track, swipe, scope, { width }) { forward ->
+            if (!folded) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (tucked.value * 1.8f).coerceAtMost(1f) }.departing(panel != null).then(drag)) {
+                FullPlayer(now, deck, seen && front && panel == null, lift::shut, open, Modifier.pointerSwipe(now.track, swipe, scope, { width }) { forward ->
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val song = live.track
                     if (song != null) if (forward) deck.next() else deck.send("previous")
                 }) { found -> spots.root?.let { spots.full = it.localBoundingBoxOf(found, false) } }
             }
-            if (folding) Column(Modifier.fillMaxSize().graphicsLayer { alpha = ((tucked.value - .3f) / .7f).coerceIn(0f, 1f) }) {
+            if (folding) Column(Modifier.fillMaxSize().graphicsLayer { alpha = ((tucked.value - .3f) / .7f).coerceIn(0f, 1f) }.departing(panel == null)) {
                 PanelHead(now, deck, drag, { open(null) }) { found -> spots.root?.let { spots.head = it.localBoundingBoxOf(found, false) } }
                 val names = tabs.filter { it in now.track?.tabs.orEmpty() }
                 var last by remember { mutableStateOf(panel.orEmpty()) }
@@ -130,7 +136,7 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
                     AnimatedContent(last, Modifier.weight(1f).fillMaxWidth(), transitionSpec = {
                         val side = if (names.indexOf(targetState) >= names.indexOf(initialState)) 1 else -1
                         Motion.swap(side * 36)
-                    }, label = "panel") { name -> Box(Modifier.fillMaxSize()) { body(name) } }
+                    }, label = "panel") { name -> Box(Modifier.fillMaxSize().departing(name != last)) { body(name) } }
                 }
             }
         }
@@ -156,29 +162,44 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
 /** Touches on empty night paper stop here, so nothing beneath the player reacts. */
 private fun Modifier.still() = pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
 
+/** One finger on the cover: the song it began on, and how far it went. */
+private class Pull { var song: String? = null; var moved = 0f }
+
 private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, AnimationVector1D>, scope: CoroutineScope, width: () -> Int, turn: (Boolean) -> Unit): Modifier = composed {
     val ready = track != null && !track.pauseOnly && !track.episode
     val edge = with(LocalDensity.current) { 64.dp.toPx() }
-    draggable(rememberDraggableState { delta -> scope.launch { far.snapTo(far.value + delta) } }, Orientation.Horizontal, ready, onDragStopped = { speed ->
-        val forward = far.value < 0
-        val go = abs(far.value) > edge || abs(speed) > 1800 && speed < 0 == forward
-        if (go && (if (forward) "next" else "previous") in track!!.controls) {
-            turn(forward)
-            // It has faded out by the edge, so it can come back in from the other one without a jump.
-            val edges = width().toFloat()
-            far.animateTo(if (forward) -edges else edges, Motion.quick())
-            far.snapTo(if (forward) edges else -edges)
+    val pull = remember { Pull() }
+    // Without the finger that moved it, or with another song on it, the cover belongs in its place.
+    LaunchedEffect(track?.id, ready) { if (!far.isRunning && far.value != 0f) far.snapTo(0f) }
+    DisposableEffect(Unit) { onDispose { scope.launch { far.snapTo(0f) } } }
+    draggable(rememberDraggableState { delta ->
+        if (pull.song == track?.id) { pull.moved += delta; scope.launch { far.snapTo(far.value + delta) } }
+    }, Orientation.Horizontal, ready, onDragStarted = { pull.song = track?.id; pull.moved = 0f }, onDragStopped = { speed ->
+        // Only this finger's own way counts. The cover may still have been returning from the swipe before.
+        val forward = pull.moved < 0
+        val go = pull.song != null && pull.song == track?.id && (abs(pull.moved) > edge || abs(speed) > 1800 && speed < 0 == forward) &&
+            (if (forward) "next" else "previous") in track?.controls.orEmpty()
+        pull.song = null
+        // The cover finds its way back even when the player's page goes away meanwhile.
+        scope.launch {
+            if (go) {
+                turn(forward)
+                // It has faded out by the edge, so it can come back in from the other one without a jump.
+                val edges = width().toFloat()
+                far.animateTo(if (forward) -edges else edges, Motion.quick())
+                far.snapTo(if (forward) edges else -edges)
+            }
+            far.animateTo(0f, Motion.settle(), if (go) 0f else speed)
         }
-        far.animateTo(0f, Motion.settle(), if (go) 0f else speed)
     })
 }
 
-@Composable private fun FullPlayer(now: Now, deck: Deck, shut: () -> Unit, open: (String) -> Unit, swipe: Modifier, placed: (LayoutCoordinates) -> Unit) {
+@Composable private fun FullPlayer(now: Now, deck: Deck, seen: Boolean, shut: () -> Unit, open: (String) -> Unit, swipe: Modifier, placed: (LayoutCoordinates) -> Unit) {
     val track = now.track
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().displayCutoutPadding()) {
         val wide = maxWidth > maxHeight
         if (wide) Row(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxHeight().weight(.42f).padding(Gutter), Alignment.Center) { Stage(now, deck, swipe, placed) }
+            Box(Modifier.fillMaxHeight().weight(.42f).padding(Gutter), Alignment.Center) { Stage(now, deck, seen, swipe, placed) }
             Column(Modifier.fillMaxHeight().weight(.58f).verticalScroll(rememberScrollState())) {
                 TopRow(now, deck, shut)
                 Controls(now, deck)
@@ -188,7 +209,7 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
             // At large text sizes the controls keep their room and the cover gives way.
             Column(Modifier.fillMaxSize()) {
                 TopRow(now, deck, shut)
-                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), Alignment.Center) { Stage(now, deck, swipe, placed) }
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), Alignment.Center) { Stage(now, deck, seen, swipe, placed) }
                 Controls(now, deck)
                 Footer(track, open)
             }
@@ -228,9 +249,9 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
     }
 }
 
-@Composable private fun Stage(now: Now, deck: Deck, swipe: Modifier, placed: (LayoutCoordinates) -> Unit) {
+@Composable private fun Stage(now: Now, deck: Deck, seen: Boolean, swipe: Modifier, placed: (LayoutCoordinates) -> Unit) {
     val track = now.track
-    if (now.failure != null) return key(now.failure) { Unavailable(now.failure, deck) }
+    if (now.failure != null) return key(now.failure) { Unavailable(now.failure, now.stays, seen, deck) }
     val shape = if (now.video && track != null && track.videoWidth > 0 && track.videoHeight > 0)
         (track.videoWidth.toFloat() / track.videoHeight).coerceIn(.6f, 2.4f) else 1f
     // The square is as large as the space allows, never wider than the column.
@@ -252,20 +273,25 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
     }
 }
 
-@Composable private fun Unavailable(failure: Failure, deck: Deck) {
+@Composable private fun Unavailable(failure: Failure, stays: Boolean, seen: Boolean, deck: Deck) {
     var left by remember { mutableIntStateOf(5) }
-    var kept by remember { mutableStateOf(false) }
-    val since = remember { deck.mark }
     // Pause wins, from wherever it came. Only the button leaves the song after that.
-    val stay = kept || since == null || deck.mark != since
-    LaunchedEffect(stay) { if (!stay) { while (left > 0) { delay(1_000); left-- }; deck.skip(failure, since) } }
+    val stay = stays || deck.mark == null
+    // It counts only while it can be read, and from the start each time.
+    LaunchedEffect(stay, seen) {
+        left = 5
+        if (stay || !seen) return@LaunchedEffect
+        val since = deck.mark ?: return@LaunchedEffect
+        while (left > 0) { delay(1_000); left-- }
+        deck.skip(failure, since)
+    }
     Column(Modifier.fillMaxWidth().border(1.dp, Cream.copy(.3f), Square).padding(28.dp)) {
         Mark(Symbol.Warning, Peach, 28)
         Label("This song isn’t available", Modifier.padding(top = 14.dp, bottom = 8.dp), 21, Cream, FontWeight.Bold)
         Label(if (stay) "YouTube Music can’t play it here." else "YouTube Music can’t play it here. Skipping in $left ${if (left == 1) "second" else "seconds"}.", size = 15, color = Haze)
         Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Action("Skip now", tone = Tone.GOLD, height = 44.dp) { deck.skip(failure) }
-            if (!stay) TextLink("Stay", tint = Cream) { kept = true }
+            if (!stay) TextLink("Stay", tint = Cream) { deck.stay(failure) }
         }
     }
 }
@@ -300,7 +326,8 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
         if (track != null && track.duration > 0 && !track.failed) Timeline(track, Modifier.padding(horizontal = 24.dp), !track.ad) { deck.seek(it) }
         else Spacer(Modifier.height(44.dp))
         if (track?.ad == true) AdRow(track, deck)
-        else Buttons(track, deck)
+        // A failed song leaves by itself in a moment, so Pause has something to stop.
+        else Buttons(track, deck, now.failure != null && !now.stays && deck.mark != null)
     }
 }
 
@@ -346,7 +373,7 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
 internal fun on(label: String) = label.lowercase() in setOf("shuffle on", "shuffle: on", "repeat all", "repeat: all", "repeat on") || one(label)
 internal fun one(label: String) = label.lowercase() in setOf("repeat one", "repeat: one")
 
-@Composable private fun Buttons(track: Track?, deck: Deck) {
+@Composable private fun Buttons(track: Track?, deck: Deck, skips: Boolean = false) {
     val ready = track != null && !track.pauseOnly
     fun can(action: String) = ready && action in track.controls
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -360,7 +387,7 @@ internal fun one(label: String) = label.lowercase() in setOf("repeat one", "repe
             Tool(Symbol.Shuffle, if (mixed) "Turn shuffle off" else "Shuffle", tint = if (mixed) Peach else Cream, enabled = can("shuffle")) { deck.send("shuffle") }
             Tool(Symbol.Previous, "Previous", tint = Cream, enabled = can("previous")) { deck.send("previous") }
         }
-        Big(track, deck)
+        Big(track, deck, skips)
         if (track?.episode == true) {
             Tool(Symbol.Forward, "Forward 15 seconds", tint = Cream, enabled = ready) { deck.seek((track.position + 15).coerceAtMost(track.duration)) }
             Tool(Symbol.Moon, "Sleep timer", tint = Cream, enabled = ready, press = deck::sleep)
@@ -375,8 +402,8 @@ internal fun one(label: String) = label.lowercase() in setOf("repeat one", "repe
 
 internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toString() else "%.2f".format(java.util.Locale.ROOT, speed).trimEnd('0')) + "×"
 
-@Composable private fun Big(track: Track?, deck: Deck) {
-    val playing = track?.playing == true
+@Composable private fun Big(track: Track?, deck: Deck, skips: Boolean) {
+    val playing = track?.playing == true || skips
     var guess by remember(playing, track?.id) { mutableStateOf(playing) }
     LaunchedEffect(guess) { if (guess != playing) { delay(3_000); guess = playing } }
     val source = remember { MutableInteractionSource() }
@@ -464,7 +491,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     LaunchedEffect(shown, track.playing) { if (shown && track.playing) { delay(3_500); shown = false } }
     Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Show the controls") { shown = !shown }) {
         AnimatedVisibility(shown, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick())) {
-            Column(Modifier.fillMaxSize().background(Night.copy(.5f)).safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.SpaceBetween) {
+            Column(Modifier.fillMaxSize().departing(!shown).background(Night.copy(.5f)).safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
                         Label(track.title, size = 17, color = Cream, weight = FontWeight.Bold, lines = 1)

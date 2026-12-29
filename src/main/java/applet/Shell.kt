@@ -68,7 +68,7 @@ private fun MainActivity.appInfo() =
 
     CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs) {
         Crossfade(fresh || desk == null, Modifier.fillMaxSize(), Motion.page(), "welcome") { welcome ->
-            if (welcome) Box(Modifier.fillMaxSize()) {
+            if (welcome) Box(Modifier.fillMaxSize().departing(!fresh && desk != null)) {
                 Welcome(status, mounted && !openingSite && !loading, slots.size > 1, ::visit,
                     if (signedOut) ({ tour() }) else null, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
                 Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -76,7 +76,7 @@ private fun MainActivity.appInfo() =
                     else if (stage.pages.lastOrNull() == Local.Accounts) Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { Accounts(stage) { stage.back() } }
                 }
                 MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
-            } else if (desk != null) Frame(desk)
+            } else if (desk != null) Box(Modifier.fillMaxSize().departing(fresh)) { Frame(desk) }
         }
         Layers(stage, desk)
     }
@@ -105,6 +105,8 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
         if (name in live?.track?.tabs.orEmpty()) live?.command("tab", tab = name)
     }
     val now = desk.now()
+    var front by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { repeatOnLifecycle(Lifecycle.State.STARTED) { front = true; try { awaitCancellation() } finally { front = false } } }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
@@ -113,11 +115,11 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
                 MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter))
             }
             AnimatedVisibility(bottom, enter = expandVertically(Motion.page()) + fadeIn(Motion.quick()), exit = shrinkVertically(Motion.leave()) + fadeOut(Motion.quick())) {
-                Mini(desk, now, Modifier.onGloballyPositioned { bar = it.boundsInRoot() }) { cover = it }
+                Mini(desk, now, Modifier.departing(!bottom).onGloballyPositioned { bar = it.boundsInRoot() }) { cover = it }
             }
             AnimatedVisibility(place.path != "#typing",
                 enter = expandVertically(Motion.page()), exit = shrinkVertically(Motion.leave())) {
-                Column(Modifier.background(paper).navigationBarsPadding()) {
+                Column(Modifier.departing(place.path == "#typing").background(paper).navigationBarsPadding()) {
                     Tabs(tabOf(place.path) ?: tab) { next ->
                         stage.close()
                         val same = place.path == next.path || next == Tab.LIBRARY && place.path == catalogMemory.collection
@@ -127,7 +129,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
             }
             if (place.path == "#typing" && bottom) Spacer(Modifier.navigationBarsPadding())
         }
-        PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { stage.pull(Grip.PANEL) }, { Mini(desk, now) }) { name -> Panel(desk, name) }
+        PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { stage.pull(Grip.PANEL) }, { Mini(desk, now) }, front) { name -> Panel(desk, name) }
         if (stage.lift.up) MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
 }
@@ -219,17 +221,18 @@ private val Unanswered = setOf("slow", "failed")
     val near = far * 3 / 8
     // A new proof starts with a new transition. Pages keep where they were scrolled to, and nothing else.
     val proofs = desk.stage.proofs
-    key(proofs) { AnimatedContent(screen, Modifier.fillMaxSize().graphicsLayer {
-        val part = desk.stage.pull(Grip.PAGE)
-        translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
-    }, transitionSpec = {
+    key(proofs) { AnimatedContent(screen, Modifier.fillMaxSize(), transitionSpec = {
         when { way > 0 -> Motion.push(far); way < 0 -> Motion.pop(far); else -> Motion.swap(if (tabOf(targetState.place.path).rank() >= tabOf(initialState.place.path).rank()) near else -near) }
     }, contentKey = { it.place.serial }, label = "page") { shown ->
         val current = shown === screen
         // A page on its way out shows nothing of an account that is no longer proven.
         val clear = current || proven || touring && lastOwner == null
         DisposableEffect(shown) { onDispose { if (shown !== screen) shown.last = null } }
-        Column(Modifier.fillMaxSize().background(paper)) {
+        // Only the page that Back would close follows the finger, not the one that comes after it.
+        Column(Modifier.fillMaxSize().graphicsLayer {
+            val part = desk.stage.pull(Grip.PAGE, shown.place.serial)
+            translationX = part * 24.dp.toPx(); scaleX = 1f - part * .04f; scaleY = scaleX
+        }.departing(!current).background(paper)) {
             if (!clear) return@Column
             if (current && expired) Strip("Google signed this account out.", Symbol.Warning, "Sign in", desk::signIn)
             if (current && trouble == "account") Unproven(desk)
@@ -297,16 +300,16 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     SideEffect { depth = stage.pages.size }
     val deeper = stage.pages.size >= before
     val far = with(androidx.compose.ui.platform.LocalDensity.current) { Motion.shift.roundToPx() }
-    AnimatedContent(open, Modifier.fillMaxSize().graphicsLayer {
-        val part = stage.pull(Grip.LOCAL)
-        translationX = part * 24.dp.toPx()
-        alpha = 1f - part * .15f
-    }, transitionSpec = { if (deeper) Motion.push(far) else Motion.pop(far) }, label = "local") { local ->
+    AnimatedContent(open, Modifier.fillMaxSize(), transitionSpec = { if (deeper) Motion.push(far) else Motion.pop(far) }, label = "local") { local ->
         val born = remember { stage.proofs }
         // One that is sliding out does not come back with the next proof.
         val clear = local == open || born == stage.proofs
         if (local == null) Spacer(Modifier.fillMaxSize())
-        else Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { if (clear && (!local.private || proven)) LocalPage(desk, local) { stage.back() } }
+        else Box(Modifier.fillMaxSize().graphicsLayer {
+            val part = stage.pull(Grip.LOCAL, local)
+            translationX = part * 24.dp.toPx()
+            alpha = 1f - part * .15f
+        }.departing(local != open).background(paper).pointerInput(Unit) { detectTapGestures { } }) { if (clear && (!local.private || proven)) LocalPage(desk, local) { stage.back() } }
     }
     val settling = stage.pages.any { it is Local.Settings }
     LaunchedEffect(settling, owner) {

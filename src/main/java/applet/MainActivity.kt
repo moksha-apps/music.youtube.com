@@ -131,10 +131,10 @@ class MainActivity : ComponentActivity() {
         if (hold != null) selected = -1
         attempt = (if (aside != null) aside.second else choices.attempt)?.takeIf { it.handle == current }
         val gesture = object : androidx.activity.OnBackPressedCallback(false) {
-            override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) { stage?.grab() }
+            override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) { stage?.grab(place.serial) }
             override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) { stage?.drag(backEvent.progress) }
             override fun handleOnBackCancelled() { stage?.rest() }
-            override fun handleOnBackPressed() { if (stage?.letGo() != false) back() else stage?.rest() }
+            override fun handleOnBackPressed() { if (stage?.letGo(place.serial) != false) back() else stage?.rest() }
         }
         onBackPressedDispatcher.addCallback(this, gesture)
         // With nothing left to close, Android plays its own way out of the app.
@@ -1057,7 +1057,6 @@ class MainActivity : ComponentActivity() {
 
     internal fun back() {
         if (stage?.back() == true) return
-        stage?.rest()
         retreat()
     }
 

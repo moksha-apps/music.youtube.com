@@ -91,13 +91,14 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
     var last by remember { mutableStateOf(SheetState("menu", emptyList())) }
     val now = remember(mode, all) { SheetState(mode, all) }
     if (lost) { if (last.rows.isNotEmpty()) last = SheetState("menu", emptyList()) } else if (all.isNotEmpty()) last = now
+    val current = last.mode
     AnimatedContent(last, Modifier.fillMaxWidth(), transitionSpec = {
         (fadeIn(Motion.quick()) togetherWith fadeOut(Motion.press())) using SizeTransform(false) { _, _ -> Motion.page() }
     }, contentKey = { it.mode }, label = "sheet") { shown ->
         val last = shown.rows
         val off = busy || all.isEmpty() || shown.mode != mode
         val press: (Choice) -> Unit = { if (!off) press(it) }
-        Column {
+        Column(Modifier.departing(shown.mode != current)) {
             when (shown.mode) {
                 "credits" -> {
                     SheetTitle("Song credits", title)

@@ -13,6 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -230,9 +234,28 @@ internal fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier
     }
 }
 
-/** A dragged row on its way from where the finger let go to its place in the list. */
+/** Dragged rows on their way from where the finger let go to their places in the list. Several can be on their way at once. */
 @Stable
-internal class Landing(val key: String, from: Float) { val left = Animatable(from) }
+internal class Landings(private val scope: kotlinx.coroutines.CoroutineScope) {
+    private val all = mutableStateMapOf<String, Animatable<Float, AnimationVector1D>>()
+    operator fun contains(key: String) = key in all
+    fun left(key: String) = all[key]?.value ?: 0f
+    fun start(key: String, from: Float) {
+        val way = Animatable(from)
+        all[key] = way
+        scope.launch { way.animateTo(0f, Motion.settle()); if (all[key] === way) all.remove(key) }
+    }
+    /** A finger takes the row again, from where it is now. */
+    fun take(key: String) = left(key).also { all.remove(key) }
+}
+
+/** What is on its way out may still be seen, but it takes no touch, no key and no action of a screen reader. */
+internal fun Modifier.departing(gone: Boolean): Modifier = composed {
+    val now by rememberUpdatedState(gone)
+    pointerInput(Unit) {
+        awaitPointerEventScope { while (true) { val event = awaitPointerEvent(PointerEventPass.Initial); if (now) event.changes.forEach { it.consume() } } }
+    }.onPreviewKeyEvent { now && it.key != Key.Back }.then(if (gone) Modifier.clearAndSetSemantics { } else Modifier)
+}
 
 /** Text so large that a line with a button beside it needs two rows. */
 @Composable

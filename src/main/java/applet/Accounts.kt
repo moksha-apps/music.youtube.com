@@ -82,9 +82,11 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
     var order by remember(accounts) { mutableStateOf(accounts) }
     var held by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
-    var landing by remember { mutableStateOf<Landing?>(null) }
     val scope = rememberCoroutineScope()
+    val landings = remember { Landings(scope) }
+    fun top(handle: String?) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == handle }?.offset
     fun drag(handle: String, delta: Float) {
+        if (held != handle) return
         offset += delta
         val rows = list.layoutInfo.visibleItemsInfo
         val mine = rows.firstOrNull { it.key == handle } ?: return
@@ -96,25 +98,39 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
         offset += mine.offset - over.offset + if (to > from) mine.size - over.size else 0
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
-    fun drop() {
-        val to = order.indexOfFirst { it.handle == held }
+    fun drop(handle: String) {
+        if (held != handle) return
+        val to = order.indexOfFirst { it.handle == handle }
         val account = order.getOrNull(to)
-        if (account != null) Landing(account.handle, offset).let { landing = it; scope.launch { it.left.animateTo(0f, Motion.settle()); if (landing === it) landing = null } }
+        if (account != null) landings.start(handle, offset)
         held = null
         offset = 0f
         if (account != null && accounts.indexOf(account) != to) reorder(account, to)
     }
+    // The gesture was taken away before the finger lifted. That chooses nothing, so every row goes back.
+    fun cancel(handle: String) {
+        if (held != handle) return
+        val from = accounts.indexOfFirst { it.handle == handle }
+        val now = top(handle)
+        val then = top(order.getOrNull(from)?.handle)
+        if (now != null) landings.start(handle, offset + if (then != null) now - then else 0)
+        order = accounts
+        held = null
+        offset = 0f
+    }
     // A running gesture keeps its first lambda, so it reaches the current ones through these.
     val move by rememberUpdatedState(::drag)
     val settle by rememberUpdatedState(::drop)
+    val undo by rememberUpdatedState(::cancel)
     Column(Modifier.fillMaxSize()) {
         PageBar("Manage accounts", back)
         LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(bottom = 24.dp)) {
             item("top") { Eyebrow("On this phone", Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp)) }
             itemsIndexed(order, { _, it -> it.handle }) { index, account ->
                 val lifted = held == account.handle
-                val fall = landing?.takeIf { it.key == account.handle }
-                val place = if (lifted || fall != null) Modifier.zIndex(1f).graphicsLayer { translationY = if (lifted) offset else fall?.left?.value ?: 0f }.background(card) else Modifier.animateItem()
+                // A row that is gone, or scrolled away, can't be held any more.
+                DisposableEffect(account.handle) { onDispose { undo(account.handle) } }
+                val place = if (lifted || account.handle in landings) Modifier.zIndex(1f).graphicsLayer { translationY = if (lifted) offset else landings.left(account.handle) }.background(card) else Modifier.animateItem()
                 Box(place.semantics {
                     if (!damaged) customActions = buildList {
                         if (index > 0) add(CustomAccessibilityAction("Move up") { reorder(account, index - 1); true })
@@ -124,7 +140,10 @@ private const val DAMAGED = "Some account records on this phone are damaged. The
                     AccountRow(account, account.state, {
                         Row {
                             if (order.size > 1 && !damaged) Box(Modifier.pointerInput(account.handle) {
-                                detectDragGestures({ held = account.handle; offset = landing?.takeIf { it.key == account.handle }?.left?.value ?: 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
+                                detectDragGestures({
+                                    // One row at a time. A second finger waits for the first.
+                                    if (held == null) { held = account.handle; offset = landings.take(account.handle); haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                }, { settle(account.handle) }, { undo(account.handle) }) { change, by ->
                                     change.consume()
                                     move(account.handle, by.y)
                                 }

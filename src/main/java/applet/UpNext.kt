@@ -102,8 +102,8 @@ internal fun Transport.queueView(): QueueView {
     var order by remember(rest.map { it.key }) { mutableStateOf(rest) }
     var held by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
-    var landing by remember { mutableStateOf<Landing?>(null) }
     val scope = rememberCoroutineScope()
+    val landings = remember { Landings(scope) }
     fun top(key: String?) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.offset
     val haptic = LocalHapticFeedback.current
     val byKey = rest.associateBy { it.key }
@@ -114,6 +114,7 @@ internal fun Transport.queueView(): QueueView {
     if (selecting) HoldBack { picked = null }
 
     fun drag(row: QueueRow, delta: Float) {
+        if (held != row.key) return
         offset += delta
         val items = list.layoutInfo.visibleItemsInfo
         val mine = items.firstOrNull { it.key == row.key } ?: return
@@ -127,31 +128,42 @@ internal fun Transport.queueView(): QueueView {
         offset += mine.offset - over.offset + if (to > from) mine.size - over.size else 0
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
-    fun drop() {
-        val row = byKey[held]
+    /** Puts the rows back. Returns how much farther the one that was held has to go. */
+    fun undo(key: String): Float {
+        val now = top(key)
+        val then = top(order.getOrNull(rest.indexOfFirst { it.key == key })?.key)
+        order = rest
+        return if (now != null && then != null) (now - then).toFloat() else 0f
+    }
+    // The gesture was taken away before the finger lifted. That chooses nothing.
+    fun cancel(key: String) {
+        if (held != key) return
+        val left = offset + undo(key)
+        held = null
+        offset = 0f
+        if (key in byKey) landings.start(key, left)
+    }
+    fun drop(key: String) {
+        if (held != key) return
+        val row = byKey[key]
         // The place it was let go in, which can be the one it started from.
-        val to = order.indexOfFirst { it.key == held }
-        val from = rest.indexOfFirst { it.key == held }
+        val to = order.indexOfFirst { it.key == key }
+        val from = rest.indexOfFirst { it.key == key }
         // A song that can't be played has no place in the order, so the nearest one that has counts.
         val at = (if (to > from) to downTo from else to..from).firstNotNullOfOrNull { place -> rest.getOrNull(place)?.takeIf { it.movable } }
         var left = offset
-        if (row != null && at != null && at.key != row.key && !deck.move(row, at)) {
-            // It goes back to where it started, so the way there is longer.
-            val now = top(row.key)
-            val then = top(order.getOrNull(from)?.key)
-            if (now != null && then != null) left += now - then
-            order = rest
-        }
-        if (row != null) Landing(row.key, left).let { landing = it; scope.launch { it.left.animateTo(0f, Motion.settle()); if (landing === it) landing = null } }
+        if (row != null && at != null && at.key != key && !deck.move(row, at)) left += undo(key)
+        if (row != null) landings.start(key, left)
         held = null
         offset = 0f
     }
     // A running gesture keeps its first lambda, so it reaches the current ones through these.
     val move by rememberUpdatedState(::drag)
     val settle by rememberUpdatedState(::drop)
+    val back by rememberUpdatedState(::cancel)
 
     Column(Modifier.fillMaxSize()) {
-        AnimatedContent(selecting, transitionSpec = { Motion.still() }, label = "queue head") { on ->
+        AnimatedContent(selecting, transitionSpec = { Motion.still() }, label = "queue head") { on -> Box(Modifier.departing(on != selecting)) {
             if (on) {
                 val count = rest.count { it.key in picked.orEmpty() }
                 Column {
@@ -179,17 +191,22 @@ internal fun Transport.queueView(): QueueView {
                     items(view.chips, { it.title }) { chip -> Chip(chip.title, chip.on) { deck.tune(chip) } }
                 }
             }
-        }
+        } }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, contentPadding = PaddingValues(bottom = 24.dp)) {
             if (head != null && !selecting) item("current") { Line(head, null, false, moving, view.ready, Modifier.animateItem(), {}, { deck.menu(head) }) }
             items(order, { it.key }) { stale ->
                 val row = byKey[stale.key] ?: stale
                 val lifted = held == row.key
                 val rise = androidx.compose.animation.core.animateFloatAsState(if (lifted) 1f else 0f, Motion.press(), label = "lift")
-                val fall = landing?.takeIf { it.key == row.key }
-                val place = if (lifted || fall != null) Modifier.zIndex(1f).graphicsLayer { translationY = if (lifted) offset else fall?.left?.value ?: 0f; scaleX = 1f + .02f * rise.value; scaleY = scaleX } else Modifier.animateItem()
-                val grip = if (selecting || !row.movable) null else Modifier.pointerInput(row.key) {
-                    detectDragGestures({ held = row.key; offset = landing?.takeIf { it.key == row.key }?.left?.value ?: 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }, { settle() }, { settle() }) { change, by ->
+                val place = if (lifted || row.key in landings) Modifier.zIndex(1f).graphicsLayer { translationY = if (lifted) offset else landings.left(row.key); scaleX = 1f + .02f * rise.value; scaleY = scaleX } else Modifier.animateItem()
+                val loose = !selecting && row.movable
+                // A row that is gone, scrolled away or fixed now can't be held any more.
+                DisposableEffect(row.key, loose) { onDispose { back(row.key) } }
+                val grip = if (!loose) null else Modifier.pointerInput(row.key) {
+                    detectDragGestures({
+                        // One row at a time. A second finger waits for the first.
+                        if (held == null) { held = row.key; offset = landings.take(row.key); haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                    }, { settle(row.key) }, { back(row.key) }) { change, by ->
                         change.consume()
                         move(row, by.y)
                     }

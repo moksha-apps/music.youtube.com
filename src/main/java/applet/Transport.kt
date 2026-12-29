@@ -142,6 +142,7 @@ class Transport(private val context: Context, private val browser: Session,
     /** Ends every start that would have come by itself. */
     private fun rest() {
         stopGuide()
+        failure?.let(::stay)
         gap = null
         stopped = true
         pauses++
@@ -276,6 +277,11 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** The failed start on screen. Null while anything else plays or the account isn't certain. */
     internal val failure get() = track?.takeIf { it.failed }?.let { song -> owner?.takeIf { it == currentOwner() }?.let { Failure(song.id, it, generation) } }
+
+    // The failure the listener chose to stay with. It outlives a check of the account and ends with the song or the player.
+    private var stayed by mutableStateOf<Pair<String, String>?>(null)
+    internal val stays get() = failure.let { it != null && it.owner to it.id == stayed }
+    internal fun stay(shown: Failure) { if (shown == failure) stayed = shown.owner to shown.id }
 
     /** Leaves a song the site can't play where it is and goes on with the next one added here. False when there is none. */
     internal fun skipFailed(): Boolean = takeWaiting()
@@ -605,6 +611,7 @@ class Transport(private val context: Context, private val browser: Session,
         endRequest()
         resetPlayback()
         forgetGap()
+        stayed = null
     }
 
     /** Forgets the song before an account check, and where it was in the queue. */
@@ -896,6 +903,7 @@ class Transport(private val context: Context, private val browser: Session,
         if (handed == next.id && next.playing && next.position < next.duration - 5) handed = ""
         if (before != null && (before.id != next.id || before.pauseOnly != next.pauseOnly)) releaseMedia()
         track = next
+        if (next.id.isNotBlank() && !next.failed) stayed = null
         heard(next)
         followQueue()
         resume()
