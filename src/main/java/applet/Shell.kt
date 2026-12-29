@@ -289,6 +289,9 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             }, ended)
         }
         base == "/library" || base in collections -> LibraryPage(base, page, trouble, list, memory.order, memory.grid, { order, grid -> memory.display(base, order, grid) }, ended)
+        // The site keeps an artist's discography under a channel address, so this comes before the artist's own page.
+        hint?.kind == ARTIST_SHELF -> if (base == "/playlist") ArtistSongsPage(hint, page, trouble, list, ended)
+            else ShelvesPage(place.path, hint.title, page, trouble, list, ended, hint)
         base.startsWith("/podcast/") -> EpisodePageView(hint, page, trouble, list)
         base.startsWith("/channel/") || base.startsWith("/@") -> if (page != null && page.header == null) ShelvesPage(place.path, hint?.title.orEmpty(), page, trouble, list, ended)
             else ArtistPage(place.path, hint, page, trouble, list, ended)
@@ -374,8 +377,9 @@ private fun Tab?.rank() = this?.ordinal ?: 9
                 ShareSheet(sheet.item, { stage.messages.show(it) }, { turn != null && desk?.turn(sheet.player) == turn }, shut)
             }
             Local.HistoryOptions -> {
-                SheetTitle("Watch history")
-                SheetRow("Pause or clear history", Symbol.Pause, value = "In Settings") { desk?.local(Local.Settings) }
+                SheetTitle("History")
+                SheetRow("Pause history", Symbol.Pause, value = "In Settings") { desk?.local(Local.Settings) }
+                SheetRow("Clear all", Symbol.Trash, value = "In Settings", danger = true) { desk?.local(Local.Settings) }
                 SheetRow("Manage on Google", Symbol.Site, value = "Opens page") { desk?.visit() }
             }
             is Local.Menu -> if (desk != null) {

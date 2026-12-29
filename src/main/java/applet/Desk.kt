@@ -200,7 +200,8 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         if (place.page) { stage.sheet = null; if (stage.pages.lastOrNull() != place) stage.pages.add(place) } else stage.sheet = place
     }
     override fun next() { val page = browser ?: return; scope.launch { page.turn() } }
-    override fun more(shelf: Shelf) { if (shelf.more.isNotEmpty()) open(shelf.more, Entry("", shelf.title)) else local(Local.ShelfOf(shelf)) }
+    override fun more(shelf: Shelf) { if (shelf.more.isNotEmpty()) open(shelf.more, shelf.by ?: Entry("", shelf.title)) else local(Local.ShelfOf(shelf)) }
+    override fun turnTo(path: String, hint: Entry?) = app.go(path, hint, replace = true, way = 0)
     override fun mood(entry: Entry) {
         if (guest) return ask("Open ${entry.title} on YouTube Music?", "Sign in to browse moods here.", "Open page") { visit() }
         app.choose(entry.path.removePrefix("mood:"), entry.title, true) { if (!it) refused("This mood changed. Pull down to refresh the page.") }
@@ -338,6 +339,14 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         // The site has no button here that surely opens its menu, so the rest is on its page.
         if (!menu.player && !guest && entry.menu.isEmpty() && entry.route.isNotEmpty())
             add(MenuLine(30, "More options", Symbol.Site, run = { stage.sheet = null; handoff("See all options of “${entry.title}”?", "This list opens on YouTube Music, with its own menu for each line.") { finish(entry.route) } }))
+        val channel = Regex("/channel/UC[A-Za-z0-9_-]{22}").matchEntire(entry.path.ifEmpty { entry.route }.substringBefore('?'))?.value
+        if (menu.whole && channel != null) {
+            add(MenuLine(18, "Open channel on YouTube", Symbol.Site, run = {
+                stage.sheet = null
+                if (!app.system(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com$channel")))) said.show("No app on this phone can open it.")
+            }, detail = "Opens your YouTube app or browser"))
+            add(MenuLine(19, "Copy link", Symbol.Copy, run = { stage.sheet = null; app.copy("https://music.youtube.com$channel"); said.show("Copied") }))
+        }
         if (menu.player || shareAddress(entry.path.ifEmpty { entry.route }) != null) add(MenuLine(20, "Share", Symbol.Share, run = { if (menu.player) shareSong() else share(entry) }))
     }
 

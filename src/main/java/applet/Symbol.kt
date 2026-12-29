@@ -74,6 +74,7 @@ internal enum class Symbol(val outline: String, val solid: Boolean = false) {
     Speaker("M4 10v4h3.500L12 18V6L7.500 10zM15 9.500a4 4 0 0 1 0 5M17.500 7a7.500 7.500 0 0 1 0 10"),
     Flag("M6 21V4.500h11l-2 4 2 4H6"),
     Edit("M4 20l1-4L16.500 4.500l3 3L8 19zM14 7l3 3"),
+    Minus("M4 12a8 8 0 1 0 16 0a8 8 0 1 0 -16 0M8.500 12h7"),
     Trash("M5 7h14M9.500 7V4.500h5V7M7 7l.800 13h8.400L17 7M10.500 10.500v6M13.500 10.500v6"),
     Refresh("M19 9a7.500 7.500 0 1 0 .500 5M19.500 4.500V9H15"),
     Warning("M12 4.500 21 19.500H3zM12 10v4.500M12 17v.010"),

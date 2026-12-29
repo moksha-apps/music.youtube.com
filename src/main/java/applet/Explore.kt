@@ -57,7 +57,7 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
 }
 
 /** New releases, charts, podcasts and one mood: a title bar, the site's own filters and its shelves. */
-@Composable internal fun ShelvesPage(path: String, title: String, page: Page?, trouble: String, list: LazyListState, ended: Boolean = false) {
+@Composable internal fun ShelvesPage(path: String, title: String, page: Page?, trouble: String, list: LazyListState, ended: Boolean = false, artist: Entry? = null) {
     val host = LocalHost.current
     Endless(list, page)
     // The new-release and podcast pages keep one kind per shelf, so a chip can show just that kind.
@@ -65,7 +65,7 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
     val titles = page?.shelves.orEmpty().map { it.title }.filter(String::isNotBlank)
     val picks = if (path.startsWith("/new_releases") || path.startsWith("/podcasts")) titles.distinct() else emptyList()
     Column(Modifier.fillMaxSize()) {
-        PageBar(title, { host.back() })
+        PageBar(title, { host.back() }, detail = artist?.subtitle.orEmpty())
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) Loading { Row(Modifier.padding(Gutter), Arrangement.spacedBy(8.dp)) { repeat(3) { BoneShape(92.dp, 36.dp) } }; CoverBones(); SongBones(6) }
             else if (page == null) Trouble(trouble, title)
@@ -76,6 +76,12 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
                     }
                     if (page.filters.isNotEmpty()) item("filters") {
                         ChipRow(chosen = page.filters.indexOfFirst { it.selected }) { items(page.filters, { it.title }) { Chip(it.title, it.selected) { host.filter(it) } } }
+                    }
+                    val parts = artist?.credits.orEmpty()
+                    if (page.filters.isEmpty() && parts.size > 1) item("parts") {
+                        ChipRow(chosen = parts.indexOfFirst { it.path == path }) {
+                            items(parts, { it.path }) { Chip(it.title, it.path == path) { if (it.path != path) host.turnTo(it.path, artist) } }
+                        }
                     }
                     if (picks.size > 1) item("picks") {
                         ChipRow {
@@ -89,6 +95,11 @@ private val doors = listOf(Triple("New releases", "/new_releases", Symbol.Note),
                         if (artists) {
                             item("$index:title") { Heading(shelf.title.ifBlank { "Top artists" }) }
                             items(shelf.entries, { "$index:${it.id}" }) { SongRow(it, press = { it.go(host) }, options = false) }
+                        } else if (artist != null && !shelf.songs && shelf.entries.none { it.person }) {
+                            if (page.shelves.size > 1 && shelf.title.isNotEmpty()) item("$index:title") { Heading(shelf.title) }
+                            items(shelf.entries.chunked(2), { "$index:${it.first().id}" }) { pair ->
+                                Pairs(pair, Modifier.padding(top = 8.dp, bottom = 10.dp), 12) { entry, space -> CoverTile(entry, space) }
+                            }
                         } else shelf(shelf, "$index", host, few = if (only.isNotEmpty() || path == "/charts") 100 else 5)
                     }
                     foot(page, ended)

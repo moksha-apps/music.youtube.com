@@ -43,6 +43,8 @@ internal interface Host {
     fun menu(entry: Entry) {}
     /** Opens the site, where an episode can go on the list for later. */
     fun later(entry: Entry) {}
+    /** Shows [path] in place of this page, as a chip does. */
+    fun turnTo(path: String, hint: Entry?) {}
     fun mood(entry: Entry) {}
     fun filter(filter: SiteFilter) {}
     /** Opens the site at this page, for Subscribe or Save to library. */

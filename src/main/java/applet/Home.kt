@@ -14,23 +14,23 @@ private val Whole = Modifier.fillMaxHeight()
     val host = LocalHost.current
     when (kind) {
         "offline" -> Blank("You’re offline", "Pages need a connection. They come back when your phone does.", Art.Hills, Whole) {
-            Action("Retry", tone = Tone.MAIN) { host.retry() }
+            Action("Retry", tone = Tone.MAIN, icon = Symbol.Refresh) { host.retry() }
             Action("Open original page") { host.visit() }
         }
         "slow" -> Blank("$name is taking a while", "YouTube Music has not answered yet. You can wait, or look at the page itself.", Art.Bars, Whole) {
-            Action("Try again", tone = Tone.MAIN) { host.retry() }
+            Action("Try again", tone = Tone.MAIN, icon = Symbol.Refresh) { host.retry() }
             Action("Open original page") { host.visit() }
         }
         "region" -> Blank("Not available here", "YouTube Music says it doesn’t offer its catalogue in your current location.", Art.Hills, Whole) {
             Action("Open original page", tone = Tone.MAIN) { host.visit() }
-            Action("Try again") { host.retry() }
+            Action("Try again", icon = Symbol.Refresh) { host.retry() }
         }
-        "changed" -> Blank("YouTube Music changed", "This page no longer matches the applet. Carry on in the original page, or look for a newer applet in Moksha.", Art.Arcs, Whole) {
+        "changed" -> Blank("YouTube Music changed", "This page no longer matches the applet. Carry on in the original page, or look for a newer applet in Moksha.", Art.Peaks, Whole) {
             Action("Open original page", tone = Tone.MAIN) { host.visit() }
-            Action("Try again") { host.retry() }
+            Action("Try again", icon = Symbol.Refresh) { host.retry() }
         }
         else -> Blank("$name didn’t load", "YouTube Music answered with an error. Your library still works.", Art.Hills, Whole) {
-            Action("Try again", tone = Tone.MAIN) { host.retry() }
+            Action("Try again", tone = Tone.MAIN, icon = Symbol.Refresh) { host.retry() }
             Action("Open original page") { host.visit() }
         }
     }
@@ -104,27 +104,33 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
 
 @Composable internal fun ColumnScope.HomeBones() {
     Row(Modifier.padding(start = Gutter, top = 12.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp)) { listOf(64, 84, 72, 90).forEach { BoneShape(it.dp, 36.dp) } }
-    Bone(.32f, Modifier.padding(start = Gutter, top = 18.dp, bottom = 14.dp), 18)
     repeat(2) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
-            repeat(3) { BoneShape(0.dp, 0.dp, Modifier.weight(1f).aspectRatio(1f)) }
+        Row(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 16.dp), Arrangement.spacedBy(12.dp)) {
+            repeat(2) {
+                Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
+                    BoneShape(0.dp, 0.dp, Modifier.fillMaxWidth().aspectRatio(1f))
+                    Bone(.8f, size = 13)
+                    Bone(.55f, size = 11)
+                }
+            }
         }
     }
-    Bone(.28f, Modifier.padding(start = Gutter, top = 18.dp, bottom = 10.dp), 18)
-    SongBones(4)
 }
 
 /** Everything of one shelf the site has sent, as covers or songs. */
 @Composable internal fun ShelfPage(shelf: Shelf, back: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        PageBar(shelf.title, back)
+        val host = LocalHost.current
+        val named = shelf.title == "Listen again"
+        PageBar(shelf.by?.title ?: shelf.title, back, detail = if (shelf.by == null) "" else shelf.title) {
+            if (named && !host.guest) Tool(Symbol.Clock, "History") { host.open("/history") }
+        }
         if (shelf.songs) LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
             items(shelf.entries, { it.id }) { SongRow(it) }
         } else {
-            val named = shelf.title == "Listen again"
             LazyVerticalGrid(if (named) GridCells.Fixed(3) else GridCells.Adaptive(150.dp), Modifier.weight(1f), contentPadding = PaddingValues(Gutter),
-                horizontalArrangement = Arrangement.spacedBy(if (named) 8.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(if (named) 8.dp else 18.dp)) {
-                items(shelf.entries, { it.id }) { if (named) NamedCover(it, Modifier) else CoverTile(it, Modifier) }
+                horizontalArrangement = Arrangement.spacedBy(if (named) 10.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                items(shelf.entries, { it.id }) { CoverTile(it, Modifier) }
             }
         }
     }

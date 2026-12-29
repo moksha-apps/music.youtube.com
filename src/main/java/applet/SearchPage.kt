@@ -144,6 +144,17 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
 }
 
 /** Results as the site groups them: the best match on a card, then a few of each kind. */
+@Composable internal fun ResultBones() {
+    Row(Modifier.padding(start = Gutter, top = 10.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) { listOf(48, 72, 78, 74).forEach { BoneShape(it.dp, 36.dp) } }
+    repeat(8) { row ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 10.dp), Arrangement.spacedBy(12.dp)) {
+            BoneShape(40.dp, 40.dp, shape = androidx.compose.foundation.shape.CircleShape)
+            Column(Modifier.weight(1f)) { listOf(.4f + row % 3 * .1f, .85f, .6f).forEach { Bone(it, size = 11) } }
+        }
+        Divider()
+    }
+}
+
 @Composable internal fun ResultsPage(phrase: String, page: Page?, trouble: String, list: LazyListState, mine: Boolean, edit: () -> Unit,
                                      scope: (Boolean) -> Unit, ended: Boolean = false) {
     val host = LocalHost.current
@@ -157,10 +168,9 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
         if (mine && page != null && page.scopes.any { it.title == "Library" }) Scopes(true, scope)
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) Loading {
-                Row(Modifier.padding(start = Gutter, top = 10.dp, bottom = 16.dp), Arrangement.spacedBy(8.dp)) { listOf(48, 72, 78, 74).forEach { BoneShape(it.dp, 36.dp) } }
-                SongBones(8)
+                ResultBones()
             } else if (page == null) Trouble(trouble, "Search")
-            else if (page.rows.isEmpty()) Blank("Nothing for “$phrase”", "Check the spelling, or try fewer words. A line from the song works too.", Art.Orbit) {
+            else if (page.rows.isEmpty()) Blank("Nothing for “$phrase”", "Check the spelling, or try fewer words.", Art.Bottle, Modifier.fillMaxHeight()) {
                 Action("Change search", tone = Tone.MAIN, action = edit)
             } else LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 24.dp)) {
                 if (page.filters.isNotEmpty()) item("kinds") {

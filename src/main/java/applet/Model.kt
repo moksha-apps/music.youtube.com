@@ -86,7 +86,8 @@ internal fun entry(id: String, row: JSONObject): Entry {
         filters == other.filters && scopes == other.scopes && choosers == other.choosers && entries == other.entries
 }
 
-@Immutable class Shelf(val title: String, val entries: List<Entry>) {
+/** [by] says whose shelf it is, for the heading of the page behind "More". */
+@Immutable class Shelf(val title: String, val entries: List<Entry>, val by: Entry? = null) {
     val more = entries.firstOrNull { it.more.isNotEmpty() }?.more.orEmpty()
     /** Songs read as a list. Everything else reads as covers. */
     val songs = entries.count { it.path.startsWith("/watch?") && !it.wide } * 2 > entries.size

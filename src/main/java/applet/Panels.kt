@@ -54,7 +54,7 @@ import kotlinx.coroutines.*
     if (view.rows.isEmpty()) {
         if (!view.late && !view.failed) Loading(Modifier.padding(28.dp, 24.dp)) {
             repeat(8) { Bone(listOf(.6f, .8f, .5f, .7f)[it % 4], Modifier.padding(vertical = 13.dp), 18) }
-        } else Missing(view, "No lyrics for this one", "The label hasn’t supplied any.", Art.Arcs, visit)
+        } else Missing(view, "No lyrics for this one", "The label hasn’t supplied any.", Art.Bottle, visit)
         return
     }
     val list = rememberLazyListState()

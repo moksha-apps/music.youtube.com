@@ -14,10 +14,52 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 
+/** Marks a page that was opened from "More" beside a shelf of an artist. */
+internal const val ARTIST_SHELF = "artist shelf"
+
+/** Gives each shelf the name of its artist, and the albums and singles the way to each other. */
+private fun Page.byArtist(artist: String): List<Shelf> {
+    val records = shelves.filter { it.more.isNotEmpty() && Regex("albums|singles.*|live.*", RegexOption.IGNORE_CASE).matches(it.title) }.map { Link(it.title, it.more) }
+    return shelves.map { shelf ->
+        val record = records.any { it.path == shelf.more }
+        Shelf(shelf.title, shelf.entries, Entry("", artist, if (record) if (records.size > 1) "Discography" else shelf.title else if (shelf.title == "Top songs") "Songs" else shelf.title,
+            kind = ARTIST_SHELF, credits = if (record) records else emptyList()))
+    }
+}
+
+/** Every song of an artist, which the site keeps as a playlist. */
+@Composable internal fun ArtistSongsPage(artist: Entry, page: Page?, trouble: String, list: LazyListState, ended: Boolean = false) {
+    val host = LocalHost.current
+    Endless(list, page)
+    Column(Modifier.fillMaxSize()) {
+        PageBar(artist.title, { host.back() }, detail = artist.subtitle)
+        Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
+            if (!ready) Loading { SongBones(8) }
+            else if (page == null) Trouble(trouble, "This page")
+            else LazyColumn(Modifier.fillMaxSize(), list) {
+                val ways = page.header?.actions.orEmpty()
+                val shuffle = ways.firstOrNull { it.title.contains("shuffle", true) }?.path
+                val first = page.rows.firstOrNull { it.playable != null }
+                val play = ways.firstOrNull { !it.title.contains("shuffle", true) && !it.title.contains("mix", true) && !it.title.contains("radio", true) }?.path ?: first?.playable
+                if (play != null) item("ways") {
+                    Row(Modifier.fillMaxWidth().padding(Gutter, 12.dp), Arrangement.spacedBy(10.dp)) {
+                        Action("Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play, first) }
+                        if (shuffle != null) Action("Shuffle", Modifier.weight(1f), icon = Symbol.Shuffle) { host.play(shuffle, page.header) }
+                    }
+                }
+                if (page.rows.isEmpty()) item("empty") { Blank("No songs yet", "The site lists nothing on this page.", Art.Bars) }
+                items(page.rows, { it.id }) { if (it.path.startsWith("/watch?")) SongRow(it, Modifier.animateItem()) else PlaceRow(it, Modifier.animateItem()) }
+                foot(page, ended)
+            }
+        }
+    }
+}
+
 /** An artist or a profile. */
 @Composable internal fun ArtistPage(path: String, hint: Entry?, page: Page?, trouble: String, list: LazyListState, ended: Boolean = false) {
     val host = LocalHost.current
     val header = page?.header ?: hint
+    val shelves = remember(page, header?.title) { page?.byArtist(header?.title.orEmpty()).orEmpty() }
     Endless(list, page)
     if (kindOf(path, page?.header) == "Profile") { ProfilePage(page!!, list, ended); return }
     if (page == null && trouble.isNotEmpty() && hint == null) {
@@ -56,7 +98,7 @@ import androidx.compose.ui.unit.em
             }
             when {
                 page != null -> {
-                    page.shelves.forEachIndexed { index, shelf -> shelf(shelf, "$index", host) }
+                    shelves.forEachIndexed { index, shelf -> shelf(shelf, "$index", host) }
                     if (proven?.description?.isNotBlank() == true) item("about") {
                         Column(Modifier.padding(horizontal = Gutter, vertical = 20.dp)) {
                             Label("About", Modifier.padding(bottom = 8.dp).semantics { heading() }, 18, weight = FontWeight.Bold)
@@ -96,7 +138,10 @@ import androidx.compose.ui.unit.em
     val host = LocalHost.current
     val header = page.header ?: return
     Column(Modifier.fillMaxSize()) {
-        PageBar("Profile", { host.back() }) { Tool(Symbol.Share, "Share ${header.title}") { host.share(header) } }
+        PageBar("", { host.back() }) {
+            Tool(Symbol.Share, "Share ${header.title}") { host.share(header) }
+            Tool(Symbol.More, "Options for ${header.title}") { host.pageMenu(header) }
+        }
         LazyColumn(Modifier.weight(1f), list) {
             item("header") {
                 Row(Modifier.fillMaxWidth().padding(Gutter), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
@@ -107,10 +152,16 @@ import androidx.compose.ui.unit.em
                     }
                 }
             }
-            item("public") { Strip("Only public playlists show here.", Symbol.Globe) }
+            // The site offers Subscribe on every profile but your own.
+            if (header.buttons.none { it.title.startsWith("Subscri", true) }) item("public") { Strip("Only public playlists show here.", Symbol.Globe, "Privacy") { host.local(Local.Settings) } }
             page.shelves.forEachIndexed { index, shelf ->
-                if (shelf.title.isNotEmpty()) item("t$index") { Heading(shelf.title) }
-                items(shelf.entries, { "$index:${it.id}" }) { if (it.path.startsWith("/watch")) SongRow(it) else PlaceRow(it) }
+                if (shelf.songs || shelf.entries.any { it.person }) shelf(shelf, "$index", host)
+                else {
+                    if (shelf.title.isNotEmpty()) item("t$index") { Heading(shelf.title, more = "More".takeIf { shelf.more.isNotEmpty() }) { host.more(shelf) } }
+                    items(shelf.entries.chunked(2), { "$index:${it.first().id}" }) { pair ->
+                        Pairs(pair, Modifier.padding(top = 4.dp, bottom = 12.dp), 12) { entry, space -> CoverTile(entry, space) }
+                    }
+                }
             }
             if (page.rows.isEmpty()) item("empty") { Label("No public playlists.", Modifier.padding(Gutter), color = muted) }
             foot(page, ended)

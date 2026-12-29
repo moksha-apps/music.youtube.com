@@ -37,11 +37,14 @@ import androidx.compose.ui.unit.em
     if (image.isNotEmpty()) Cover(image, Modifier.size(side.dp), true)
     else Box(Modifier.size(side.dp).background(fog, CircleShape).border(1.dp, line, CircleShape), Alignment.Center) { Mark(Symbol.Person, muted, side * 5 / 8) }
 
-@Composable internal fun PageBar(title: String, back: () -> Unit, divider: Boolean = true, close: Boolean = false, actions: @Composable RowScope.() -> Unit = {}) {
+@Composable internal fun PageBar(title: String, back: () -> Unit, divider: Boolean = true, close: Boolean = false, detail: String = "", actions: @Composable RowScope.() -> Unit = {}) {
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Tool(if (close) Symbol.Close else Symbol.Back, if (close) "Close" else "Back", press = back)
-            Label(title, Modifier.weight(1f).padding(start = 4.dp).semantics { heading() }, 18, weight = FontWeight.Bold, lines = 1, tracking = (-.01).em)
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Label(title, Modifier.semantics { heading() }, 18, weight = FontWeight.Bold, lines = 1, tracking = (-.01).em)
+                if (detail.isNotEmpty()) Label(detail, size = 13, color = muted, lines = 1)
+            }
             actions()
         }
         if (divider) Divider()

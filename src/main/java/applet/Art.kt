@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 
 /** Small generated pictures for quiet states. They are decoration and stand for nothing real. */
-enum class Art { Orbit, Hills, Bars, Arcs, Waves, Bloom, Bands }
+enum class Art { Orbit, Hills, Bars, Arcs, Waves, Bloom, Bands, Bottle, Peaks }
 
 private class Tones(val top: Color, val foot: Color, val ink: List<Color>)
 
@@ -71,6 +71,21 @@ private fun DrawScope.picture(art: Art, tones: Tones, seed: Int) {
             val cuts = floatArrayOf(0f, .15f, .3f, .55f, .72f, .86f, 1f)
             for (band in 0..5) drawRect(ink[(band + seed).mod(4)], Offset(0f, h * cuts[band]), Size(w, h * (cuts[band + 1] - cuts[band]) + 1))
             drawCircle(tones.top, short * .2f, Offset(w / 2, h * .5f))
+        }
+        Art.Peaks -> {
+            drawCircle(ink[2], short * .11f, Offset(w * .56f, h * .27f))
+            for ((shade, points) in listOf(ink[1] to listOf(.0f, 1f, .32f, .5f, .48f, .68f, .7f, .33f, 1f, .78f, 1f, 1f), ink[0] to listOf(0f, 1f, .3f, .74f, .48f, .88f, .72f, .66f, 1f, .92f, 1f, 1f)))
+                drawPath(Path().apply {
+                    moveTo(w * points[0], h * points[1])
+                    for (at in 2 until points.size step 2) lineTo(w * points[at], h * points[at + 1])
+                    close()
+                }, shade)
+        }
+        Art.Bottle -> {
+            drawRect(ink[2], Offset(0f, h * .68f), Size(w, h * .32f))
+            drawRoundRect(ink[0], Offset(w * .36f, h * .4f), Size(w * .24f, h * .4f), androidx.compose.ui.geometry.CornerRadius(short * .07f))
+            drawRect(ink[0], Offset(w * .43f, h * .24f), Size(w * .1f, h * .2f))
+            drawCircle(ink[1], short * .09f, Offset(w * .72f, h * .71f))
         }
     }
 }

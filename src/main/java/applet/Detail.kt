@@ -101,7 +101,7 @@ internal fun kindOf(path: String, header: Entry? = null): String {
                 page == null -> item("bones") { Loading { SongBones(8) } }
                 else -> {
                     if (searching && term.isNotBlank()) item("count") {
-                        Eyebrow(if (shown.size == 1) "1 match" else "${shown.size} matches", Modifier.padding(horizontal = Gutter, vertical = 10.dp), muted)
+                        Eyebrow("${shown.size} ${if (podcast) "episode" else "song"}${if (shown.size == 1) "" else "s"}", Modifier.padding(horizontal = Gutter, vertical = 10.dp))
                     }
                     if (tracks.size > 1 && !album && !searching && (kind != "Auto playlist" && kind != "Mix" || site != null || heard.isNotEmpty())) item("order") {
                         FlowRow(Modifier.fillMaxWidth().padding(horizontal = Gutter), Arrangement.SpaceBetween) {

@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 
 /** One line of a menu. It either runs here or presses the site's own button. */
 @Immutable internal class MenuLine(val rank: Int, val text: String, val icon: Symbol, val danger: Boolean = false,
-                                   val choice: Choice? = null, val run: (() -> Unit)? = null, val waiting: Boolean = false)
+                                   val choice: Choice? = null, val run: (() -> Unit)? = null, val waiting: Boolean = false, val detail: String = "")
 
 private class Known(pattern: String, val rank: Int, val icon: Symbol, val text: String? = null, val danger: Boolean = false) {
     val pattern = Regex("^(?:$pattern)$", RegexOption.IGNORE_CASE)
@@ -35,7 +35,7 @@ private val known = listOf(
     Known("collaborate|.*collaborat.*", 13, Symbol.People, "Work on it together"),
     Known("(?:stats|statistics) for nerds", 15, Symbol.Stats, "Stats for nerds"),
     Known("not interested|hide.*|don.t recommend.*", 16, Symbol.Hide),
-    Known("remove from (?:this )?(?:playlist|liked .*)", 30, Symbol.Trash, null, true),
+    Known("remove from (?:this )?(?:playlist|liked .*)", 30, Symbol.Minus, null, true),
     Known("remove from (?:history|watch history)", 30, Symbol.Trash, "Remove from history", true),
     Known("delete playlist", 31, Symbol.Trash, "Delete playlist", true),
     Known("report.*", 32, Symbol.Flag, "Report"),
@@ -56,7 +56,7 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
     MenuLine(9, "Go to album", Symbol.Album, waiting = true), MenuLine(10, "Go to artist", Symbol.Person, waiting = true))
 
 @Composable private fun MenuRow(line: MenuLine, press: (Choice) -> Unit) {
-    if (!line.waiting) SheetRow(line.text, line.icon, value = if (line.choice?.section == "site") "Opens page" else "", danger = line.danger) { line.run?.invoke() ?: line.choice?.let(press) }
+    if (!line.waiting) SheetRow(line.text, line.icon, line.detail, value = if (line.choice?.section == "site") "Opens page" else "", danger = line.danger) { line.run?.invoke() ?: line.choice?.let(press) }
     else Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = Gutter, vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             Mark(line.icon, edge, 20)
