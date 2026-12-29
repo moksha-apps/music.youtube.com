@@ -218,6 +218,12 @@ internal fun answers(wanted: String, route: String, album: String): Boolean {
     }
 }
 
+/** Whether [path] opens an album, by its own address or by that of its list. */
+private fun opensAlbum(path: String) = isAlbum(path) || path.startsWith("/playlist?") && LIST.matches(Uri.parse(path).sole("list").orEmpty())
+
+/** How long an album may take to show its first song. */
+private const val ALBUM_LIMIT = 12_000L
+
 /** What a page publishes instead of its content. */
 private val Said = setOf("trouble", "notice", "empty", "empty-songs")
 
@@ -271,6 +277,15 @@ internal class Browser(private val session: Session, val document: String, val p
     suspend fun follow() = coroutineScope {
         fun wait() = launch { delay(12_000); if (page == null && trouble.isEmpty()) trouble = "slow" }
         var slow = wait()
+        // An album without a song is no answer. This limit starts once, and neither more rows nor another address moves it.
+        var late = false
+        var heard = false
+        fun answered() = page.let { it != null && (it.empty != null || it.rows.any { row -> row.track }) }
+        if (opensAlbum(bound)) launch {
+            delay(ALBUM_LIMIT)
+            late = true
+            if (!answered()) { slow.cancel(); page = null; batches.clear(); if (trouble.isEmpty()) trouble = if (heard) "album" else "slow" }
+        }
         // A page that is stored, empty or for another address says nothing about this one.
         fun clear() { if (page != null) { page = null; batches.clear(); slow.cancel(); slow = wait() } }
         val query = if (guest) Query("main", "guestCatalog", emptyMap(), "memory", emptyList(), "memory")
@@ -281,6 +296,14 @@ internal class Browser(private val session: Session, val document: String, val p
                     if (state is FeedState.Rows) {
                         // Reading a page takes longer than one frame, so it never happens on the main thread.
                         val rows = if (state.cached) emptyList() else withContext(Dispatchers.Default) { mine(state.items) }
+                        if (!state.cached && state.items.any { it.value.optString("documentKey") == document }) heard = true
+                        // After the limit only the album itself takes the message away.
+                        if (late && rows.isNotEmpty() && rows.none { it.id in Said || it.value.optBoolean("track") } &&
+                            (rows.first().value.optInt("batch") == 0 || !answered())) {
+                            slow.cancel(); page = null; batches.clear()
+                            if (trouble.isEmpty()) trouble = "album"
+                            return@collect
+                        }
                         val reason = rows.singleOrNull()?.takeIf { it.id == "trouble" }?.value?.optString("title").orEmpty()
                         if (reason.isNotEmpty()) {
                             slow.cancel()

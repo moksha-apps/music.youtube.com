@@ -1181,9 +1181,12 @@ function catalog(doc: Document) {
     if (choosers.length) rows[0].value.choosers = choosers.map(({title, token, opens}) => ({title, token, opens}));
     const dialog = !batch && playlistDialog(doc);
     if (dialog) rows[0].value.playlistDialog = {label: dialog.label, token: dialog.token};
-    const more = rows.length > batchSize + fixed;
-    if (more) rows.pop();
-    Object.assign(rows[0].value, {batch, more, continuation: !more && !!continuation(doc), asked: asked(), album, mood: mood && pathname.startsWith('/moods_and_genres') ? mood : undefined});
+    const full = rows.length > batchSize + fixed;
+    if (full) rows.pop();
+    // An album without a song so far has no next rows to ask for. It is still arriving, or it isn't the album.
+    const going = !album || !!batch || songs.size > 0;
+    const more = full && going;
+    Object.assign(rows[0].value, {batch, more, continuation: !full && going && !!continuation(doc), asked: asked(), album, mood: mood && pathname.startsWith('/moods_and_genres') ? mood : undefined});
   }
   return rows;
 }
