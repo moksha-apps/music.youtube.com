@@ -65,10 +65,13 @@ fun <T : Any> Sheet(value: T?, close: () -> Unit, content: @Composable ColumnSco
         PlainWindow()
         val scope = rememberCoroutineScope()
         var height by remember { mutableIntStateOf(0) }
+        // One that is leaving goes on leaving. A finger would stop it halfway, with nothing left to close it.
+        val held by rememberUpdatedState(value != null)
         fun drag(delta: Float) {
-            if (height > 0) scope.launch { open.snapTo((open.value - delta / height).coerceIn(0f, 1f)) }
+            if (held && height > 0) scope.launch { if (held) open.snapTo((open.value - delta / height).coerceIn(0f, 1f)) }
         }
         suspend fun release(velocity: Float) {
+            if (!held) return
             if (height > 0 && (velocity > 900f || open.value < .7f)) {
                 speed = velocity / height
                 dismiss()
