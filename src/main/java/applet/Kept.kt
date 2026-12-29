@@ -35,7 +35,8 @@ internal object Kept {
 
 /**
  * Where each account last was in its music. Another song takes the place only once it plays, and Stop takes it away.
- * The phone's storage gets the song's ID, its address and the position, never a title or a picture.
+ * The phone's storage gets the song's ID, its address, the position and what names it: title, artist and the address of its cover.
+ * All of it is one text, so removing the account or pressing Stop takes it away as a whole.
  */
 internal class Resume(private val saved: android.content.SharedPreferences) {
     private var written = 0L to ""
@@ -50,18 +51,23 @@ internal class Resume(private val saved: android.content.SharedPreferences) {
     fun of(handle: String, owner: String?): Spot? = if (owner == null) null else Kept.spots["$handle.$owner"]
 
     private fun read(owner: String, value: Any?): Spot? {
-        val parts = (value as? String).orEmpty().split('|', limit = 4)
-        if (parts.size != 4 || !Regex("[A-Za-z0-9_-]{11}").matches(parts[0]) || !parts[3].startsWith("/watch?")) return null
-        return Spot(owner, parts[0], parts[3], parts[1].toLongOrNull()?.coerceAtLeast(0) ?: 0, parts[2].toLongOrNull()?.coerceAtLeast(0) ?: 0)
+        // An earlier build wrote the first four parts only.
+        val parts = (value as? String).orEmpty().split('|')
+        if (parts.size != 4 && parts.size != 7 || !Regex("[A-Za-z0-9_-]{11}").matches(parts[0]) || !parts[3].startsWith("/watch?")) return null
+        return Spot(owner, parts[0], parts[3], parts[1].toLongOrNull()?.coerceAtLeast(0) ?: 0, parts[2].toLongOrNull()?.coerceAtLeast(0) ?: 0,
+            words(parts, 4), words(parts, 5), words(parts, 6))
     }
+
+    private fun words(parts: List<String>, at: Int) = android.net.Uri.decode(parts.getOrNull(at).orEmpty()).orEmpty()
 
     /** [now] writes at once. Otherwise a running song is written every ten seconds. */
     fun keep(handle: String, spot: Spot, now: Boolean) {
         Kept.spots["$handle.${spot.owner}"] = spot
         val name = "$PREFIX$handle.${spot.owner}"
-        if (!now && written.second == name + spot.id && kotlin.math.abs(spot.second - written.first) < 10) return
-        written = spot.second to name + spot.id
-        saved.edit().putString(name, "${spot.id}|${spot.second}|${spot.length}|${spot.path}").apply()
+        val about = listOf(spot.title, spot.artist, spot.image).joinToString("|") { android.net.Uri.encode(it) }
+        if (!now && written.second == name + spot.id + about && kotlin.math.abs(spot.second - written.first) < 10) return
+        written = spot.second to name + spot.id + about
+        saved.edit().putString(name, "${spot.id}|${spot.second}|${spot.length}|${spot.path.replace("|", "%7C")}|$about").apply()
     }
 
     fun retire(handle: String, owner: String?) {
