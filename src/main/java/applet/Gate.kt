@@ -23,15 +23,18 @@ internal object Gate {
     private val playback = setOf("play", "pause", "next", "previous", "seek", "rewind", "forward", "shuffle", "repeat", "speed", "skipAd", "still",
         "tab", "tune", "queuePlay", "refreshQueue", "checkItem", "queueMenu", "songMenu", "videoMenu", "audio", "video", "stage")
 
+    /** Buttons of the player that only open a menu. */
+    val menus = setOf("queueMenu", "songMenu", "videoMenu")
+
     fun passes(command: String, args: JSONObject): Boolean {
         val action = args.optString("action")
         if (on.any { it.command == command && it.action == action }) return true
         return when (command) {
             // A button opens a menu only when the page can prove that it does, so the page is always asked to.
-            "openRowMenu" -> args.optBoolean("opens")
+            "openRowMenu", "accountMenu" -> args.optBoolean("opens")
             // What plays belongs to an account, so the page compares its own proof with the one the app saw. Only Pause needs none.
             "startItem" -> args.optString("proof").isNotEmpty()
-            "transport" -> action == "pause" || action in playback && args.optString("proof").isNotEmpty() && (action != "queueMenu" || args.optBoolean("opens"))
+            "transport" -> action == "pause" || action in playback && args.optString("proof").isNotEmpty() && (action !in menus || args.optBoolean("opens"))
             "popup", "playerPopup" -> action in setOf("begin", "end", "close") || action == "press" && looks(args.optString("kind"), args.optString("section"), args.optString("title"))
             else -> command in reads
         }

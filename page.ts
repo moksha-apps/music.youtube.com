@@ -111,14 +111,23 @@ function itemLink(item: Element) {
     item.querySelector<HTMLAnchorElement>('a[href]');
 }
 
-// True only for a button that says it opens a menu, by its role or by the name
-// the site gives these buttons. Being the only button in the row proves nothing.
+// True only for a button that opens a menu. Its own popup role says so. Without
+// a role it needs the name the site gives these buttons, and it has to belong to
+// a menu that has lines. Any other role speaks against it, whatever its name is.
 const opener = /^(?:action menu|more actions|more options)$/i;
 function opensMenu(button: HTMLElement) {
   const read = (name: string) => (button.getAttribute?.(name) ?? '').trim();
-  if (read('aria-pressed') || read('aria-checked') || button.closest('ytmusic-like-button-renderer, a[href]')) return false;
-  return ['menu', 'true'].includes(read('aria-haspopup').toLowerCase()) || opener.test(read('aria-label') || clean(button));
+  if (read('aria-pressed') || read('aria-checked') || !apart(button) || button.closest('ytmusic-like-button-renderer')) return false;
+  const role = read('aria-haspopup').toLowerCase();
+  if (role) return role === 'menu' || role === 'true';
+  const menu = button.closest('ytmusic-menu-renderer');
+  return !!menu && dataOf(menu)?.items?.length > 0 && opener.test(read('aria-label') || clean(button));
 }
+// Nothing here may send a form, follow a link or press what the site has put away.
+const apart = (node: HTMLElement) => {
+  const button = node as HTMLButtonElement;
+  return !button.form && !button.disabled && button.getAttribute?.('type') !== 'submit' && !button.closest('form, [aria-hidden=true], [inert], a[href]');
+};
 // The app asks with "opens" set, so a button that proves nothing stays unpressed.
 const mayOpen = (button: HTMLElement, args: Record<string, any>) => args.opens !== true || opensMenu(button);
 
@@ -177,12 +186,16 @@ function pageChoosers(doc: Document) {
   const found: { button: HTMLElement; title: string; token: string; opens: boolean; choices: Set<string> }[] = [];
   for (const node of doc.querySelectorAll<HTMLElement>('ytmusic-sort-filter-button-renderer')) {
     if (!exposed(node) || node.closest('ytmusic-player-page')) continue;
-    const button = node.querySelector<HTMLElement>('a,button,[role=button]') ?? node;
+    // With more than one control nobody can tell which of them opens the list.
+    const controls = node.querySelectorAll<HTMLElement>('a,button,[role=button]');
+    const button = controls[0] ?? node;
+    const role = (button.getAttribute('aria-haspopup') ?? '').trim().toLowerCase();
+    const opener = controls.length < 2 && apart(button) && ['', 'true', 'menu', 'listbox'].includes(role);
     const title = labelOf(node);
     // What the site keeps on the element says whether it opens a list of choices, and which ones.
     const lists = under(dataOf(node), 'musicMultiSelectMenuRenderer');
     const choices = new Set(lists.length === 1 ? viewChoices(lists[0]) : []);
-    if (title) found.push({button, title, token: tokenFor(button), opens: choices.size > 0, choices});
+    if (title) found.push({button, title, token: tokenFor(button), opens: opener && choices.size > 0, choices});
     if (found.length === 4) break;
   }
   return found;
@@ -235,12 +248,23 @@ function idsIn(value: unknown, names: string[], found = new Set<string>(), left 
   return found;
 }
 const videoId = /^[A-Za-z0-9_-]{11}$/;
+function leadsToSettings(item: HTMLElement) {
+  const data = dataOf(item);
+  return data?.icon?.iconType === 'SETTINGS' && Object.keys(data.navigationEndpoint ?? {}).some(name => name.endsWith('Endpoint')) &&
+    apart(item) && !item.getAttribute('aria-haspopup');
+}
 const listOf = (id: string) => id.replace(/^VL(?=.{3})/, '');
 // The choices of a drop-down that only load the page's list again in another order or for another country.
 const textOf = (value: any) => (typeof value?.simpleText === 'string' ? value.simpleText :
   Array.isArray(value?.runs) ? value.runs.map((run: any) => run?.text ?? '').join('') : '').replace(/\s+/g, ' ').trim();
-const viewChoices = (list: unknown) => under(list, 'musicMultiSelectMenuItemRenderer')
-  .filter(item => under(item, 'browseSectionListReloadEndpoint').length === 1).map(item => textOf(item.title)).filter(Boolean);
+const reloads = (item: any) => under(item, 'browseSectionListReloadEndpoint').length === 1;
+const viewChoices = (list: unknown) => under(list, 'musicMultiSelectMenuItemRenderer').filter(reloads).map(item => textOf(item.title)).filter(Boolean);
+// What to press for a line that carries its own destination: the line, or the one link inside it when that says nothing else.
+function pressOf(item: HTMLElement) {
+  const links = item.querySelectorAll<HTMLElement>('a, button, [role=button]');
+  const target = links[0] ?? item;
+  return links.length < 2 && apart(target) && !target.getAttribute('aria-haspopup') ? target : undefined;
+}
 // Every object the site keeps under one name, such as one kind of action.
 function under(value: unknown, name: string, found: any[] = [], left = { count: 4000 }) {
   if (!value || typeof value !== 'object' || left.count-- <= 0) return found;
@@ -324,8 +348,6 @@ function listsFor(doc: Document, path: string) {
   return found;
 }
 
-const settingsPages = new Set(['general', 'playback', 'downloads', 'privacy & data', 'channel settings', 'recommendations', 'language & location', 'about']);
-
 function popupChoices(doc: Document, asked?: Operation) {
   const rows: Choice[] = [];
   const targets = new Map<string, HTMLElement>();
@@ -342,17 +364,19 @@ function popupChoices(doc: Document, asked?: Operation) {
       const title = clean(item);
       const path = localPath(item.querySelector<HTMLAnchorElement>('a[href]'));
       // The words are not enough: the line itself has to lead to the credits of the very song that was asked about.
-      const shows = !path && !!asked?.video && /^view (?:song |video |episode )?credits$/i.test(title) &&
-        item.matches('ytmusic-menu-navigation-item-renderer') && only(idsIn(dataOf(item), ['browseId'])) === 'MPTC' + asked.video;
+      const target = !path && !!asked?.video && /^view (?:song |video |episode )?credits$/i.test(title) &&
+        item.matches('ytmusic-menu-navigation-item-renderer') &&
+        only(idsIn(dataOf(item)?.navigationEndpoint, ['browseId'])) === 'MPTC' + asked.video ? pressOf(item) : undefined;
       // "site" says that the line changes something, and that it is only shown here.
-      add({kind: 'choice', title, path, section: path || shows ? '' : 'site'}, shows ? item.querySelector<HTMLElement>('a') ?? item : undefined);
+      add({kind: 'choice', title, path, section: path || target ? '' : 'site'}, target);
     }
     // A sort order or country changes what the page lists and nothing else.
-    // Only the choices of the drop-down that was pressed can be pressed here.
+    // Only the choices of the drop-down that was pressed can be pressed here, and each has to carry the reload itself.
     if (!asked || asked.choices) for (const item of all('ytmusic-multi-select-menu-item-renderer', menu)) {
-      const view = asked?.choices?.has(clean(item));
+      const own = dataOf(item);
+      const view = asked?.choices?.has(clean(item)) && reloads(own) && textOf(own.title) === clean(item) ? pressOf(item) : undefined;
       add({kind: 'choice', title: clean(item), section: view ? 'view' : 'site', on: (item.getAttribute('aria-checked') ?? item.getAttribute('aria-selected')) === 'true' ||
-        item.hasAttribute('selected')}, view ? item.querySelector<HTMLElement>('a') ?? item : undefined);
+        item.hasAttribute('selected')}, view);
     }
     const ratings = all('ytmusic-like-button-renderer', menu);
     if (asked?.video && ratings.length === 1 && only(under(dataOf(ratings[0]), 'target').flatMap(part => Array.from(idsIn(part, ['videoId'])))) === asked.video)
@@ -366,10 +390,10 @@ function popupChoices(doc: Document, asked?: Operation) {
     for (const part of all('ytmusic-dismissable-dialog-content-section-renderer', box))
       add({kind: 'credit', section: clean(part.querySelector('.title, #title')), title: (part.querySelector<HTMLElement>('.subtitle, #subtitle')?.innerText ?? '').replace(/\s*\n\s*/g, '\n').trim().slice(0, 600)});
   if (!asked || asked.settings) for (const pane of all('ytmusic-settings-page')) {
-    // A page of the settings is a tab, or an item with the name of one of the site's own pages. Any other item is only shown.
+    // Only what the site itself calls a tab can be pressed. Any other item is shown, whatever its name is.
     for (const tab of all('[role=tab], tp-yt-paper-item', pane))
       if (!tab.closest('ytmusic-setting-category-collection-renderer, ytmusic-dropdown-renderer, tp-yt-paper-menu-button')) add({kind: 'tab', title: clean(tab), on: tab.getAttribute('aria-selected') === 'true' || tab.classList.contains('iron-selected')},
-        tab.getAttribute('role') === 'tab' || settingsPages.has(clean(tab).toLowerCase()) ? tab : undefined);
+        tab.getAttribute('role') === 'tab' && apart(tab) && !tab.getAttribute('aria-haspopup') ? tab : undefined);
     for (const item of all('ytmusic-setting-boolean-renderer, ytmusic-setting-single-option-menu-renderer, ytmusic-setting-action-renderer', pane)) {
       const title = clean(item.querySelector('#title, .title')) || clean(item);
       const detail = clean(item.querySelector('#summary, .summary, .subtitle'));
@@ -717,7 +741,7 @@ function catalog(doc: Document) {
     const image = header.querySelector('img')?.src ?? '';
     const description = header.querySelector<HTMLElement>('.description, #description, ytmusic-description-shelf-renderer');
     rows.push({key: 'detail', value: {title: heading, subtitle, path: route, route, section: '', documentKey,
-      menu: playlistMenu(doc)?.token, opens: !!playlistMenu(doc) || undefined,
+      menu: playlistMenu(doc)?.token, opens: proven(playlistMenu(doc)),
       description: description && visibleControl(description) ? description.innerText.trim().slice(0, 1600) : '',
       kind: headerKind(header), credits: headerCredits(header), buttons: headerSwitches(header),
       actions: playbackLinks(header), image: image.startsWith('https://') ? image : ''}});
@@ -1024,10 +1048,11 @@ function advertisement(root: Element) {
 // Only hand off to a visible menu or dialog. Saving a queue and changing
 // playback preferences are separate gestures on the website.
 type Launcher = {button: HTMLButtonElement; token: string};
-function menuLauncher(root: ParentNode, selector: string, label: RegExp): Launcher | undefined {
+function menuLauncher(root: ParentNode, selector: string, label: RegExp, popups = ['', 'menu', 'true']): Launcher | undefined {
   const matches = Array.from(root.querySelectorAll<HTMLButtonElement>(selector)).filter(button =>
     !button.form && !button.disabled && button.getAttribute('type') !== 'submit' &&
     !button.closest('form,[aria-hidden=true],[inert],a[href],ytmusic-player-queue-item') &&
+    popups.includes((button.getAttribute('aria-haspopup') ?? '').trim().toLowerCase()) &&
     visibleControl(button) && label.test((button.getAttribute('aria-label') || clean(button)).trim()));
   if (matches.length !== 1) return;
   const button = matches[0];
@@ -1036,8 +1061,10 @@ function menuLauncher(root: ParentNode, selector: string, label: RegExp): Launch
   return {button, token};
 }
 
-function openMenu(launcher: Launcher | undefined, token: unknown) {
-  if (!launcher || launcher.token !== token) return false;
+const proven = (launcher?: Launcher) => launcher && opensMenu(launcher.button) || undefined;
+
+function openMenu(launcher: Launcher | undefined, token: unknown, args: Record<string, any> = {}) {
+  if (!launcher || launcher.token !== token || !mayOpen(launcher.button, args)) return false;
   const {button} = launcher;
   dialogLaunchers.delete(button);
   if (button.getAttribute('aria-expanded') !== 'true') button.click();
@@ -1098,7 +1125,7 @@ function songMenu(doc: Document) {
 function saveQueueMenu(panel: Element) {
   return menuLauncher(panel,
     'ytmusic-queue-header-renderer button[aria-haspopup="dialog"], ytmusic-queue-header-renderer button[aria-haspopup="menu"]',
-    /^save(?: queue)? (?:as|to) (?:a )?playlist$/i);
+    /^save(?: queue)? (?:as|to) (?:a )?playlist$/i, ['menu', 'dialog', '']);
 }
 
 // The applet shows this page in a small frame while a video plays. Only the
@@ -1325,6 +1352,7 @@ startAgent(definePageModule({
           'ytmusic-nav-bar #avatar-btn, ytmusic-nav-bar ytmusic-settings-button button, ytmusic-nav-bar button[aria-label="Account menu"]'
         )).filter(button => shown(button) && !button.disabled && !button.form &&
           button.getAttribute('type') !== 'submit' && button.getAttribute('aria-expanded') !== 'true' &&
+          ['', 'menu', 'true'].includes((button.getAttribute('aria-haspopup') ?? '').trim().toLowerCase()) &&
           (button.id === 'avatar-btn' || /^(?:account|account menu|profile|profile menu)$/i.test(button.getAttribute('aria-label') || clean(button))));
         if (avatars.length !== 1) return false;
         avatars[0].click();
@@ -1334,7 +1362,9 @@ startAgent(definePageModule({
       const choices = Array.from(menus[0].querySelectorAll<HTMLElement>(
         '[role="menuitem"], ytmusic-compact-link-renderer, ytd-compact-link-renderer'
       )).filter(item => shown(item) && clean(item).toLowerCase() === 'settings' &&
-        !item.closest('a[href], [role="switch"]') && !item.querySelector('a[href], [role="switch"]'));
+        !item.closest('a[href], [role="switch"]') && !item.querySelector('a[href], [role="switch"]') &&
+        // The app asks with "opens" set. Then the name is not enough, and the line itself has to lead to the settings.
+        (args.opens !== true || leadsToSettings(item)));
       if (choices.length !== 1) return false;
       if (operation && !operation.closed && operation.owner === principal()) operation.settings = true;
       choices[0].click();
@@ -1371,7 +1401,7 @@ startAgent(definePageModule({
           typeof args.token !== 'string' || !args.token) return false;
       if (args.path === route && location.pathname === '/playlist') {
         const launcher = playlistMenu(doc);
-        const opened = openMenu(launcher, args.token);
+        const opened = openMenu(launcher, args.token, args);
         // The button gets a new token, so the same page can be read again after a change.
         if (opened) scheduleCatalog();
         return opened;
@@ -1481,9 +1511,9 @@ startAgent(definePageModule({
           break;
         }
         case 'videoMenu':
-          return !doc.hidden && openMenu(videoMenu(doc, media), args.menu);
+          return !doc.hidden && openMenu(videoMenu(doc, media), args.menu, args);
         case 'songMenu':
-          return !doc.hidden && openMenu(songMenu(doc), args.menu);
+          return !doc.hidden && openMenu(songMenu(doc), args.menu, args);
         case 'saveQueueMenu': {
           const panel = selectedPanel(doc, 'Up next');
           if (!panel || !queueTarget(doc, id, args.index, args.revision, args.token)) return false;

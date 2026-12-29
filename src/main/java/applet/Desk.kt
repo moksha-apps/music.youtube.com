@@ -494,18 +494,24 @@ import org.json.JSONObject
     fun openSettings() {
         settings?.close()
         settings = main.start {
-            fun menu(section: String) = JSONObject().put("document", app.document).put("section", section)
+            fun menu(section: String) = JSONObject().put("document", app.document).put("section", section).put("opens", true)
             if (!ask("accountMenu", menu("profile"))) return@start false
             var open = false
             repeat(8) { if (!open) { delay(300); open = ask("accountMenu", menu("settings")) } }
             open
         }
     }
-    /** Opens one page of the settings. */
-    fun turnTo(tab: Choice) {
-        val operation = settings ?: return
+    /** Opens one page of the settings. False when it can't be opened from here. */
+    fun turnTo(tab: Choice): Boolean {
+        val operation = settings ?: return false
+        // Without a token this phone can't open the page, so the person does.
+        if (tab.token.isEmpty()) {
+            handoff("Open “${tab.title}”?", "The settings open on YouTube Music, with this page in their list.") { bySettings() }
+            return false
+        }
         val turn = turn()
         scope.launch { if (operation.press(tab) != true && still(turn) && settings === operation) refused() }
+        return true
     }
     /** Leaves the settings to the person, on the page of the site that is open now. */
     fun bySettings() { settings?.let(::finishThere) ?: visit() }

@@ -321,8 +321,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     when (local) {
         is Local.ShelfOf -> ShelfPage(local.shelf, back)
         Local.Settings -> SettingsPage(owner != null, accountList().firstOrNull { it.current }, slots.size, remote?.rows, remote?.lost == true, desk.attempts.count { !it.shelved }, desk.attempts.isNotEmpty(), back, { tab ->
-            if (!tab.on) desk.turnTo(tab)
-            desk.local(Local.Section(tab.title))
+            if (tab.on || desk.turnTo(tab)) desk.local(Local.Section(tab.title))
         }, { stage.sheet = Local.Switcher }, desk::visit, desk::local)
         is Local.Section -> SectionPage(local.title, remote?.rows, remote?.lost == true, back, desk::bySettings)
         Local.Accounts -> Accounts(stage, back)
