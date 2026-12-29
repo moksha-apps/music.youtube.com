@@ -21,7 +21,7 @@ import org.json.JSONObject
 
 /** One line of Up next. [index] is the site's position; added songs have none. */
 @Immutable internal data class QueueRow(val key: String, val title: String, val detail: String, val image: String, val index: Int = -1,
-                                        val current: Boolean = false, val playable: Boolean = true, val options: Boolean = false, val entry: Entry? = null,
+                                        val current: Boolean = false, val playable: Boolean = true, val options: Boolean = false, /** The site says that the button opens a menu. */ val opens: Boolean = false, val entry: Entry? = null,
                                         /** The song itself. Empty when the site does not say which one this is. */
                                         val path: String = entry?.path.orEmpty(), val added: Added? = null)
 
@@ -60,7 +60,7 @@ internal fun Transport.queueView(): QueueView {
     val song = track
     fun line(row: JSONObject) = QueueRow("site:${row.optInt("index")}:${feed.revision}", row.optString("title").ifBlank { "Unavailable song" },
         listOf(row.optString("artist"), row.optString("duration")).filter { it.isNotBlank() }.joinToString(" · "), row.optString("image"),
-        row.optInt("index"), row.optBoolean("selected"), row.optBoolean("playable"), row.optBoolean("options"), path = row.optString("video").let { if (it.isEmpty()) "" else "/watch?v=$it" })
+        row.optInt("index"), row.optBoolean("selected"), row.optBoolean("playable"), row.optBoolean("options"), row.optBoolean("opens"), path = row.optString("video").let { if (it.isEmpty()) "" else "/watch?v=$it" })
     val current = feed.current
     val plan = planned
     val site = when {

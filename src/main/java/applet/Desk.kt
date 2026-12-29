@@ -210,7 +210,7 @@ import org.json.JSONObject
     }
     fun edit(entry: Entry) = handoff("Edit this playlist?", "It opens on YouTube Music, where Edit is in its menu.") { finish(entry.route) }
     fun fill(entry: Entry) = handoff("Add songs to this playlist?", "It opens on YouTube Music. Every song there has Save to playlist in its menu.") { finish(entry.route) }
-    private fun place(entry: Entry) = JSONObject().put("document", app.document).put("route", entry.route).put("path", entry.path).put("title", entry.title).put("token", entry.menu)
+    private fun place(entry: Entry) = JSONObject().put("document", app.document).put("route", entry.route).put("path", entry.path).put("title", entry.title).put("token", entry.menu).put("opens", true)
     private suspend fun ask(name: String, args: JSONObject): Boolean {
         val expected = app.owner ?: return false
         return try { session.accountScope("main") == expected && app.owner == expected && session.tell("main", name, args) }
@@ -234,7 +234,7 @@ import org.json.JSONObject
         if (entry.menu.isEmpty()) stage.sheet = Local.Menu(entry) else stage.show(Local.Menu(entry), main.start(entry.path, opener(entry)))
     }
     override fun later(entry: Entry) = handoff("Save this episode for later?", "It opens on YouTube Music, with the same choice in its menu.") {
-        if (entry.path.startsWith("/podcast/")) finish(entry.path) else visit()
+        finish(entry.path.takeIf { it.startsWith("/podcast/") } ?: entry.route)
     }
     override fun pageMenu(entry: Entry) {
         if (entry.menu.isEmpty()) stage.sheet = Local.Menu(entry, whole = true)
@@ -242,6 +242,7 @@ import org.json.JSONObject
     }
     override fun choose(button: HeaderButton) {
         val route = browser?.page?.entries?.firstOrNull()?.route ?: return
+        if (!button.opens) return handoff("Change “${button.title}”?", "This page opens on YouTube Music, with the same button.") { finish(route) }
         stage.show(Local.Options(button.title), main.start { ask("pagePress", JSONObject().put("document", app.document).put("route", route).put("token", button.token).put("title", button.title)) })
     }
     override fun newPlaylist() = handoff("Make a playlist?", "Your playlists open on YouTube Music, with New playlist at the top.") { finish("/library/playlists") }
@@ -258,7 +259,11 @@ import org.json.JSONObject
             stage.sheet = null
             return handoff("Rate this song?", "YouTube Music opens at its menu, with the same thumbs.", operation.player, operation::close) { finishThere(operation) }
         }
-        if (choice.token.isEmpty() || !Gate.looks(choice.kind, choice.section, choice.title)) { stage.detach(); return finishThere(operation) }
+        if (choice.token.isEmpty() || !Gate.looks(choice.kind, choice.section, choice.title)) {
+            stage.detach()
+            stage.sheet = null
+            return handoff("${choice.title}?", "YouTube Music opens at the same menu, where you can choose it.", operation.player, operation::close) { finishThere(operation) }
+        }
         if (operation.busy || !operation.live || pressing === operation) return
         val turn = turn(operation.player)
         pressing = operation
@@ -301,6 +306,9 @@ import org.json.JSONObject
             add(MenuLine(14, "Sleep timer", Symbol.Moon, run = { stage.sheet = null; stage.playerSheet = PlayerSheet.SLEEP }))
             add(MenuLine(15, "Stats for nerds", Symbol.Stats, run = { stage.sheet = null; stage.playerSheet = PlayerSheet.STATS }))
         }
+        // The site has no button here that surely opens its menu, so the rest is on its page.
+        if (!menu.player && !guest && entry.menu.isEmpty() && entry.route.isNotEmpty())
+            add(MenuLine(30, "More options", Symbol.Site, run = { stage.sheet = null; handoff("See all options of “${entry.title}”?", "This list opens on YouTube Music, with its own menu for each line.") { finish(entry.route) } }))
         if (menu.player || shareAddress(entry.path.ifEmpty { entry.route }) != null) add(MenuLine(20, "Share", Symbol.Share, run = { if (menu.player) shareSong() else share(entry) }))
     }
 
@@ -431,6 +439,7 @@ import org.json.JSONObject
         }
         override fun menu(row: QueueRow) {
             if (row.entry != null) return this@Desk.menu(row.entry)
+            if (!row.opens) return handoff("Open the options of “${row.title}”?", "The player opens on YouTube Music, with the same button in its queue.", true) { app.openPlayer() }
             // Without the song itself nothing can tell its menu from another one.
             if (row.path.isEmpty()) return said.show("YouTube Music didn’t say which song this is.", "Open player") { app.openPlayer() }
             stage.show(Local.Menu(Entry("queue", row.title, row.detail, row.image), player = true), player.start(row.path, opener(row)))

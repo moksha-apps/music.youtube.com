@@ -14,7 +14,9 @@ import org.json.JSONObject
 @Immutable data class Link(val title: String, val path: String)
 @Immutable data class SiteFilter(val title: String, val token: String, val selected: Boolean)
 /** A control the site shows in a page header, such as Subscribe. Pressing it needs the matching token. */
-@Immutable data class HeaderButton(val title: String, val token: String, val on: Boolean)
+@Immutable data class HeaderButton(val title: String, val token: String, val on: Boolean,
+                                   /** False for a control the site does not show to be a drop-down. It is left to the person, on the site. */
+                                   val opens: Boolean = true)
 
 /** One row, cover or header the site published. */
 @Immutable data class Entry(
@@ -50,7 +52,7 @@ internal fun entry(id: String, row: JSONObject): Entry {
     val whole = if (left == 0) 0 else row.optString("subtitle").split('·', '•').firstNotNullOfOrNull { part -> minutes(part).takeIf { it > 0 && !part.trim().endsWith(" left", true) } } ?: 0
     return Entry(id, row.optString("title"), if (explicit) subtitle.removeSuffix("Explicit").trimEnd(' ', '·', '•') else subtitle, row.optString("image"), row.optString("section"),
         row.optString("path"), row.optString("number"), row.optString("description"), links(row.optJSONArray("credits")),
-        links(row.optJSONArray("actions")), row.optString("menu"), episode?.optString("state").orEmpty(),
+        links(row.optJSONArray("actions")), if (row.optBoolean("opens")) row.optString("menu") else "", episode?.optString("state").orEmpty(),
         episode?.optString("date").orEmpty(), left, if (whole >= left && whole > 0) ((whole - left) * 100 / whole).coerceIn(1, 99) else 0, episode?.optString("resume").orEmpty(),
         episode != null, row.optString("kind"),
         row.optJSONArray("buttons").each { HeaderButton(it.optString("title"), it.optString("token"), it.optBoolean("on")) },
@@ -90,7 +92,7 @@ internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List
     return Page(earlier.filter { it.id !in known } + fresh,
         first.optJSONArray("filters").each { SiteFilter(it.optString("title"), it.optString("token"), it.optBoolean("selected")) },
         links(first.optJSONArray("scopes")), first.optInt("batch"), first.optBoolean("more"), first.optBoolean("continuation"), partial,
-        first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false) })
+        first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false, it.optBoolean("opens")) })
 }
 
 /** A place in the applet. The hint is what the person tapped, so the next page can draw its title and cover at once. */

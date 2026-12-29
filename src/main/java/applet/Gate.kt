@@ -27,7 +27,9 @@ internal object Gate {
         val action = args.optString("action")
         if (on.any { it.command == command && it.action == action }) return true
         return when (command) {
-            "transport" -> action in playback
+            // A button opens a menu only when the page can prove that it does, so the page is always asked to.
+            "openRowMenu" -> args.optBoolean("opens")
+            "transport" -> action in playback && (action != "queueMenu" || args.optBoolean("opens"))
             "popup", "playerPopup" -> action in setOf("begin", "end", "close") || action == "press" && looks(args.optString("kind"), args.optString("section"), args.optString("title"))
             else -> command in reads
         }

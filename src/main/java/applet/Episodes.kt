@@ -67,7 +67,7 @@ private operator fun List<String>.component6() = get(5)
                 val facts = entry.facts + listOfNotNull(if (entry.state == "Played") "played" else if (entry.left > 0 && entry.progress == 0) "${entry.left} min left" else null)
                 if (facts.isNotEmpty()) Label(facts.joinToString(" · "), 13.5f, Modifier.padding(top = 1.dp), muted, lines = 2)
             }
-            if (entry.menu.isNotEmpty() && !host.guest) Tool(Symbol.Save, "Save ${entry.title} for later", tint = accent) { host.later(entry) }
+            if (!host.guest) Tool(Symbol.Save, "Save ${entry.title} for later", tint = accent) { host.later(entry) }
             Tool(Symbol.More, "Options for ${entry.title}", tint = muted) { host.menu(entry) }
         }
         Divider()
@@ -120,7 +120,7 @@ private operator fun List<String>.component6() = get(5)
                     val play = start?.path ?: header?.playable
                     if (play != null) Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
                         Action(if (start?.title?.startsWith("Resume") == true || entry != null && entry.resume.isNotEmpty()) "Resume" else "Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play, entry) }
-                        if (entry?.menu?.isNotEmpty() == true && !host.guest) Action("Save for later", Modifier.weight(1f)) { host.later(entry) }
+                        if (entry != null && !host.guest) Action("Save for later", Modifier.weight(1f)) { host.later(entry) }
                     }
                 }
             }

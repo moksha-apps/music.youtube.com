@@ -612,6 +612,7 @@ class Transport(private val context: Context, private val browser: Session,
                 if (percent != null) args.put("percent", percent)
                 if (tab != null) args.put("tab", tab)
                 if (menu != null) args.put("menu", menu)
+                if (action == "queueMenu") args.put("opens", true)
                 if (press != null) args.put("token", press)
                 if (action == "repeat") args.put("label", item.repeatLabel)
                 if (action == "shuffle") args.put("label", item.shuffleLabel)
