@@ -11,8 +11,10 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 
@@ -152,15 +154,33 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     private var waiting = true
     /** A kind without a place in the strip lights none of its chips. */
     fun choose(title: String) { name = KINDS.firstOrNull { it.equals(title, true) }.orEmpty() }
-    /** What the site shows decides. The page before can still answer right after a press, so none chosen counts only for a page that was away. */
+    /** What the site shows decides. The page before can still answer right after a press, so none chosen counts only for a page that was
+     * away. The first rows can come before the kinds do, and they say nothing about what is chosen. */
     fun follow(page: Page?) {
-        val chosen = page?.filters?.firstOrNull { it.selected }
-        if (chosen != null) choose(chosen.title) else if (page != null && waiting) name = KINDS.first()
-        waiting = page == null
+        if (page == null) { waiting = true; return }
+        if (page.filters.isEmpty()) return
+        val chosen = page.filters.firstOrNull { it.selected }
+        if (chosen != null) choose(chosen.title) else if (waiting) name = KINDS.first()
+        waiting = false
     }
 }
 
 private val KINDS = listOf("All", "Songs", "Videos", "Artists", "Albums")
+
+/** The kinds before the site shows its own. It takes no touch, and the chosen one stands where it can be read, also with large letters. */
+@Composable private fun KindStrip(kind: String) = Layout({ KINDS.forEach { Chip(it, it == kind, press = null) } },
+    Modifier.fillMaxWidth().padding(vertical = 6.dp).hushed(true).clipToBounds()) { chips, room ->
+    val edge = Gutter.roundToPx()
+    val gap = 8.dp.roundToPx()
+    val placed = chips.map { it.measure(Constraints(maxHeight = room.maxHeight)) }
+    val starts = placed.runningFold(edge) { at, chip -> at + chip.width + gap }
+    val width = room.maxWidth
+    val chosen = KINDS.indexOf(kind)
+    // The same place the site's own strip slides to: far enough for the chosen one, and never past the last.
+    val past = if (chosen < 0 || starts[chosen] + placed[chosen].width <= width - edge) 0
+        else (starts[chosen] - edge).coerceAtMost((starts.last() - gap + edge - width).coerceAtLeast(0))
+    layout(width, placed.maxOf { it.height }) { placed.forEachIndexed { at, chip -> chip.placeRelative(starts[at] - past, 0) } }
+}
 
 /** Results as the site groups them: the best match on a card, then a few of each kind. */
 @Composable internal fun ResultBones() {
@@ -188,9 +208,7 @@ private val KINDS = listOf("All", "Songs", "Videos", "Artists", "Albums")
             if (!ready) {
                 // The labels are the same for every search, so they stand there from the start and take no touch. The library has others.
                 if (mine) Spacer(Modifier.height(8.dp))
-                else Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).hushed(true).clipToBounds().wrapContentWidth(Alignment.Start, unbounded = true).padding(horizontal = Gutter), Arrangement.spacedBy(8.dp)) {
-                    KINDS.forEach { Chip(it, it == kind, press = null) }
-                }
+                else KindStrip(kind)
                 Loading { ResultBones() }
             } else if (page == null) Trouble(trouble, "Search")
             else if (page.rows.isEmpty()) Nothing(page, "Nothing for “$phrase”", "Check the spelling, or try fewer words.", Art.Bottle, Modifier.fillMaxHeight()) {

@@ -445,7 +445,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             val library = page?.scopes?.firstOrNull { it.title == "Library" }
             // The Library side was chosen before the site offered it. Follow it as soon as it does.
             LaunchedEffect(library != null) { if (memory.mine && library != null && place === this@Body.place && place.hint?.kind != "library") go(library.path, Entry("", phrase, kind = "library"), replace = true) }
-            LaunchedEffect(page) { screen.kind.follow(page) }
+            if (!bare) LaunchedEffect(page) { screen.kind.follow(page) }
             ResultsPage(if (open) phrase else " ", page, trouble, list, memory.mine, { desk.type(phrase) }, { own ->
                 memory.mine = own
                 page?.scopes?.firstOrNull { it.title == if (own) "Library" else "YouTube Music" }?.let { go(it.path, Entry("", phrase, kind = if (own) "library" else ""), replace = true, way = 0) }
