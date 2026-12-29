@@ -1688,7 +1688,7 @@ class MainActivity : ComponentActivity() {
      * Back counts on release, so it has to mean the same thing then as it did when the key went down. Nothing is handled here: the key always
      * goes on to the registered callbacks, only cancelled when the page changed in between.
      */
-    @android.annotation.SuppressLint("GestureBackNavigation")
+    @android.annotation.SuppressLint("RestrictedApi", "GestureBackNavigation")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             if (event.action == android.view.KeyEvent.ACTION_DOWN) { if (event.repeatCount == 0) stage?.keyDown(place.serial) }
