@@ -39,8 +39,11 @@ import kotlin.math.roundToInt
 /** Everything the player's buttons do. */
 internal interface Deck {
     fun send(action: String) {}
-    /** Leaves the song that failed to start. Does nothing when another start took its place. */
-    fun skip(failure: Failure) {}
+    /** Counts the times the listener paused. Null while they still want quiet. */
+    val mark: Int? get() = 0
+    /** Leaves the song that failed to start. Does nothing when another start took its place. A skip that comes by itself names the
+     *  [mark] it began at, and a Pause since then ends it. */
+    fun skip(failure: Failure, since: Int? = null) {}
     fun next() {}
     fun seek(second: Long) {}
     /** Opens the site's player at this song, where it can be rated. */
@@ -246,15 +249,18 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
 
 @Composable private fun Unavailable(failure: Failure, deck: Deck) {
     var left by remember { mutableIntStateOf(5) }
-    var stay by remember { mutableStateOf(false) }
-    LaunchedEffect(stay) { if (!stay) { while (left > 0) { delay(1_000); left-- }; deck.skip(failure) } }
+    var kept by remember { mutableStateOf(false) }
+    val since = remember { deck.mark }
+    // Pause wins, from wherever it came. Only the button leaves the song after that.
+    val stay = kept || since == null || deck.mark != since
+    LaunchedEffect(stay) { if (!stay) { while (left > 0) { delay(1_000); left-- }; deck.skip(failure, since) } }
     Column(Modifier.fillMaxWidth().border(1.dp, Cream.copy(.3f), Square).padding(28.dp)) {
         Mark(Symbol.Warning, Peach, 28)
         Label("This song isn’t available", Modifier.padding(top = 14.dp, bottom = 8.dp), 21, Cream, FontWeight.Bold)
         Label(if (stay) "YouTube Music can’t play it here." else "YouTube Music can’t play it here. Skipping in $left ${if (left == 1) "second" else "seconds"}.", size = 15, color = Haze)
         Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Action("Skip now", tone = Tone.GOLD, height = 44.dp) { deck.skip(failure) }
-            if (!stay) TextLink("Stay", tint = Cream) { stay = true }
+            if (!stay) TextLink("Stay", tint = Cream) { kept = true }
         }
     }
 }

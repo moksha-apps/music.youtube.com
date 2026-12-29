@@ -395,8 +395,10 @@ import org.json.JSONObject
                 else -> live.command(action)
             }
         }
-        override fun skip(failure: Failure) {
+        override val mark get() = transport?.mark
+        override fun skip(failure: Failure, since: Int?) {
             val live = transport ?: return
+            if (since != null && !live.goesOn(since)) return
             // Five seconds may have passed. Another song, account or player is not the one that failed.
             if (live.failure == failure && !live.skipFailed()) app.stopFailed()
         }
