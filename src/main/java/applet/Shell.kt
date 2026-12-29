@@ -361,7 +361,7 @@ private val Unanswered = setOf("slow", "failed")
             }
         } else snapshotFlow { old == null || fresh.page?.covers(old) == true }.first { it }
         // Nothing changes under a finger.
-        snapshotFlow { screen.shown?.held != true && if (renewing) ready() else old == null || fresh.page?.covers(old) == true }.first { it }
+        snapshotFlow { screen.shown?.held != true && if (renewing) ready() else old == null || desk.follows(fresh.page, old) }.first { it }
         screen.adopt()
     }
     if (page != null && proven) LaunchedEffect(screen) { screen.ahead.fill(screen.rows) }

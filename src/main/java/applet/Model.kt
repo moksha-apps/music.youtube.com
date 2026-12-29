@@ -116,7 +116,7 @@ internal fun entry(id: String, row: JSONObject): Entry {
     /** True when this page starts with every row of [other], so it can take its place and nothing moves. */
     internal fun covers(other: Page) = entries.size >= other.entries.size && agrees(other)
     /** True when both show the same rows in the same order under the same filter, as far as the shorter one goes. */
-    internal fun agrees(other: Page) = filters.map { Triple(it.title, it.selected, it.known) } == other.filters.map { Triple(it.title, it.selected, it.known) } &&
+    internal fun agrees(other: Page) = filters.states() == other.filters.states() &&
         (0 until minOf(entries.size, other.entries.size)).all { at -> entries[at].let { it.id == other.entries[at].id && it.title == other.entries[at].title && it.path == other.entries[at].path && it.section == other.entries[at].section } }
 }
 
@@ -172,14 +172,19 @@ private fun runs(rows: List<Entry>): Map<String, List<Entry>> {
     return found
 }
 
+internal fun filters(items: List<Item<JSONObject>>) = items.firstOrNull()?.value?.optJSONArray("filters")
+    .each { SiteFilter(it.optString("title"), it.optString("token"), it.optBoolean("selected"), it.optBoolean("known", true)) }
+
+/** What a list of filters says, without the marks that only name their buttons. */
+internal fun List<SiteFilter>.states() = map { Triple(it.title, it.selected, it.known) }
+
 /** The site hands over fifty rows at a time. Earlier batches stay on screen above the newest one. */
 internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List<Entry> = emptyList(),
-                  fresh: List<Entry> = items.map { entry(it.id, it.value) }): Page {
+                  fresh: List<Entry> = items.map { entry(it.id, it.value) }, filters: List<SiteFilter> = filters(items)): Page {
     val first = items.firstOrNull()?.value ?: return Page()
     val known = fresh.mapTo(HashSet()) { it.id }
     return Page(earlier.filter { it.id !in known } + fresh,
-        first.optJSONArray("filters").each { SiteFilter(it.optString("title"), it.optString("token"), it.optBoolean("selected"), it.optBoolean("known", true)) },
-        links(first.optJSONArray("scopes")), first.optInt("batch"), first.optBoolean("more"), first.optBoolean("continuation"), partial,
+        filters, links(first.optJSONArray("scopes")), first.optInt("batch"), first.optBoolean("more"), first.optBoolean("continuation"), partial,
         first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false, it.optBoolean("opens")) }, first.optString("album"))
 }
 
@@ -283,8 +288,8 @@ internal class Browser(private val session: Session, val document: String, val p
         private set
 
     private val batches = HashMap<Int, List<Entry>>()
-    /** The filters of the page on screen. */
-    private var drawn = ""
+    /** The filters of the page on screen. They hold for every later part of the same list. */
+    private var drawn = emptyList<SiteFilter>()
     /** Whether a finger is on the page. */
     var held by mutableStateOf(false)
     /** Another request for the same page of the site starts its own time. */
@@ -338,20 +343,24 @@ internal class Browser(private val session: Session, val document: String, val p
                             slow.cancel()
                             if (bound.isEmpty()) rows.first().value.optString("route").takeIf { it != MOODS }?.let { bound = it; arrived(it) }
                             val batch = rows.first().value.optInt("batch")
+                            val told = filters(rows)
+                            // Later rows of another filter follow nothing that is here. The site starts that list again from its first row.
+                            if (batch > 0 && page != null && told.isNotEmpty() && told.filter { it.selected }.map { it.title } != drawn.filter { it.selected }.map { it.title }) return@collect
+                            val filters = if (batch > 0 && told.isEmpty()) drawn else told
                             if (batch == 0) batches.clear()
                             val parts = (0 until batch).map { batches[it].orEmpty() }
                             val old = page
                             // The site fills its first page in pieces. Another filter makes it another page.
-                            val filters = rows.first().value.optJSONArray("filters")?.toString().orEmpty()
-                            val filling = old == null || old.batch == batch && filters == drawn
-                            if (old != null && filters != drawn) orders.clear()
+                            val other = filters.states() != drawn.states()
+                            val filling = old == null || old.batch == batch && !other
+                            if (old != null && other) orders.clear()
                             drawn = filters
                             // The order outlives this page, so coming back shows the shelves where they were left.
                             val seen = orders[batch].orEmpty()
                             val (fresh, next) = withContext(Dispatchers.Default) {
                                 val before = parts.flatten()
                                 val fresh = rows.map { entry(it.id, it.value) }.let { if (filling) settled(it, seen) else it }
-                                val next = page(rows, !state.complete || state.total > rows.size, before, fresh).let { if (guest) it.first() else it }
+                                val next = page(rows, !state.complete || state.total > rows.size, before, fresh, filters).let { if (guest) it.first() else it }
                                 fresh to if (old != null && old.same(next)) old else next
                             }
                             val order = withContext(Dispatchers.Default) { noted(fresh, seen) }

@@ -161,6 +161,8 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     fun closePlayer() { full = false; video = false; panel = null; playerSheet = null; if (lift.up) lift.shut() }
 }
 
+/** How long reading the rest of a page may take, from the press to its longer list. */
+private const val REST = 30_000L
 /** How long the site may take to show that a filter was chosen. */
 private const val FILTER = 8_000L
 
@@ -303,29 +305,52 @@ private const val FILTER = 8_000L
         if (place.page) { stage.sheet = null; if (stage.pages.lastOrNull() != place) stage.push(place) } else stage.sheet = place
     }
     override fun next() { val page = browser ?: return; if (standing) scope.launch { page.turn() } }
+    /** The page whose rest is being read. Until that ends nothing else puts newer rows in its place. */
+    var resting by mutableStateOf<Long?>(null)
+        private set
+    /** The visit in which the rest was asked for. From then on only a longer list replaces the one on screen. */
+    private var rested = -1
+    /** True when the page of the site may take the place of the one on screen by itself. */
+    fun follows(fresh: Page?, old: Page) = resting != app.place.serial && fresh != null && fresh.covers(old) &&
+        (rested != app.visits || fresh.entries.size > old.entries.size)
     override fun rest() {
         if (standing) return next()
         val old = browser?.page ?: return
+        val mine = app.place.serial
+        if (resting == mine) return
         val visit = Visit()
-        there(visit) {
-            val source = site ?: return@there
-            fun live() = visit.stands && app.owner != null && site === source
-            // The rows on screen stay until the site has all of them, in the same order, and more after them.
-            fun longer() = source.page?.let { it.covers(old) && it.entries.size > old.entries.size } == true
-            fun agrees() = source.page?.agrees(old) == true
-            scope.launch {
-                while (live() && agrees() && !longer() && source.turn()) { }
+        resting = mine
+        rested = app.visits
+        if (site?.page == null) app.reload(renew = false)
+        scope.launch {
+            try {
+                var source: Browser? = null
+                fun live() = visit.stands && app.owner != null && source != null && site === source
+                fun size() = source?.page?.entries?.size ?: 0
+                fun agrees() = source?.page?.agrees(old) == true
+                // The rows on screen stay until the site has all of them, in the same order, and more after them.
+                fun longer() = agrees() && size() > old.entries.size
+                withTimeoutOrNull(REST) {
+                    snapshotFlow { !visit.stands || app.owner != null && site?.page != null }.first { it }
+                    source = site
+                    while (live() && agrees() && !longer()) {
+                        val before = size()
+                        // The same rows again, or none, and it would never end.
+                        if (source?.turn() != true || size() <= before) break
+                    }
+                }
                 // Nothing changes under a finger.
                 snapshotFlow { browser?.held != true || !visit.stands }.first { it }
-                if (!live()) return@launch
-                val now = source.page
+                if (!visit.stands) return@launch
+                val now = source?.page
                 when {
+                    !live() || now == null -> late()
                     longer() -> if (browser !== source) adopt()
-                    now == null || !agrees() -> said.show("This page changed on YouTube Music. Refresh it to see the rest.", "Refresh") { if (visit.stands) app.reload() }
+                    !agrees() -> said.show("This page changed on YouTube Music. Refresh it to see the rest.", "Refresh") { if (visit.stands) app.reload() }
                     !now.more && !now.continues -> said.show("YouTube Music has no more rows here.")
                     else -> late()
                 }
-            }
+            } finally { if (resting == mine) resting = null }
         }
     }
     override fun more(shelf: Shelf) { if (shelf.more.isNotEmpty()) open(shelf.more, shelf.by ?: Entry("", shelf.title)) else local(Local.ShelfOf(shelf)) }

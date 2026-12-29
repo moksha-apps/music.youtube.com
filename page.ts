@@ -867,6 +867,7 @@ const moodButtons = new WeakMap<HTMLButtonElement, string>();
 const batchSize = 50;
 let batch = 0;
 let batchScope = '';
+let batchChips = '';
 let scheduleCatalog = () => {};
 const continuationSelector = 'ytmusic-continuation-item-renderer, ytmusic-continuation-renderer, ytd-continuation-item-renderer';
 
@@ -1082,6 +1083,14 @@ function catalog(doc: Document) {
     entriesByRow = new WeakMap();
     batchScope = scope;
     batch = 0;
+    batchChips = '';
+  }
+  // Another filter makes another list at the same address, so its later rows never follow the earlier ones of the list before.
+  const chips = pathname === '/' || pathname === '/search' ? homeFilters(doc) : [];
+  const chosen = JSON.stringify(chips.filter(chip => chip.selected).map(chip => chip.title));
+  if (chips.length && chosen !== batchChips) {
+    batchChips = chosen;
+    batch = 0;
   }
   const seen = new Map<string, number>();
   let skip = batch * batchSize;
@@ -1207,7 +1216,8 @@ function catalog(doc: Document) {
     return catalog(doc);
   }
   if (rows.length) {
-    if ((location.pathname === '/' || location.pathname === '/search') && !batch) rows[0].value.filters = homeFilters(doc);
+    // Every part of the list says under which filter it stands.
+    if (pathname === '/' || pathname === '/search') rows[0].value.filters = chips;
     if (location.pathname === '/search') rows[0].value.scopes = searchScopes(doc);
     const choosers = batch ? [] : pageChoosers(doc);
     if (choosers.length) rows[0].value.choosers = choosers.map(({title, token, opens}) => ({title, token, opens}));
