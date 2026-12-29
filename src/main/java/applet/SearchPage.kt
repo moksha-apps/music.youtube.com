@@ -87,12 +87,15 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
         Divider()
     }
 
-/** Typing. The bars step aside, and what is already on this phone answers first. */
-@Composable internal fun TypingPage(memory: CatalogMemory, known: List<Entry>, shown: Boolean, close: () -> Unit, search: (String) -> Unit) {
+/** Typing. The bars step aside, and what is already on this phone answers first. With Library chosen, only rows from the library do. */
+@Composable internal fun TypingPage(memory: CatalogMemory, around: List<Entry>, shown: Boolean, close: () -> Unit, search: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { focus.requestFocus() } }
     // Typed words belong to the account they were typed for. They wait, unseen, until it is certain again.
     val typed = if (shown) memory.phrase else ""
+    val own = memory.mine && !LocalHost.current.guest
+    val saved = if (shown) memory.saved else emptyList()
+    val known = remember(around, saved, own) { if (own) saved else (around + saved).distinctBy { it.path } }
     val index = remember(known) { PageSuggestions(known.filter { it.path.startsWith("/") }.map { it.title } + known.flatMap { it.credits }.map { it.title }) }
     val query = typed.trim()
     val recent = if (shown) index.recentMatches(query, memory.recent) else emptyList()
@@ -115,13 +118,13 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
                 PhraseRow(phrase, icon, Modifier.animateItem(), Symbol.MoveTop, "Put $phrase in the field", { memory.phrase = "$phrase " }) { search(phrase) }
             }
             if (direct.isNotEmpty()) {
-                item("here") { Eyebrow("Already on this phone", Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp)) }
-                items(direct, { "here:${it.id}" }) { if (it.path.startsWith("/watch?")) SongRow(it, Modifier.animateItem()) else PlaceRow(it, Modifier.animateItem()) }
+                item("here") { Eyebrow(if (own) "In your library" else "Already on this phone", Modifier.padding(start = Gutter, top = 18.dp, bottom = 6.dp)) }
+                items(direct, { "here:${it.path}" }) { if (it.path.startsWith("/watch?")) SongRow(it, Modifier.animateItem()) else PlaceRow(it, Modifier.animateItem()) }
             }
             if (lines.isEmpty() && query.isEmpty()) item("hint") {
-                Label("Type a song, a person or a line you remember.", Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 40.dp), 14, muted, align = TextAlign.Center)
+                Label(if (own) "Type a song, an album or a person you saved." else "Type a song, a person or a line you remember.", Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 40.dp), 14, muted, align = TextAlign.Center)
             } else if (query.isNotEmpty()) item("go") {
-                PhraseRow("Search for “$query”", Symbol.Search, Modifier, Symbol.Right, "Search", { search(query) }) { search(query) }
+                PhraseRow(if (own) "Search your library for “$query”" else "Search for “$query”", Symbol.Search, Modifier, Symbol.Right, "Search", { search(query) }) { search(query) }
             }
         }
     }
@@ -177,8 +180,8 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
                     val chosen = page.filters.firstOrNull { it.selected }
                     val all = page.filters.none { it.title.equals("All", true) }
                     ChipRow(Modifier.padding(vertical = 6.dp), page.filters.indexOf(chosen) + if (all) 1 else 0) {
-                        // The site has no "All" of its own: pressing the chosen kind again leads back to everything.
-                        if (all) item("all") { Chip("All", chosen == null) { if (chosen != null) host.filter(chosen) } }
+                        // The site has no "All" of its own. The search as it was first opened, without a kind, is certain to show everything.
+                        if (all) item("all") { Chip("All", chosen == null) { if (chosen != null) host.retry() } }
                         items(page.filters, { it.title }) { Chip(it.title, it.selected) { if (!it.selected) host.filter(it) } }
                     }
                 }
@@ -203,7 +206,11 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
 
 @Composable private fun Best(entry: Entry) {
     val host = LocalHost.current
-    val ways = entry.actions.filter { it.path.startsWith("/watch?") }.distinctBy { it.path }.take(2)
+    val ways = entry.actions.filter { it.path.startsWith("/watch?") }.distinctBy { it.path }.let { found ->
+        // Shuffle and Mix where the site offers them. Otherwise whatever plays this first.
+        val mix = found.firstOrNull { it.title.contains("radio", true) || it.title.contains("mix", true) }
+        listOfNotNull(found.firstOrNull { it.title.contains("shuffle", true) } ?: found.firstOrNull { it !== mix }, mix)
+    }
     Row(Modifier.padding(horizontal = Gutter, vertical = 2.dp).fillMaxWidth().give(hold = { host.menu(entry) }) { entry.go(host) }
         .background(card).border(1.dp, edge, Square).padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 4.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Cover(entry.image, Modifier.size(84.dp), entry.person, CoverSize.TILE)
@@ -218,7 +225,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
             if (ways.isNotEmpty()) FlowRow(Modifier.padding(top = 10.dp, end = 10.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 ways.forEachIndexed { index, way ->
                     val mix = way.title.contains("radio", true) || way.title.contains("mix", true)
-                    Action(if (mix) "Mix" else way.title.ifEmpty { "Play" }, Modifier, if (index == 0) Tone.MAIN else Tone.OUTLINE, height = 43.dp,
+                    Action(if (mix) "Mix" else if (way.title.contains("shuffle", true)) "Shuffle" else way.title.ifEmpty { "Play" }, Modifier, if (index == 0) Tone.MAIN else Tone.OUTLINE, height = 43.dp,
                         icon = if (mix) Symbol.Mix else if (way.title.contains("shuffle", true)) Symbol.Shuffle else Symbol.Play) { host.play(way.path, entry) }
                 }
             }

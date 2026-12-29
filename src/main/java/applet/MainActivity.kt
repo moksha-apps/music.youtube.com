@@ -1236,11 +1236,15 @@ class MainActivity : ComponentActivity() {
                 .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
         } catch (_: android.content.ActivityNotFoundException) {
             speechOwner = null
-            catalogMemory.voiceNotice = "Voice input is unavailable. Type your search instead."
+            noVoice("This phone has no app for voice typing", "Install or turn one on to search by voice.")
         } catch (_: SecurityException) {
             speechOwner = null
-            catalogMemory.voiceNotice = "Voice input is blocked. Type your search instead."
+            noVoice("Voice typing is blocked", "Android didn’t let this app open the phone’s voice typing. This app doesn’t use the microphone itself, so there is no permission to turn on.")
         }
+    }
+
+    private fun noVoice(title: String, detail: String) {
+        stage?.question = Question(title, detail, "Type instead", "Not now", plain = true) { if (place.path != "#typing") go("#typing") }
     }
 
     private fun presentSpeech() {

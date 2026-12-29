@@ -44,6 +44,15 @@ internal class CatalogMemory {
     private var preferences: SharedPreferences? = null
     private var libraryKey: String? = null
 
+    /** What the library pages showed since the app opened, by page. It is never written down, and a page seen again replaces what it said before. */
+    private val shelves = mutableStateMapOf<String, List<Entry>>()
+    val saved by derivedStateOf { shelves.values.flatten().distinctBy { it.path } }
+
+    fun keep(route: String, rows: List<Entry>) {
+        // Menus and header buttons belong to the document the row came from, and that one is gone by now.
+        shelves[route] = rows.filter { it.path.startsWith("/") && !it.shufflesAll }.take(400).map { if (it.menu.isEmpty() && it.buttons.isEmpty()) it else it.copy(menu = "", buttons = emptyList()) }
+    }
+
     fun remember(query: String) { recent = (listOf(query) + recent.filterNot { it.equals(query, true) }).take(12) }
     fun forget(query: String? = null) { recent = if (query == null) emptyList() else recent - query }
 

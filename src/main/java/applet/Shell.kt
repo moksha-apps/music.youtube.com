@@ -275,6 +275,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val base = place.path.substringBefore('?')
     // A name or cover carried over from the page before is the account's too. It waits for the proof.
     val hint = place.hint.takeIf { open || carrying && place.serial == this.place.serial }
+    if (base == "/library" || base in collections) LaunchedEffect(page, open) { if (open && page != null) memory.keep(base, page.rows) }
     when {
         base == "#search" -> SearchHome(memory, list, "", open, { desk.type() }, desk::search)
         base == "#typing" -> TypingPage(memory, if (open) page?.rows.orEmpty() else emptyList(), open, ::back, desk::search)
