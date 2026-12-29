@@ -120,7 +120,7 @@ private fun tabOf(path: String) = when {
     val desk = remember(session) { session?.let { Desk(this, stage, it, scope) } }
     DisposableEffect(desk) { this@Dashboard.desk = desk; onDispose { desk?.stop(); if (this@Dashboard.desk === desk) this@Dashboard.desk = null } }
     LaunchedEffect(problem) { if (problem.isNotEmpty()) { stage.messages.show(problem, plain = true); problem = "" } }
-    val fresh = current in pending && !touring && owner == null
+    val fresh = current in pending && !touring && owner == null && lastOwner == null
 
     CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs) {
         // What went wrong comes first, also for an account that nobody signed in to yet.

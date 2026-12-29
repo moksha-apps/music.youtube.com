@@ -322,8 +322,9 @@ class MainActivity : ComponentActivity() {
         }
     } catch (_: ClientFailure) { null }
 
-    private suspend fun Session.replacePage(context: String, target: String): Boolean {
-        val before = withTimeoutOrNull(6000) {
+    /** [known] is the document that is there now, when its proof says so. It then needs no question of its own. */
+    private suspend fun Session.replacePage(context: String, target: String, known: String? = null): Boolean {
+        val before = known ?: withTimeoutOrNull(6000) {
             var key = documentKey(context)
             while (key == null) { delay(200); key = documentKey(context) }
             key
@@ -333,7 +334,7 @@ class MainActivity : ComponentActivity() {
         if (!loadPath(context, target)) return false
         return withTimeoutOrNull(15000) {
             var key = documentKey(context, before)
-            while (key == null) { delay(250); key = documentKey(context, before) }
+            while (key == null) { delay(80); key = documentKey(context, before) }
             if (context == "main") document = key else playerDocument = key
             true
         } == true
@@ -1041,7 +1042,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val key = runCatching { session.accountScope("main") }.getOrNull()
                 ensureActive()
-                if (key == null && session.isGuest(arrived)) {
+                // Somebody who was here a moment ago is rarely gone. The first answers only wait for the new page to say who it is.
+                if (key == null && (lastOwner == null || attempt > 1) && session.isGuest(arrived)) {
                     ensureActive()
                     if (!foreground || visiting || client !== session) return@launch
                     if (touring && lastOwner == null) {
@@ -1146,7 +1148,7 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 // A freshly created document can still be finishing its first owner digest.
-                delay(if (attempt < 9) 120 else 650)
+                delay(if (attempt < 4) 50 else if (attempt < 9) 170 else 650)
             }
             if (verifyPlayerReturn) {
                 reloadHome()
@@ -1267,6 +1269,7 @@ class MainActivity : ComponentActivity() {
         if (playing && playerReady && !starting && expected != null && foreground && !visiting) {
             monitorPlayer(session, expected)
         }
+        val known = document.takeIf { expected != null && it.length == 36 }
         val moving = expected != null || loading && heading != 0L
         invalidateOwner(browsing = true, moving = moving)
         heading = if (moving) place.serial else 0L
@@ -1276,7 +1279,7 @@ class MainActivity : ComponentActivity() {
         loading = true
         navigation = scope.launch {
             try {
-                if (!session.replacePage("main", destination)) {
+                if (!session.replacePage("main", destination, known)) {
                     stopPlayer()
                     pageFailed = true
                     status = "This page took too long to load."
