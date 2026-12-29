@@ -414,6 +414,11 @@ import org.json.JSONObject
                 if (feed.row(feed.current) == null) return else listOf(feed.current) + feed.rows.filter { it.optBoolean("playable") }.map { it.optInt("index") }.filter { it > feed.current }) ?: return
             live.arrange(start.change())
         }
+        /** Offers Undo, and says so when not everything could go back. */
+        private fun undoable(text: String, live: Transport, taken: Transport.Taken) = said.show(text, "Undo", player = true) {
+            val back = live.giveBack(taken)
+            if (back < taken.all) said.show(if (back == 0) "That can’t be undone any more. The queue has changed." else "$back of ${taken.all} songs are back. The queue has changed since.", player = true)
+        }
         override fun play(row: QueueRow) {
             val live = transport ?: return
             if (row.entry != null) { stage.sheet = null; stage.video = false; row.added?.let(live::playAdded) }
@@ -432,22 +437,18 @@ import org.json.JSONObject
         }
         override fun remove(rows: List<QueueRow>) {
             val live = transport ?: return
-            val before = live.waiting
-            val old = live.queuePlan
-            val gone = rows.mapNotNull { it.added }.toSet()
-            live.waiting = before - gone
             val site = rows.filter { it.entry == null && it.index >= 0 }
-            if (site.isNotEmpty()) plan { site.fold(this) { next, row -> next.remove(row.index) } }
-            said.show(if (rows.size == 1) "Removed from the queue" else "${rows.size} songs removed", "Undo") { live.putBack(before, gone); live.arrange(old) }
+            val taken = live.take(rows.mapNotNull { it.added }, site.size) {
+                if (site.isNotEmpty()) plan { site.fold(this) { next, row -> next.remove(row.index) } }
+            }
+            undoable(if (rows.size == 1) "Removed from the queue" else "${rows.size} songs removed", live, taken)
         }
         override fun shuffle() { val live = transport ?: return; live.waiting = live.waiting.shuffled(); plan { shuffle(live.queue.current) } }
         override fun clear() {
             val live = transport ?: return
-            val before = live.waiting
-            val old = live.queuePlan
-            live.waiting = emptyList()
-            plan { end(live.queue.current) }
-            said.show("Queue cleared", "Undo") { live.putBack(before, before.toSet()); live.arrange(old) }
+            val at = live.queue.current
+            val rest = live.queuePlan?.order?.let { it.size - it.indexOf(at) - 1 } ?: live.queue.rows.count { it.optBoolean("playable") && it.optInt("index") > at }
+            undoable("Queue cleared", live, live.take(live.waiting, rest) { plan { end(at) } })
         }
         override fun restore() { transport?.arrange(null) }
         override fun tune(chip: HeaderButton) { transport?.command("tune", menu = chip.title, press = chip.token, onRefused = { said.show("The mix didn’t change. Try again.") }) }

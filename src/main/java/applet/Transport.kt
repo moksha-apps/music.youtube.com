@@ -61,8 +61,14 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** Takes over an order for the queue on screen, or goes back to the site's own with null. */
     internal fun arrange(plan: QueuePlan?) {
+        val turn = due
+        stopGuide()
         if (queuePlan == null) planQueue = queue.order
         queuePlan = plan
+        // A move that is under way goes on in the new order. The site's own order leads on from the song that ended.
+        if (turn == null) return
+        if (plan != null) guide(Due(plan, turn.from, turn.ended, turn.own && plan.next(turn.from ?: -1) == turn.target), true)
+        else if (turn.ended && !turn.own) command("next")
     }
     /** The chosen order while its own page of the same songs is loaded. */
     internal val planned get() = queuePlan?.takeIf { it.page == queue.page && queue.order == planQueue }
@@ -93,6 +99,18 @@ class Transport(private val context: Context, private val browser: Session,
     // Where the site's queue last showed a song. It must survive the song's own end.
     private var playedAt: Pair<String, Int>? = null
     private var guide: Job? = null
+
+    /**
+     * A move to the next song that has begun. It holds places in the queue and nothing of the account, so it can wait while the same
+     * account proves itself again. [own] means that the site makes the move by itself and it only has to be checked.
+     */
+    private class Due(val plan: QueuePlan, val from: Int?, val ended: Boolean, val own: Boolean) {
+        var page = plan.page
+        var target: Int? = null
+        val since = SystemClock.elapsedRealtime()
+    }
+    private var due: Due? = null
+    private fun stopGuide() { due = null; guide?.cancel() }
     /** Tells the listener something, with a button when the second text isn't empty. */
     internal var say: (String, String, () -> Unit) -> Unit = { _, _, _ -> }
 
@@ -108,10 +126,41 @@ class Transport(private val context: Context, private val browser: Session,
         return fit.size
     }
 
-    /** Puts back what was taken out, in its old place. Songs that played or were added since then stay as they are. */
-    internal fun putBack(before: List<Added>, gone: Set<Added>) {
-        val now = waiting
-        waiting = (before.filter { it in gone || it in now } + (now - before.toSet())).take(MOST)
+    // Which list of songs an Undo belongs to. Stop and another account begin a new one.
+    private var batch = Any()
+
+    /** What one removal took out, and the queue it was taken from. [site] counts the songs of the site's queue. */
+    internal class Taken(val batch: Any, val before: List<Added>, val gone: List<Added>, val site: Int, val old: QueuePlan?, val made: QueuePlan?) {
+        val all get() = gone.size + site
+    }
+
+    /** Takes [gone] out of the songs added here and lets [change] do the same with [site] songs of the site's queue. */
+    internal fun take(gone: List<Added>, site: Int, change: () -> Unit): Taken {
+        val before = waiting
+        val old = queuePlan
+        waiting = before - gone.toSet()
+        change()
+        return Taken(batch, before, gone, if (queuePlan === old) 0 else site, old, queuePlan)
+    }
+
+    /**
+     * Puts back what still fits and returns how many songs that were. Songs added since then keep their places, and the site's songs
+     * return only while nothing else has changed that order.
+     */
+    internal fun giveBack(taken: Taken): Int {
+        if (taken.batch !== batch) return 0
+        val now = waiting.toMutableList()
+        val back = taken.gone.filter { song -> now.none { it.key == song.key } }.take((MOST - now.size).coerceAtLeast(0))
+        back.forEach { song ->
+            val at = taken.before.indexOf(song)
+            val ahead = taken.before.take(at).asReversed().firstNotNullOfOrNull { old -> now.indexOfFirst { it.key == old.key }.takeIf { it >= 0 } }
+            val behind = taken.before.drop(at + 1).firstNotNullOfOrNull { old -> now.indexOfFirst { it.key == old.key }.takeIf { it >= 0 } }
+            now.add(if (ahead != null) ahead + 1 else behind ?: now.size, song)
+        }
+        waiting = now
+        val same = taken.site > 0 && queuePlan === taken.made
+        if (same) arrange(taken.old)
+        return back.size + if (same) taken.site else 0
     }
 
     // An added song that was asked for but has not been heard yet, and the player it was asked from.
@@ -145,8 +194,11 @@ class Transport(private val context: Context, private val browser: Session,
     /** Leaves a song the site can't play where it is and goes on with the next one added here. False when there is none. */
     internal fun skipFailed(): Boolean = takeWaiting()
 
+    /** The player was paused because its account could not be checked in time. Nothing starts by itself after that. */
+    internal fun dropMove() = stopGuide()
+
     /** The listener chose another song, so the one before no longer counts as about to start. */
-    internal fun otherChosen() { launching = null }
+    internal fun otherChosen() { launching = null; stopGuide() }
 
     /** Reads the queue again after it gave up. */
     internal fun retryQueue() { queueJob?.cancel(); queueKey = null; followQueue() }
@@ -175,13 +227,13 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** Skips to what this screen says comes next. */
     internal fun next() {
-        guide?.cancel()
+        stopGuide()
         val live = track ?: return
         if (live.pauseOnly) return
         left = live.id
         if (takeWaiting()) return
         val plan = queuePlan ?: return command("next")
-        guide(plan, null, false)
+        guide(Due(plan, null, false, false))
     }
 
     /**
@@ -195,58 +247,72 @@ class Transport(private val context: Context, private val browser: Session,
         if (one(done.repeatLabel) || takeWaiting()) return
         val plan = queuePlan ?: return
         val at = playedAt?.takeIf { it.first == done.id }?.second
-        // The site's own next song is the right one, so it goes on without a gap.
-        if (at != null && plan.next(at) == at + 1) return
-        // The same holds from the last place of this page to the first of the next.
-        if (at != null && plan.next(at) == null && plan.leads(at) && !plan.closed && (at + 1) / 25 > plan.page) { queuePlan = null; return }
-        guide(plan, at, true)
+        // The site's own next song is the right one, so it goes on without a gap. The same holds from the last place of this page to
+        // the first of the next.
+        val own = at != null && (plan.next(at) == at + 1 || plan.next(at) == null && plan.leads(at) && !plan.closed && (at + 1) / 25 > plan.page)
+        guide(Due(plan, at, true, own))
     }
 
     /** Plays what follows in the listener's order. It selects the song on the site and waits until the site shows it. */
-    private fun guide(plan: QueuePlan, from: Int?, ended: Boolean) {
+    private fun guide(turn: Due, again: Boolean = false) {
         guide?.cancel()
+        due = turn
+        val plan = turn.plan
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                if (ended) { halt(); pauseRequest?.join() }
-                var page = plan.page
-                aim = page
+                if (turn.ended && !turn.own && !again) halt()
+                pauseRequest?.join()
+                aim = turn.page
                 followQueue()
-                if (queue.requested != page) queue.turn(page)
-                if (!settled(plan, page)) return@launch astray()
-                // Without the place of the song that ended, the site's current one may already be the next.
-                val at = from ?: queue.current.takeIf { !ended } ?: return@launch astray()
-                if (!plan.leads(at)) return@launch astray()
-                var target = plan.next(at)
-                if (target == null && !plan.closed && queue.last > page) {
-                    page += 1
-                    aim = page
-                    queue.turn(page)
-                    if (!settled(plan, page)) return@launch astray()
-                    // The site may have moved there by itself. The song it selected has no button to start it, but it is the one.
-                    target = queue.rows.firstOrNull { it.optBoolean("playable") || it.optBoolean("selected") }?.optInt("index")
+                if (queue.requested != turn.page) queue.turn(turn.page)
+                if (!settled(plan, turn.page)) return@launch astray()
+                if (turn.target == null) {
+                    // Without the place of the song that ended, the site's current one may already be the next.
+                    val at = turn.from ?: queue.current.takeIf { !turn.ended } ?: return@launch astray()
+                    if (!plan.leads(at)) return@launch astray()
+                    turn.target = plan.next(at)
+                    if (turn.target == null && !plan.closed && queue.last > turn.page) {
+                        turn.page += 1
+                        aim = turn.page
+                        queue.turn(turn.page)
+                        if (!settled(plan, turn.page)) return@launch astray()
+                        // The site may have moved there by itself. The song it selected has no button to start it, but it is the one.
+                        turn.target = queue.rows.firstOrNull { it.optBoolean("playable") || it.optBoolean("selected") }?.optInt("index")
+                    }
                 }
+                val target = turn.target
                 if (target == null) {
+                    if (turn.own) { queuePlan = null; return@launch }
                     say("That was the last song in your queue.", "Play on") { queuePlan = null; command("next") }
                     return@launch
                 }
+                if (turn.own) within(6_000) { queue.current == target }
                 repeat(2) {
                     if (queue.current == target) {
                         if (!plays(target)) return@launch astray()
-                        if (page != plan.page) queuePlan = null
-                        if (track?.playing == false) command("play")
+                        if (turn.page != plan.page) queuePlan = null
+                        if (track?.playing == false && !turn.own) command("play")
                         return@launch
                     }
                     select(queue.row(target) ?: return@launch astray())
                     withTimeoutOrNull(6_000) { while (queueRequest != null) delay(80) }
-                    if (!settled(plan, page)) return@launch astray()
+                    if (!settled(plan, turn.page)) return@launch astray()
                 }
-                if (queue.current != target || !plays(target)) astray() else if (page != plan.page) queuePlan = null
+                if (queue.current != target || !plays(target)) astray() else if (turn.page != plan.page) queuePlan = null
             } finally {
-                if (guide === coroutineContext[Job]) { guide = null; aim = null; followQueue() }
+                if (guide === coroutineContext[Job]) { guide = null; aim = null; due = null; followQueue() }
             }
         }
         guide = job
         job.start()
+    }
+
+    /** Goes on with a move that the account check interrupted. The queue has to show the same songs again first. */
+    private fun resume() {
+        val turn = due ?: return
+        if (guide != null || track?.pauseOnly != false) return
+        if (turn.plan !== queuePlan || SystemClock.elapsedRealtime() - turn.since > 60_000) { due = null; return }
+        guide(turn, true)
     }
 
     /** Waits for something, but not while an ad holds everything up. */
@@ -275,7 +341,7 @@ class Transport(private val context: Context, private val browser: Session,
     }
 
     internal fun playEntry(row: JSONObject) {
-        guide?.cancel()
+        stopGuide()
         left = track?.id.orEmpty()
         select(row)
     }
@@ -303,7 +369,7 @@ class Transport(private val context: Context, private val browser: Session,
         if (current >= 0 && id != null && (playedAt?.first != id || queue.row(current)?.optString("video") == id)) playedAt = id to current
         // A page can be built again with new revisions. The order holds as long as the songs are the same.
         if (queuePlan != null && (current == -2 && guide?.isActive != true || queue.order != planQueue)) {
-            guide?.cancel()
+            stopGuide()
             endRequest()
             astray()
         } else if (request != null && request.revision != revision) failed("The queue changed. Try that song again.")
@@ -371,10 +437,11 @@ class Transport(private val context: Context, private val browser: Session,
     }
 
     /** Drops the songs added here. Used when the listener stops the music or the account changes. */
-    internal fun forgetWaiting() { launching = null; waiting = emptyList(); waitingOwner = null }
+    internal fun forgetWaiting() { batch = Any(); launching = null; waiting = emptyList(); waitingOwner = null }
 
     /** [arranged] keeps an order chosen here for the same account. It holds only positions, and the queue must prove itself again. */
     fun clear(arranged: Boolean = false) {
+        stopGuide()
         if (!arranged) {
             queueOwner = null
             queuePlan = null
@@ -440,11 +507,12 @@ class Transport(private val context: Context, private val browser: Session,
     fun observe(expected: String, bound: () -> Unit) {
         pauseOnly()
         if (queueOwner != expected) {
+            stopGuide()
             queuePlan = null
             endRequest()
         }
         queueOwner = expected
-        if (waitingOwner != null && waitingOwner != expected) waiting = emptyList()
+        if (waitingOwner != null && waitingOwner != expected) { waiting = emptyList(); batch = Any() }
         waitingOwner = expected
         val token = generation
         owner = expected
@@ -512,10 +580,10 @@ class Transport(private val context: Context, private val browser: Session,
                 press: String? = null, onRefused: (() -> Unit)? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             cancelStart()
-            guide?.cancel()
+            stopGuide()
             return halt()
         }
-        if (action == "previous") { guide?.cancel(); left = track?.id.orEmpty() }
+        if (action == "previous") { stopGuide(); left = track?.id.orEmpty() }
         val expected = owner ?: return
         val item = track ?: return
         val token = generation
@@ -610,6 +678,7 @@ class Transport(private val context: Context, private val browser: Session,
         track = next
         heard(next)
         followQueue()
+        resume()
         if (before != null && before.buffering && !next.buffering || next.playing && before?.playing != true) wake()
         val session = media ?: MediaSession(context, "Music").also { created ->
             media = created

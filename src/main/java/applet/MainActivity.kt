@@ -371,6 +371,7 @@ class MainActivity : ComponentActivity() {
         if (proofDeadline?.isActive == true) return
         proofDeadline = scope.launch {
             delay(4500)
+            transport?.dropMove()
             val session = client ?: return@launch
             if (!session.silence("player")) {
                 stopPlayer()
