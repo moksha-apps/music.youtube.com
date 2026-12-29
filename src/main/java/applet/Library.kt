@@ -26,8 +26,8 @@ private val orders = listOf("Site order" to "Recent activity", "A to Z" to "A to
 /** Orders only the site knows. Choosing one leads to its page. */
 private val siteOrders = listOf("Recently saved", "Recently played")
 private const val SONGS = "/library/songs"
-/** The site lists saved songs with the newest first, and everything else by what was used last. */
-private fun nameOf(order: String, path: String) = if (order == "Site order" && path == SONGS) "Recently added" else orders.first { it.first == order }.second
+/** The site names its own order for songs in its menu. Without that menu nobody knows which one it is. */
+private fun nameOf(order: String, path: String) = if (order == "Site order" && path == SONGS) "Site order" else orders.first { it.first == order }.second
 
 private val songCount = Regex("""\d[\d.,]* songs?""", RegexOption.IGNORE_CASE)
 private val anyCount = Regex("""\d[\d.,]* (?:songs?|tracks?|episodes?|videos?)""", RegexOption.IGNORE_CASE)
@@ -46,7 +46,7 @@ private val people = setOf("/library/artists", "/library/profiles", "/library/su
 
 /** The two lists of episodes that every account has. Their address is the same for everyone. */
 private val episodeLists = listOf("SE" to "Episodes for later", "RDPN" to "New episodes")
-private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it.isHierarchical }?.getQueryParameter("list")?.removePrefix("VL").orEmpty()
+private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it.isHierarchical }?.sole("list")?.removePrefix("VL").orEmpty()
 
 /** The library as one list. Its kind, order and layout come back next time. */
 @Composable internal fun LibraryPage(path: String, page: Page?, trouble: String, list: LazyListState, order: String, grid: Boolean,
@@ -67,6 +67,11 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
             else -> found
         }
     }
+    // Taken apart once for each page, not again while it is first drawn.
+    val podcasts = path == "/library/podcasts"
+    val pairs = remember(rows, tiles) { if (tiles) rows.chunked(2) else emptyList() }
+    val lists = remember(rows, podcasts) { if (podcasts) rows.groupBy(::listIn) else emptyMap() }
+    val shows = remember(rows, lists) { if (podcasts) rows.filter { row -> episodeLists.none { (id) -> lists[id].orEmpty().any { it === row } } } else rows }
     val sort: @Composable () -> Unit = { Chip(site?.title ?: nameOf(order, path), false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting = order } }
     Endless(list, page)
     Column(Modifier.fillMaxSize()) {
@@ -83,11 +88,9 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
             if (!ready) Loading { SongBones(9, 54.dp) }
             else if (page == null) Trouble(trouble, "Your library")
             else Pull({ host.retry() }) {
-                val podcasts = path == "/library/podcasts"
                 LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = if (tiles) 14.dp else 0.dp)) {
-                    val shows = if (podcasts) rows.filter { row -> episodeLists.none { it.first == listIn(row) } } else rows
                     if (podcasts) items(episodeLists, { "list:${it.first}" }) { (id, name) ->
-                        val found = rows.firstOrNull { listIn(it) == id }
+                        val found = lists[id]?.first()
                         PlaceRow(found ?: Entry("list:$id", name, "Auto playlist", path = "/playlist?list=$id"), menu = false,
                             art = if (found?.image.isNullOrEmpty()) if (id == "SE") Art.Orbit else Art.Arcs else null)
                     }
@@ -111,7 +114,7 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
                         }
                     }
                     if (path == SONGS && rows.isNotEmpty()) item("sort") { Box(Modifier.padding(start = Gutter, bottom = 4.dp)) { sort() } }
-                    if (tiles) items(rows.chunked(2), { it.first().id }) { pair ->
+                    if (tiles) items(pairs, { it.first().id }) { pair ->
                         Pairs(pair, Modifier.animateItem().padding(bottom = 18.dp), 14) { entry, space -> CoverTile(entry, space) }
                     } else items(shows, { it.id }, { if (it.path.startsWith("/watch?")) "song" else "place" }) {
                         if (it.path.startsWith("/watch?")) SongRow(it, Modifier.animateItem())
