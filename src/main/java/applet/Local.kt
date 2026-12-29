@@ -19,7 +19,7 @@ internal sealed interface Local {
     data class Menu(val entry: Entry, val whole: Boolean = false, override val player: Boolean = false) : Local
     data class Share(val item: Shared, override val player: Boolean = false) : Local
     data class Options(val title: String, override val player: Boolean = false) : Local
-    data class AccountMenu(val slot: Int) : Local { override val private get() = false }
+    data class AccountMenu(val handle: String) : Local { override val private get() = false }
 
     data class ShelfOf(val shelf: Shelf) : Local { override val page get() = true }
     data object Settings : Local { override val page get() = true; override val private get() = false }

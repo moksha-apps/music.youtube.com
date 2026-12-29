@@ -14,6 +14,8 @@ internal object Kept {
     /** Browser profiles made while this process runs, and the ones that may have been used. No failed write changes this. */
     val made = mutableSetOf<String>()
     val used = mutableSetOf<String>()
+    /** Whether this run of the app already mentioned that a removal is unfinished. */
+    var told = false
     /** The search phrase as it was before the phone listened. */
     var phrase = ""
     fun forget(handle: String) {

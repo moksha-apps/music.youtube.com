@@ -59,9 +59,16 @@ class MainActivity : ComponentActivity() {
     internal var pending by mutableStateOf(setOf<String>())
     private var attempt by mutableStateOf<SignIn?>(null)
     private var changingProfile by mutableStateOf(false)
-    internal var deleting by mutableStateOf(setOf<String>())
-    /** Profiles an earlier build was asked to remove and did not finish. */
-    internal var kept by mutableStateOf(setOf<String>())
+    /** Removed profiles that may still have data here. They are in no other list, and only [finishRemoval] touches them. */
+    internal var removed by mutableStateOf(setOf<String>())
+        private set
+    /** Why no browser was opened. Null in ordinary use. */
+    internal var hold by mutableStateOf<Hold?>(null)
+        private set
+    /** Entries of the stored list that can't be read. They are written back as they were. */
+    private var odd = emptyList<String>()
+    /** The browser profile in use. Empty while [hold] is set. */
+    internal val current get() = slots.getOrNull(selected).orEmpty()
     internal var signedOut by mutableStateOf(false)
     /** Browsing without an account, or after the site ended the session. */
     internal var touring by mutableStateOf(false)
@@ -91,29 +98,31 @@ class MainActivity : ComponentActivity() {
         speechOwner = savedInstanceState?.getString("listening")
         scope.launch { snapshotFlow { transport?.track }.collect(::mark) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val upgrade = Records.upgrade(prefs.all)
-        // One write replaces the old records. If it fails, the file keeps them and the next start converts them again.
-        if (upgrade.isNotEmpty()) prefs.edit().apply {
-            upgrade.forEach { (name, value) ->
-                if (value is Set<*>) putStringSet(name, value.filterIsInstance<String>().toSet()) else putString(name, value as String?)
-            }
-        }.commit()
-        val choices = Records.choices(prefs.all)
-        classic = choices.classic
+        val found = Records.read(prefs.all)
+        val choices = found.choices
+        classic = prefs.all["classic"] == true
         applyAppearance()
         DebugControls.install(this)
         scope.launch(Dispatchers.IO) { sweepShared() }
         val noisy = android.content.IntentFilter("android.media.AUDIO_BECOMING_NOISY")
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED)
         else registerReceiver(unplugged, noisy)
+        odd = found.odd
         slots = choices.slots
-        deleting = choices.deleting
+        removed = choices.deleting
         pending = choices.pending
-        kept = choices.kept
         displayOrder = choices.order
-        if (slots.isEmpty()) addSlot()
-        selected = choices.selected
-        attempt = choices.attempt?.takeIf { it.handle == slots[selected] }
+        selected = choices.chosen ?: 0
+        hold = when {
+            found.start == Start.UNREADABLE || lostFile() -> Hold.UNREADABLE
+            // One write replaces the old records. Nothing is opened until they are really stored.
+            !store(found) -> Hold.UNSAVED
+            found.start == Start.CHOOSE -> Hold.CHOOSE
+            found.start == Start.FIRST && addSlot() == null -> Hold.UNSAVED
+            else -> null
+        }
+        if (hold != null) selected = -1
+        attempt = choices.attempt?.takeIf { it.handle == current }
         val gesture = object : androidx.activity.OnBackPressedCallback(false) {
             override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) { stage?.grab() }
             override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) { stage?.drag(backEvent.progress) }
@@ -122,7 +131,7 @@ class MainActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this, gesture)
         // With nothing left to close, Android plays its own way out of the app.
-        scope.launch { snapshotFlow { stage?.busy == true || history.isNotEmpty() || touring && slots[selected] in pending || unfinished != null }.collect { gesture.isEnabled = it } }
+        scope.launch { snapshotFlow { stage?.busy == true || history.isNotEmpty() || touring && current in pending || unfinished != null }.collect { gesture.isEnabled = it } }
         val root = FrameLayout(this)
         playerRoot = Picture(this)
         setContentView(FrameLayout(this).apply {
@@ -162,16 +171,9 @@ class MainActivity : ComponentActivity() {
             root.removeAllViews()
             root.addView(content())
         }
-        scope.launch {
+        if (hold == null) scope.launch {
             try {
-                for (handle in deleting) {
-                    if (runCatching { Session.removeProfile(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, handle) }.getOrDefault(false)) {
-                        deleting = deleting - handle
-                        prefs.edit().putStringSet(Records.ERASE, deleting).apply()
-                    }
-                    ensureActive()
-                }
-                val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = slots[selected])
+                val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = current)
                 client = session
                 transport = Transport(this@MainActivity, session, scope, { stopPlayer() },
                     { if (starting) request?.cancel() }, { restorePlayerSound(session) }) { owner }.also {
@@ -507,17 +509,61 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun addSlot() {
-        val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        slots = slots + bytes.joinToString("") { "%02x".format(it) }
-        Kept.made += slots.last()
-        displayOrder = displayOrder + slots.last()
-        pending = pending + slots.last()
-        prefs.edit().putString("slots", slots.joinToString(",")).putInt("selected", selected)
-            .putStringSet("pending", pending).apply()
+    /** Every write of the profile lists goes through here, so that the selected place always fits the list it was stored with. */
+    private fun android.content.SharedPreferences.Editor.profiles(slots: List<String> = this@MainActivity.slots, order: List<String> = displayOrder,
+        pending: Set<String> = this@MainActivity.pending, removed: Set<String> = this@MainActivity.removed, selected: Int = this@MainActivity.selected) =
+        putString("slots", (slots + odd).joinToString(",")).putString("order", order.joinToString(",")).putStringSet("pending", pending)
+            .putStringSet(Records.REMOVED, removed).putInt("selected", selected)
+
+    /** Stores what an earlier build left in today's form. A write that failed before is tried again as well. */
+    private fun store(found: Records.Found): Boolean {
+        if (found.changes.isEmpty() && prefs.all.isEmpty()) return true
+        return prefs.edit().apply {
+            found.changes.forEach { (name, value) ->
+                when (value) {
+                    is Set<*> -> putStringSet(name, value.filterIsInstance<String>().toSet())
+                    is Int -> putInt(name, value)
+                    is String -> putString(name, value)
+                    else -> remove(name)
+                }
+            }
+        }.commit()
     }
 
-    private val unfinished get() = attempt?.takeIf { it.handle == slots[selected] && it.handle in pending && it.from in slots }
+    /** Android answers with nothing when it can't read the file. A new app has no file at all. */
+    private fun lostFile(): Boolean {
+        if (prefs.all.isNotEmpty()) return false
+        val file = java.io.File(dataDir, "shared_prefs/browsers.xml")
+        return file.exists() && runCatching { "<map />" !in file.readText() }.getOrDefault(true)
+    }
+
+    /** Makes a new, empty browser profile. Null when it could not be stored. */
+    private fun addSlot(): String? {
+        val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val handle = bytes.joinToString("") { "%02x".format(it) }
+        if (!prefs.edit().profiles(slots + handle, displayOrder + handle, pending + handle).commit()) {
+            prefs.edit().profiles().apply()
+            return null
+        }
+        slots = slots + handle
+        Kept.made += handle
+        displayOrder = displayOrder + handle
+        pending = pending + handle
+        return handle
+    }
+
+    /** Opens the account that was chosen while none was in use. Null makes a new one. */
+    internal fun pick(handle: String?) {
+        if (hold != Hold.CHOOSE || changingProfile) return
+        val index = slots.indexOf(handle ?: addSlot() ?: return problemSaving())
+        if (index < 0) return
+        if (!prefs.edit().profiles(selected = index).commit()) { prefs.edit().profiles(selected = -1).apply(); return problemSaving() }
+        changingProfile = true
+        recreate()
+    }
+    private fun problemSaving() { stage?.messages?.show("Could not save this. Check the phone’s storage and try again.", plain = true) }
+
+    private val unfinished get() = attempt?.takeIf { it.handle == current && it.handle in pending && it.from in slots }
 
     private fun note(next: SignIn?) {
         attempt = next
@@ -525,7 +571,7 @@ class MainActivity : ComponentActivity() {
     }
     /** Writes down that a person is about to use this browser profile. False when that could not be stored, and then no page is shown. */
     private fun expose(): Boolean {
-        Kept.used += slots[selected]
+        Kept.used += current
         val open = unfinished?.takeIf { !it.opened } ?: return true
         val next = SignIn(open.handle, open.from, open.created, true)
         if (!prefs.edit().putString(Records.SIGN_IN, next.stored()).commit()) return false
@@ -542,13 +588,31 @@ class MainActivity : ComponentActivity() {
         if (unused) forgetCurrent(handle) else switchTo(slots.indexOf(handle))
     }
 
-    /** Removes the account in use and goes on with [next], or the first one left. */
-    internal fun forgetCurrent(next: String? = null) {
-        val handle = slots[selected]
+    /**
+     * Whether a removal may still go on that was asked about just now. The answer counts only for the account that was proven when the
+     * question opened, in the same browser profile, while the app is in front.
+     */
+    internal fun asker(): suspend () -> Boolean {
+        val who = owner
+        val at = current
+        fun same() = foreground && !visiting && !changingProfile && owner == who && current == at
+        return {
+            same() && (who == null || try { client?.accountScope("main") == who } catch (_: ClientFailure) { false }) && same()
+        }
+    }
+
+    /** Removes the account in use, once [asked] says that the question still holds. */
+    internal fun remove(handle: String, asked: suspend () -> Boolean) {
+        scope.launch {
+            if (asked() && handle == current) forgetCurrent()
+            else stage?.messages?.show("The account changed, so nothing was removed.", plain = true)
+        }
+    }
+
+    /** Takes the browser profile in use out of every list and goes on with [next]. Without one, the person chooses among those left. */
+    private fun forgetCurrent(next: String? = null) {
+        val handle = current
         val remaining = slots - handle
-        val blocked = deleting + handle
-        val waiting = pending - handle
-        val left = kept - handle
         request?.cancel()
         changingProfile = true
         stopPlayer()
@@ -563,15 +627,10 @@ class MainActivity : ComponentActivity() {
                 val edit = prefs.edit()
                 library.keys.forEach { edit.remove(it) }
                 edit.remove(Ledger.PREFIX + handle)
-                val ok = edit.putString("order", (displayOrder - handle).joinToString(","))
-                    .putStringSet(Records.ERASE, blocked).putStringSet("pending", waiting).putStringSet(Records.KEPT, left)
-                    .putString("slots", remaining.joinToString(",")).putInt("selected", remaining.indexOf(next).coerceAtLeast(0)).commit()
-                // A failed commit can still change the in-memory preferences.
-                // Do not let a later Reconnect start an unsaved deletion.
+                val ok = edit.profiles(remaining, displayOrder - handle, pending - handle, removed + handle, remaining.indexOf(next)).commit()
+                // A failed write can still change what this process reads. Take it back.
                 if (!ok) {
-                    val rollback = prefs.edit().putString("order", displayOrder.joinToString(","))
-                        .putStringSet(Records.ERASE, deleting).putStringSet("pending", pending).putStringSet(Records.KEPT, kept)
-                        .putString("slots", slots.joinToString(",")).putInt("selected", selected)
+                    val rollback = prefs.edit().profiles()
                     library.forEach { (key, value) -> if (value is String) rollback.putString(key, value) }
                     attempts?.let { rollback.putStringSet(Ledger.PREFIX + handle, it) }
                     rollback.apply()
@@ -587,48 +646,34 @@ class MainActivity : ComponentActivity() {
             Kept.forget(handle)
             client?.close()
             client = null
+            // This is the process that was asked, so it may erase now. If Android still holds the data, only a new question goes on.
+            if (erase(handle)) prefs.edit().putStringSet(Records.REMOVED, removed).apply()
             recreate()
         }
     }
 
-    /** Removes an account that is not in use. Its data goes the next time the app opens, so nothing that plays has to stop. */
-    internal fun forgetOther(handle: String) {
-        if (changingProfile || handle == slots[selected] || handle !in slots) return
-        val current = slots[selected]
-        val remaining = slots - handle
-        val order = displayOrder - handle
-        val names = prefs.all.filterKeys { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") || it == Ledger.PREFIX + handle }
-        val edit = prefs.edit()
-        names.keys.forEach { edit.remove(it) }
-        val saved = edit.putString("slots", remaining.joinToString(",")).putString("order", order.joinToString(","))
-            .putInt("selected", remaining.indexOf(current)).putStringSet("pending", pending - handle)
-            .putStringSet(Records.KEPT, kept - handle).putStringSet(Records.ERASE, deleting + handle).commit()
-        if (!saved) {
-            val back = prefs.edit().putString("slots", slots.joinToString(",")).putString("order", displayOrder.joinToString(","))
-                .putInt("selected", selected).putStringSet("pending", pending).putStringSet(Records.KEPT, kept).putStringSet(Records.ERASE, deleting)
-            names.forEach { (name, value) ->
-                if (value is String) back.putString(name, value)
-                else if (value is Set<*>) back.putStringSet(name, value.filterIsInstance<String>().toSet())
-            }
-            back.apply()
-            stage?.messages?.show("Could not save the removal. The account is still here.")
-            return
-        }
-        if (attempt?.handle == handle || attempt?.from == handle) note(null)
-        ledger.forget(handle)
-        Kept.forget(handle)
-        displayOrder = order
-        pending = pending - handle
-        kept = kept - handle
-        deleting = deleting + handle
-        slots = remaining
-        selected = remaining.indexOf(current)
+    private suspend fun erase(handle: String) = withContext(Dispatchers.IO) {
+        runCatching { Session.removeProfile(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, handle) }.getOrDefault(false)
     }
 
-    /** The person wants a profile whose removal was never finished. */
-    internal fun keep(handle: String) {
-        kept = kept - handle
-        prefs.edit().putStringSet(Records.KEPT, kept).apply()
+    private var erasing = false
+    /** Erases what an earlier removal left behind. Only the answer to a new question comes here. */
+    internal fun finishRemoval(handle: String, asked: suspend () -> Boolean) {
+        if (erasing || handle !in removed || handle in slots) return
+        erasing = true
+        scope.launch {
+            try {
+                if (!asked()) { stage?.messages?.show("The account changed, so nothing was erased.", plain = true); return@launch }
+                if (!erase(handle)) { stage?.messages?.show("Android still holds that data. Close the app fully, open it again and finish there.", plain = true); return@launch }
+                removed = removed - handle
+                prefs.edit().putStringSet(Records.REMOVED, removed).apply {
+                    prefs.all.keys.filter { it.startsWith("library.$handle.") || it.startsWith("${Resume.PREFIX}$handle.") || it == Ledger.PREFIX + handle }.forEach(::remove)
+                }.apply()
+                ledger.forget(handle)
+                Kept.forget(handle)
+                stage?.messages?.show("The removed account’s data is erased.", plain = true)
+            } finally { erasing = false }
+        }
     }
 
     private fun confirmSwitch(proceed: () -> Unit) {
@@ -642,7 +687,7 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun accountList() = (displayOrder.filter { it in slots } + slots.filter { it !in displayOrder })
-        .map { Account(it, slots.indexOf(it), slots.indexOf(it) == selected, it in pending, it in kept) }
+        .map { Account(it, slots.indexOf(it), slots.indexOf(it) == selected, it in pending) }
 
     internal fun reorder(handle: String, to: Int) {
         val order = accountList().map { it.handle }.toMutableList()
@@ -658,12 +703,11 @@ class MainActivity : ComponentActivity() {
         val open = unfinished
         val target = slot?.let { slots.getOrNull(it) ?: return }
         // The slot in use is still free, so signing in goes on there.
-        if (target == null && slots[selected] in pending) { touring = false; return }
+        if (target == null && current in pending) { touring = false; return }
         if (open != null && target != null && target != open.handle) return abandon(open, target)
         confirmSwitch {
-            val from = slots[selected]
-            if (target == null) addSlot()
-            val handle = target ?: slots.last()
+            val from = current
+            val handle = target ?: addSlot() ?: return@confirmSwitch problemSaving()
             note(if (handle in pending && from !in pending) SignIn(handle, from, target == null) else null)
             switchTo(slots.indexOf(handle))
         }
@@ -675,10 +719,10 @@ class MainActivity : ComponentActivity() {
         applyAppearance()
     }
 
-    internal fun stopAll() { wish = null; unreached = null; resume.retire(slots[selected], owner ?: lastOwner); transport?.forgetWaiting(); request?.cancel(); stopPlayer() }
+    internal fun stopAll() { wish = null; unreached = null; resume.retire(current, owner ?: lastOwner); transport?.forgetWaiting(); request?.cancel(); stopPlayer() }
 
     /** The song to come back to while no player is open. It waits, paused, and only Play starts it. */
-    internal val resting get() = if (playing || starting || visiting) null else resume.of(slots[selected], owner)
+    internal val resting get() = if (playing || starting || visiting) null else resume.of(current, owner)
     /** Set while the player goes back to a spot. Until it is there, what it shows does not replace that spot. */
     private var returning: Job? = null
     private var wandered = false
@@ -692,7 +736,7 @@ class MainActivity : ComponentActivity() {
     private fun mark(track: Track?) {
         val who = owner ?: return
         if (track == null || track.pauseOnly || !playing || visiting || returning?.isActive == true) return
-        val before = resume.of(slots[selected], who)
+        val before = resume.of(current, who)
         // Another song counts once it plays. One that the person left paused on the site was their choice.
         val wished = wish?.takeIf { it.owner == who && it.id == track.id }
         if ((before?.id != track.id || wished != null) && !track.playing && !wandered) return
@@ -705,7 +749,7 @@ class MainActivity : ComponentActivity() {
         val path = if (wished != null) wished.path else if (before?.id == track.id) before.path
             else "/watch?v=" + track.id + if (list.isEmpty()) "" else "&list=" + android.net.Uri.encode(list)
         wish = null
-        resume.keep(slots[selected], Spot(who, track.id, path, track.position, track.duration, track.title, track.artist, track.image), !track.playing)
+        resume.keep(current, Spot(who, track.id, path, track.position, track.duration, track.title, track.artist, track.image), !track.playing)
     }
 
     /** Brings the player to [spot]. A [paused] player with another song in it is closed, and the spot waits for Play instead. */
@@ -781,21 +825,20 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             val saved = withContext(Dispatchers.IO) {
-                val ok = prefs.edit().putString("slots", slots.joinToString(",")).putInt("selected", index).commit()
-                if (!ok) prefs.edit().putInt("selected", selected).apply()
+                val ok = prefs.edit().profiles(selected = index).commit()
+                if (!ok) prefs.edit().profiles().apply()
                 ok
             }
             if (!saved) {
                 changingProfile = false
                 mounted = previous != null
                 checkOwner()
-                attempt?.takeIf { it.created && it.handle != slots[selected] }?.let { sign ->
+                attempt?.takeIf { it.created && it.handle != current }?.let { sign ->
                     // No browser was ever opened for this slot.
                     slots = slots - sign.handle
                     displayOrder = displayOrder - sign.handle
                     pending = pending - sign.handle
-                    prefs.edit().putString("slots", slots.joinToString(",")).putString("order", displayOrder.joinToString(","))
-                        .putStringSet("pending", pending).apply()
+                    prefs.edit().profiles().apply()
                 }
                 note(null)
                 status = "Could not save this selection. Check device storage and retry."
@@ -834,7 +877,7 @@ class MainActivity : ComponentActivity() {
         proof = scope.launch {
             status = "Checking sign-in…"
             repeat(10) { attempt ->
-                if (attempt > 0 && slots[selected] in pending) {
+                if (attempt > 0 && current in pending) {
                     status = "Still checking. You can open YouTube Music to finish signing in."
                 }
                 val arrived = arrival?.takeIf { attempt == 0 } ?: session.documentKey("main")
@@ -872,9 +915,9 @@ class MainActivity : ComponentActivity() {
                     // The person closed the site's page without signing in. They go back to the account they came from.
                     unfinished?.takeIf { it.opened }?.let { return@launch abandon(it) }
                     // An ended session goes on as a guest. A new account starts at the welcome page.
-                    touring = slots[selected] !in pending
+                    touring = current !in pending
                     if (place.path != "/") show(Place("/", serial = ++serial), 0)
-                    status = if (slots[selected] in pending) ""
+                    status = if (current in pending) ""
                         else "Your session ended. Sign in again to open your library."
                     return@launch
                 }
@@ -902,7 +945,7 @@ class MainActivity : ComponentActivity() {
                         reloadHome()
                         return@launch
                     }
-                    val needsFlush = lastOwner == null || slots[selected] in pending
+                    val needsFlush = lastOwner == null || current in pending
                     lastOwner = key
                     ensureActive()
                     document = arrived
@@ -916,7 +959,7 @@ class MainActivity : ComponentActivity() {
                             runCatching { session.place("player", PagePlace.PICTURE) }.getOrDefault(false)) {
                             ensureActive()
                             playing = true
-                            val spot = resume.of(slots[selected], key)
+                            val spot = resume.of(current, key)
                             if (spot != null && wish == null && !wandered) returnTo(spot, true)
                         }
                     }
@@ -925,7 +968,7 @@ class MainActivity : ComponentActivity() {
                     checking = false
                     pageFailed = false
                     endBrowseGuard()
-                    catalogMemory.restoreLibrary(prefs, slots[selected], key)
+                    catalogMemory.restoreLibrary(prefs, current, key)
                     owner = key
                     // A profile with an account in it is in use, even if the sign-in could not be finished.
                     expose()
@@ -938,8 +981,8 @@ class MainActivity : ComponentActivity() {
                         withTimeoutOrNull(2000) { session.flushProfile() } == true
                     } catch (_: ClientFailure) { false }
                     ensureActive()
-                    if (flushed && slots[selected] in pending) {
-                        pending = pending - slots[selected]
+                    if (flushed && current in pending) {
+                        pending = pending - current
                         prefs.edit().putStringSet("pending", pending).apply()
                         note(null)
                     }
@@ -956,7 +999,7 @@ class MainActivity : ComponentActivity() {
             }
             stopPlayer()
             checking = false
-            status = if (slots[selected] in pending) "Open YouTube Music to sign in or choose a channel."
+            status = if (current in pending) "Open YouTube Music to sign in or choose a channel."
                 else "Could not verify this profile. Reload Home or check the account on YouTube Music."
         }
     }
@@ -994,7 +1037,7 @@ class MainActivity : ComponentActivity() {
     internal fun retreat() {
         val before = history.removeLastOrNull()
         if (before != null) show(before, -1)
-        else if (touring && slots[selected] in pending) { touring = false; if (place.path != "/") show(Place("/", serial = ++serial), -1) }
+        else if (touring && current in pending) { touring = false; if (place.path != "/") show(Place("/", serial = ++serial), -1) }
         else unfinished?.let { abandon(it) } ?: moveTaskToBack(true)
     }
 
@@ -1356,6 +1399,8 @@ class MainActivity : ComponentActivity() {
         } else pausedOwner = if (playing && playerReady && !visiting && request?.isActive != true) owner ?: movingOwner else null
         val retain = pausedOwner != null && playerReady && (interruptedPlayer || !visiting)
         foreground = false
+        // A question about removing something is not answered later.
+        if (stage?.question?.danger == true) stage?.question = null
         catalogMemory = CatalogMemory()
         invalidateOwner()
         request?.cancel()
