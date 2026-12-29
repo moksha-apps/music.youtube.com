@@ -223,19 +223,26 @@ fun Confirm(question: Question?, close: () -> Unit) {
 /** Short messages above the bars. A newer message replaces the one on screen. */
 @Stable
 internal class Messages {
-    data class Message(val text: String, val action: String, val run: () -> Unit, val serial: Int, val plain: Boolean = false, val player: Boolean = false)
+    data class Message(val text: String, val action: String, val run: () -> Unit, val serial: Int, val plain: Boolean = false, val player: Boolean = false, val until: Long = 0)
     var current by mutableStateOf<Message?>(null)
         private set
     private var serial = 0
     /** [plain] ones name nothing of an account, so they may stay when it is no longer proven. Those of the [player] go with its proof. */
-    fun show(text: String, action: String = "", plain: Boolean = false, player: Boolean = false, run: () -> Unit = {}) { current = Message(text, action, run, ++serial, plain, player) }
+    fun show(text: String, action: String = "", plain: Boolean = false, player: Boolean = false, run: () -> Unit = {}) { current = Message(text, action, run, ++serial, plain, player, android.os.SystemClock.elapsedRealtime() + if (action.isEmpty()) 3_200 else 5_600) }
     /** Counts discarded messages, so that none of them slides away with its text still readable. */
     var dropped by mutableIntStateOf(0)
         private set
-    fun discard() { if (current != null && current?.plain != true) { current = null; dropped++ } }
+    fun discard() { if (current?.plain != true) current = null; dropped++ }
     /** Takes away what named a song of the player, also while it slides out. */
-    fun discardPlayer() { if (current == null || current?.player == true) { current = null; dropped++ } }
-    fun clear(message: Message? = current) { if (current == message) current = null }
+    fun discardPlayer() { if (current?.player == true) current = null; dropped++ }
+    private fun live(message: Message) = current?.serial == message.serial
+    fun clear(message: Message) { if (live(message)) current = null }
+    /** Runs the button once, and only while its message is the one on screen and in time. A message on its way out takes no taps. */
+    fun press(message: Message) {
+        val fits = live(message) && android.os.SystemClock.elapsedRealtime() < message.until
+        clear(message)
+        if (fits) message.run()
+    }
 }
 
 @Composable
@@ -243,7 +250,7 @@ internal fun MessageBar(messages: Messages, modifier: Modifier = Modifier) {
     val message = messages.current
     LaunchedEffect(message) {
         if (message == null) return@LaunchedEffect
-        delay(if (message.action.isEmpty()) 3200 else 5600)
+        delay(message.until - android.os.SystemClock.elapsedRealtime())
         messages.clear(message)
     }
     key(messages.dropped) { AnimatedContent(message, modifier.fillMaxWidth(), transitionSpec = {
@@ -255,7 +262,7 @@ internal fun MessageBar(messages: Messages, modifier: Modifier = Modifier) {
                 .border(1.dp, NightLine, Square).heightIn(min = 48.dp).padding(start = 14.dp, end = 4.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
                 Label(shown.text, Modifier.weight(1f).padding(vertical = 10.dp), 14, Cream)
-                if (shown.action.isNotEmpty()) TextLink(shown.action, tint = Peach) { messages.clear(shown); shown.run() }
+                if (shown.action.isNotEmpty()) TextLink(shown.action, tint = Peach) { messages.press(shown) }
             }
     } }
 }
