@@ -43,7 +43,11 @@ class MainActivity : ComponentActivity() {
     internal var slots by mutableStateOf(listOf<String>())
     private var displayOrder by mutableStateOf(emptyList<String>())
     internal var selected by mutableIntStateOf(0)
-    internal var client: Session? = null
+    /** The screens are built on it, so they have to learn when it opens or closes. */
+    internal var client by mutableStateOf<Session?>(null)
+    /** Whether the browser of this account could not be opened. */
+    internal var broken by mutableStateOf(false)
+        private set
     internal var status by mutableStateOf("Connecting…")
     internal var mounted by mutableStateOf(false)
     private var foreground = false
@@ -174,6 +178,7 @@ class MainActivity : ComponentActivity() {
             screen.disposeComposition()
             client?.close()
             client = null
+            broken = true
             status = "Could not open this browser profile."
             root.removeAllViews()
             root.addView(content())

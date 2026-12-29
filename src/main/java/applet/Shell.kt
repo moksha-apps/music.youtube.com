@@ -67,22 +67,29 @@ private fun MainActivity.appInfo() =
     val fresh = current in pending && !touring && owner == null
 
     CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs) {
-        Crossfade(fresh || desk == null, Modifier.fillMaxSize(), Motion.page(), "welcome") { welcome ->
-            if (welcome) Box(Modifier.fillMaxSize().departing(!fresh && desk != null)) {
-                Welcome(status, mounted && !openingSite && !loading, slots.size > 1, ::visit,
+        val front = if (fresh) Front.WELCOME else if (desk == null) Front.OPENING else Front.APP
+        Crossfade(front, Modifier.fillMaxSize(), Motion.page(), "front") { shown ->
+            if (shown == Front.APP) { if (desk != null) Box(Modifier.fillMaxSize().departing(front != shown)) { Frame(desk) } }
+            else Box(Modifier.fillMaxSize().departing(front != shown)) {
+                if (shown == Front.OPENING) Opening(broken, slots.size > 1, { recreate() }, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
+                // An account that is proven has nothing to read here any more, also while this page is on its way out.
+                else Welcome(if (owner == null) status else "", mounted && !openingSite && !loading, slots.size > 1, ::visit,
                     if (signedOut) ({ tour() }) else null, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
                 Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                     if (desk != null) LocalPages(desk)
                     else if (stage.pages.lastOrNull() == Local.Accounts) Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { Accounts(stage) { stage.back() } }
                 }
                 MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
-            } else if (desk != null) Box(Modifier.fillMaxSize().departing(fresh)) { Frame(desk) }
+            }
         }
         Layers(stage, desk)
     }
 }
 
 private object Idle : Host
+
+/** What is in front: the first page of an account nobody signed in to, an account whose browser is still opening, or the app. */
+private enum class Front { WELCOME, OPENING, APP }
 
 @Composable private fun MainActivity.Accounts(stage: Stage, back: () -> Unit) = AccountsPage(accountList(), back,
     { stage.sheet = Local.AccountMenu(it.handle) }, { switchAccount(null) }, damaged) { account, to -> reorder(account.handle, to) }

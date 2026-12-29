@@ -35,3 +35,14 @@ import androidx.compose.ui.unit.*
             if (other) Action("Use another account", Modifier.fillMaxWidth(), Tone.PLAIN, action = accounts)
         }
     }
+
+/** Stands in while the browser of an account that is in use opens, and says so when it doesn't. It never asks for a new sign-in. */
+@Composable internal fun Opening(broken: Boolean, other: Boolean, retry: () -> Unit, accounts: () -> Unit, settings: () -> Unit) =
+    Box(Modifier.fillMaxSize().background(paper).statusBarsPadding().navigationBarsPadding()) {
+        if (broken) Blank("This account didn’t open", "Its sign-in is still on this phone. Nothing was changed.", Art.Hills, Modifier.align(Alignment.Center).verticalScroll(rememberScrollState())) {
+            Action("Try again", tone = Tone.MAIN, action = retry)
+            if (other) Action("Use another account", action = accounts)
+            Action("Moksha Settings", action = settings)
+        }
+        else Label("Opening your account", Modifier.align(Alignment.Center).semantics { liveRegion = LiveRegionMode.Polite }, color = muted)
+    }
