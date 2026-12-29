@@ -10,6 +10,21 @@ const origin = 'https://music.youtube.com';
 type Config = { ytcfg?: { get(key: string): unknown } };
 let pending: string | undefined;
 let digest: string | null = null;
+// Names one unbroken proof of one account. The app gets it with what is playing and sends it back with every command.
+let proof = '';
+
+let lapsed = false;
+
+// Nothing may start for an account that is no longer certain, not even by itself.
+// This runs inside the checks, so it only refuses. The next update, at most 350 ms later, pauses what still plays.
+function lapse() {
+  if (!digest) return;
+  digest = null;
+  proof = '';
+  blocked = lapsed = true;
+  playAttempt++;
+  scheduleCatalog();
+}
 
 function principal() {
   if (location.origin !== origin) return null;
@@ -19,21 +34,25 @@ function principal() {
   if (signed !== true || typeof id !== 'string' || !/^\d{5,40}\|\|\d{0,40}$/.test(id)) {
     if (pending) retireQueue();
     pending = undefined;
-    digest = null;
+    lapse();
     return signed === false ? false : null;
   }
   if (pending !== id) {
     retireQueue();
-    digest = null;
+    lapse();
     pending = id;
     crypto.subtle.digest('SHA-256', new TextEncoder().encode(id)).then(bytes => {
       if (pending !== id) return;
       digest = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+      proof = crypto.randomUUID();
       if (location.pathname !== '/watch') scheduleCatalog();
     }).catch(() => { if (pending === id) pending = undefined; });
   }
   return digest;
 }
+
+// The account can change between the app's own check and this moment.
+const sameProof = (args: {proof?: string}) => !!principal() && (args.proof === undefined || args.proof === proof);
 
 // A delayed play promise must not report success after Pause, navigation
 // or a change of owner. Do not let an older promise cancel a newer gesture.
@@ -1414,7 +1433,7 @@ startAgent(definePageModule({
     },
     pause: (_, doc) => { blocked = true; return pause(doc); },
     startItem: async (args, doc) => {
-      if (!principal() || args.document !== documentKey || !args.id || args.id !== activeItem(doc) ||
+      if (!sameProof(args) || args.document !== documentKey || !args.id || args.id !== activeItem(doc) ||
           doc.hidden || doc.querySelector('.ad-showing')) return false;
       const item = doc.querySelector<HTMLMediaElement>('video,audio');
       return item ? playMedia(doc, item, args.id) : false;
@@ -1423,7 +1442,7 @@ startAgent(definePageModule({
       if (args.action === 'pause') { blocked = true; return pause(doc); }
       const media = doc.querySelector<HTMLMediaElement>('video,audio');
       const id = activeItem(doc);
-      if (!id || !media || media.error || !principal() || id !== args.id) return false;
+      if (!id || !media || media.error || !sameProof(args) || id !== args.id) return false;
       const ad = doc.querySelector('.ad-showing');
       if (ad) {
         if (args.action !== 'skipAd' || doc.hidden || !args.token || !ad.contains(media)) return false;
@@ -1583,6 +1602,11 @@ startAgent(definePageModule({
       const id = activeItem(doc);
       const owner = principal();
       const ad = doc.querySelector('.ad-showing');
+      if (lapsed) {
+        lapsed = false;
+        // A person who pressed Play on the visible site since then keeps their choice.
+        if (blocked) pause(doc);
+      }
       if (!media || !owner || !id || media.error || ad) retireQueue();
       if (!media || !owner) {
         skipTarget = undefined;
@@ -1608,7 +1632,7 @@ startAgent(definePageModule({
       if (media.error) {
         blocked = true;
         skipTarget = undefined;
-        const failure = {id, playing: false, failed: true};
+        const failure = {id, playing: false, failed: true, proof};
         const next = JSON.stringify(failure);
         if (next !== lastState) {
           page.feed('playback').publish([{key:'current', value:failure}], {complete:true});
@@ -1620,7 +1644,7 @@ startAgent(definePageModule({
       }
       if (ad) {
         const promo = ad.contains(media) ? advertisement(ad).info : undefined;
-        const info = {id, ad: true, playing: !media.paused && !media.ended, promo};
+        const info = {id, ad: true, playing: !media.paused && !media.ended, promo, proof};
         const next = JSON.stringify(info);
         if (next !== lastState) {
           page.feed('playback').publish([{key:'current', value:info}], {complete:true});
@@ -1642,7 +1666,7 @@ startAgent(definePageModule({
       }
       lastCover = image;
       const asked = stillThere(doc);
-      const info = { controls: Array.from(buttons.keys()), mode, ...(asked && {still: tokenFor(asked)}),
+      const info = { proof, controls: Array.from(buttons.keys()), mode, ...(asked && {still: tokenFor(asked)}),
         videoMenu: videoMenu(doc, media)?.token, songMenu: songMenu(doc)?.token,
         rating: playerRating(doc, id),
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
@@ -1690,7 +1714,7 @@ startAgent(definePageModule({
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
-        if (lastState || activeItem(doc)) state();
+        if (lapsed || lastState || activeItem(doc)) state();
         if (principal() === false && location.pathname !== '/watch') {
           const read = catalog(doc);
           const rows = read.length ? read : unread();

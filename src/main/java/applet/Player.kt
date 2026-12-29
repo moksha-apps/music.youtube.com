@@ -32,7 +32,9 @@ import kotlin.math.roundToInt
 @Immutable internal class Now(val track: Track?, val rating: String = "", val links: List<Link> = emptyList(), val notice: String = "",
                               val sleepAt: Long = 0, val sleepAtEnd: Boolean = false, val checking: Boolean = false, val video: Boolean = false,
                               /** The start that failed, while [track] is a song the site can’t play. */
-                              val failure: Failure? = null)
+                              val failure: Failure? = null,
+                              /** Grows whenever the picture was covered from outside. */
+                              val covers: Int = 0)
 
 /** Everything the player's buttons do. */
 internal interface Deck {
@@ -94,7 +96,7 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
     var height by remember { mutableIntStateOf(1) }
     val settled by remember { derivedStateOf { lift.far.value >= 1f && tucked.value <= 0f && swipe.value == 0f } }
     val live by rememberUpdatedState(now)
-    LaunchedEffect(settled, now.video, spots.full) { frame(if (settled && now.video) spots.full else null) }
+    LaunchedEffect(settled, now.video, now.covers, spots.full) { frame(if (settled && now.video) spots.full else null) }
     DisposableEffect(Unit) { onDispose { frame(null) } }
     val drag = Modifier.draggable(rememberDraggableState { lift.drag(it / height) }, Orientation.Vertical,
         onDragStopped = { lift.release(it / height) })

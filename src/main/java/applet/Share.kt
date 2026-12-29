@@ -76,8 +76,9 @@ internal fun Shared.address(timed: Boolean) =
             val picture = withContext(Dispatchers.IO) { poster(context, cover, item.title, item.detail) }
             // The account can be gone by now. Then nothing is written outside the app.
             if (!sure()) return@launch
-            val saved = withContext(Dispatchers.IO) { context.keep(picture) }
+            val saved = withContext(Dispatchers.IO) { context.keep(picture, sure) }
             saving = false
+            if (!sure()) return@launch
             said(if (saved != null) "Saved to Pictures" else "Couldn’t save the picture")
             if (saved != null) close()
         }
@@ -121,8 +122,11 @@ internal fun Context.sweepShared() {
     java.io.File(cacheDir, "shared").listFiles()?.forEach { if (lent.matches(it.name) && it.isFile && it.lastModified() < old) it.delete() }
 }
 
-/** Writes one picture to the gallery. Android 10 and later need no permission for that. */
-internal fun Context.keep(picture: Bitmap): android.net.Uri? {
+/**
+ * Writes one picture to the gallery. Android 10 and later need no permission for that.
+ * Android hides it from other apps until it is finished. Without [sure] at that moment it is deleted instead.
+ */
+internal suspend fun Context.keep(picture: Bitmap, sure: () -> Boolean): android.net.Uri? {
     if (Build.VERSION.SDK_INT < 29) return null
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, "youtube-music-${System.currentTimeMillis()}.png")
@@ -130,13 +134,19 @@ internal fun Context.keep(picture: Bitmap): android.net.Uri? {
         put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/YouTube Music")
         put(MediaStore.Images.Media.IS_PENDING, 1)
     }
-    return try {
-        val target = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+    var target: android.net.Uri? = null
+    var finished = false
+    try {
+        target = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
         val written = contentResolver.openOutputStream(target)?.use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) } == true
-        if (!written) { contentResolver.delete(target, null, null); return null }
-        contentResolver.update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        target
-    } catch (_: Exception) { null }
+        // Asking and finishing are one step on the main thread, where the account can't change in between.
+        finished = written && withContext(Dispatchers.Main) {
+            sure() && contentResolver.update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0
+        }
+    } catch (stopped: CancellationException) { throw stopped }
+    catch (_: Exception) {}
+    finally { if (!finished) target?.let { runCatching { contentResolver.delete(it, null, null) } } }
+    return target.takeIf { finished }
 }
 
 private const val POSTER = 1080

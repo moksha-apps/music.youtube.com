@@ -156,7 +156,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
                 val picture = withContext(Dispatchers.IO) { lyricCard(this@Panel, lines, track.title, track.artist) }
                 // The account can be gone by the time the picture is drawn. Then nothing is written or leaves the app.
                 if (!desk.still(turn)) return@launch done(false)
-                val file = withContext(Dispatchers.IO) { if (save) keep(picture) else lend(picture) }
+                val file = withContext(Dispatchers.IO) { if (save) keep(picture) { desk.still(turn) } else lend(picture) }
                 if (!desk.still(turn)) return@launch done(false)
                 val gone = file != null && (save || send(file))
                 done(gone)
@@ -404,9 +404,11 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         try { awaitCancellation() } finally { if (stage.question === asked) stage.question = null }
     }
     key(stage.cut) { Confirm(stage.question) { stage.question = null } }
-    if (stage.full && desk != null) Dialog({ stage.full = false }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    // Full screen needs a song that is proven right now, like the small picture.
+    val full = stage.full && desk?.now()?.video == true
+    if (full) Dialog({ stage.full = false }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainWindow()
         FullVideo(desk.now(), desk.deck, { stage.full = false; openPlayer() }, desk::quality) { stage.full = false }
     }
-    LaunchedEffect(stage.full) { fullVideo(stage.full) }
+    LaunchedEffect(full) { fullVideo(full) }
 }

@@ -473,6 +473,9 @@ class Transport(private val context: Context, private val browser: Session,
     private var startCheck: Job? = null
     private var generation = 0
     private var owner: String? = null
+    /** The page's mark for the account proof that the current song was read under. It names nobody. */
+    internal var proof = ""
+        private set
 
     // A catalog move temporarily clears private metadata. Keep the deadline
     // through that move, cancelling it when the listening session ends.
@@ -551,6 +554,7 @@ class Transport(private val context: Context, private val browser: Session,
         watch?.cancel()
         watch = null
         owner = null
+        proof = ""
         rating = ""
         links = emptyList()
         ahead = 0
@@ -617,6 +621,7 @@ class Transport(private val context: Context, private val browser: Session,
                                 interrupt()
                                 return@collect
                             }
+                            proof = data.optString("proof")
                             val buttons = data.optJSONArray("controls")
                             val controls = if (buttons == null) emptySet() else
                                 (0 until buttons.length()).map { buttons.optString(it) }.toSet()
@@ -655,7 +660,7 @@ class Transport(private val context: Context, private val browser: Session,
         val token = generation
         fun current() = currentOwner() == expected && generation == token && track?.id == id && track?.pauseOnly == false
         return try {
-            val args = JSONObject().put("action", "checkItem").put("id", id)
+            val args = JSONObject().put("action", "checkItem").put("id", id).put("proof", proof)
             current() && browser.accountScope("main") == expected && current() &&
                 browser.accountScope("player") == expected && current() &&
                 browser.tell("player", "transport", args) && current()
@@ -690,7 +695,7 @@ class Transport(private val context: Context, private val browser: Session,
                     track?.id == item.id && track?.pauseOnly == item.pauseOnly
                 if (browser.accountScope("main") != expected || !current() ||
                     browser.accountScope("player") != expected || !current()) return@launch
-                val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds)
+                val args = JSONObject().put("id", item.id).put("action", action).put("seconds", seconds).put("proof", proof)
                 if (skip) {
                     if (track?.promo?.token != item.promo.token) return@launch
                     args.put("token", item.promo.token)

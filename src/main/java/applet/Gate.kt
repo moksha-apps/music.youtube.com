@@ -19,7 +19,7 @@ internal enum class Effect(val command: String, val action: String = "") {
 internal object Gate {
     private val on = emptySet<Effect>()
 
-    private val reads = setOf("guest", "accountMenu", "openRowMenu", "pagePress", "pageCatalog", "mood", "pause", "startItem")
+    private val reads = setOf("guest", "accountMenu", "openRowMenu", "pagePress", "pageCatalog", "mood", "pause")
     private val playback = setOf("play", "pause", "next", "previous", "seek", "rewind", "forward", "shuffle", "repeat", "speed", "skipAd", "still",
         "tab", "tune", "queuePlay", "refreshQueue", "checkItem", "queueMenu", "songMenu", "videoMenu", "audio", "video", "stage")
 
@@ -29,7 +29,9 @@ internal object Gate {
         return when (command) {
             // A button opens a menu only when the page can prove that it does, so the page is always asked to.
             "openRowMenu" -> args.optBoolean("opens")
-            "transport" -> action in playback && (action != "queueMenu" || args.optBoolean("opens"))
+            // What plays belongs to an account, so the page compares its own proof with the one the app saw. Only Pause needs none.
+            "startItem" -> args.optString("proof").isNotEmpty()
+            "transport" -> action == "pause" || action in playback && args.optString("proof").isNotEmpty() && (action != "queueMenu" || args.optBoolean("opens"))
             "popup", "playerPopup" -> action in setOf("begin", "end", "close") || action == "press" && looks(args.optString("kind"), args.optString("section"), args.optString("title"))
             else -> command in reads
         }

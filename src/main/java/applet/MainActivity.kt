@@ -225,6 +225,8 @@ class MainActivity : ComponentActivity() {
                         is SessionSignal.Account -> if (!event.verified && event.context == "player") {
                             if (browseGuard?.isActive == true) {
                                 // A same-document advance also retires proof. Wake the bounded check.
+                                desk?.playerLost()
+                                transport?.pauseOnly()
                                 recheck.trySend(Unit)
                             } else guardPlayback()
                             owner?.let { bindPlayer(it) }
@@ -1248,7 +1250,10 @@ class MainActivity : ComponentActivity() {
                             return@launch
                         }
                         if (ready != null && !ready.ad && !ready.playing) {
-                            val args = org.json.JSONObject().put("id", id).put("document", playerDocument)
+                            // The song can take seconds to appear, so both pages prove the account again. The page compares it once more.
+                            if (session.accountScope("main") != expected || session.accountScope("player") != expected) return@launch
+                            if (!foreground || visiting || !playing || owner != expected) return@launch
+                            val args = org.json.JSONObject().put("id", id).put("document", playerDocument).put("proof", transport?.proof.orEmpty())
                             withTimeoutOrNull(2500) {
                                 session.tell("player", "startItem", args)
                             }

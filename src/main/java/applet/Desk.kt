@@ -65,6 +65,8 @@ import org.json.JSONObject
         full = false
         messages.discardPlayer()
     }
+    /** Counts the times the site's picture was covered. It comes back only when the player is drawn again after that. */
+    var covers by mutableIntStateOf(0)
     /** Counts the times the player's sheets were taken away, so none of them slides out with its content. */
     var gone by mutableIntStateOf(0)
         private set
@@ -362,7 +364,9 @@ import org.json.JSONObject
         val track = live?.track
         if (track == null) app.resting?.let { return Now(resting(it)) }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
-            track != null && live.sleepAtEnd == track.id, track == null, stage.video, live?.failure)
+            track != null && live.sleepAtEnd == track.id, track == null,
+            // Without a song that is proven right now there is no picture either.
+            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, stage.covers)
     }
     /** A song that waits without a player. It has a Play button and nothing that would need one. */
     private fun resting(spot: Spot) = Track(spot.id, spot.title.ifEmpty { "Your last song" }, spot.artist.ifEmpty { "Paused at ${timestamp(spot.second)}" }, false, spot.second, spot.length, false, false,
@@ -515,5 +519,5 @@ import org.json.JSONObject
     }
     fun stop() { turns++; playerTurns++; pressing = null; settings = null; main.stop(); player.stop() }
     /** The player's account is no longer certain. What it showed goes at once, and no job that used it says anything more. The catalogue has its own proof. */
-    fun playerLost() { playerTurns++; player.stop(); stage.hidePlayer() }
+    fun playerLost() { app.placeVideo(null); stage.covers++; playerTurns++; player.stop(); stage.hidePlayer() }
 }
