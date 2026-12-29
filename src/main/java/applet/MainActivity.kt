@@ -345,6 +345,25 @@ class MainActivity : ComponentActivity() {
         } == true
     }
 
+    /**
+     * Asks the site for [target] and waits until it stands there, in a document of its own and for [who], where null is a guest. False when
+     * the site shows anything else, or when [wanted] ended.
+     */
+    private suspend fun Session.stands(target: String, who: String?, wanted: () -> Boolean): Boolean = try {
+        if (!wanted() || !replacePage("main", target, document.takeIf { it.length == 36 })) false
+        else {
+            val arrived = document
+            val args = org.json.JSONObject().put("document", arrived).put("path", target)
+            withTimeoutOrNull(8000) {
+                while (wanted()) {
+                    try { if ((if (who == null) isGuest(arrived) else accountScope("main") == who) && tell("main", "stands", args)) return@withTimeoutOrNull true } catch (_: ClientFailure) { }
+                    delay(150)
+                }
+                false
+            } == true && wanted()
+        }
+    } catch (_: ClientFailure) { false } finally { if (!loading) replacing = false }
+
     private suspend fun Session.silence(context: String): Boolean = withTimeoutOrNull(2200) {
         while (isActive) {
             try {
@@ -1562,6 +1581,8 @@ class MainActivity : ComponentActivity() {
         if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return
         openingSite = true
         Kept.first = null
+        val turn = visits
+        val target = guestPath ?: place
         invalidateOwner()
         scope.launch {
             request?.cancelAndJoin()
@@ -1585,25 +1606,18 @@ class MainActivity : ComponentActivity() {
             }
             ensureActive()
             if (!foreground || client !== session) return@launch
-            if (guestPath != null) {
-                val opened = try {
-                    session.isGuest(source) && mounted && foreground && !visiting && client === session &&
-                        session.loadPath("main", guestPath)
-                } catch (_: ClientFailure) { false }
+            if (target.isNotEmpty()) {
+                val from = path
+                fun wanted() = turn == visits && mounted && foreground && client === session && !visiting
+                val mine = try { if (guestPath != null) session.isGuest(source) else session.accountScope("main") == expected } catch (_: ClientFailure) { false }
+                val opened = mine && session.stands(target, if (guestPath != null) null else expected, ::wanted)
                 ensureActive()
-                if (!opened || !mounted || !foreground || client !== session || visiting) {
-                    checkOwner()
-                    return@launch
-                }
-            }
-            if (place.isNotEmpty()) {
-                val opened = try {
-                    session.accountScope("main") == expected && mounted && foreground && !visiting && client === session && session.loadPath("main", place)
-                } catch (_: ClientFailure) { false }
-                ensureActive()
-                if (!opened || !mounted || !foreground || client !== session || visiting) {
-                    problem = "Could not open that page. Try again."
-                    checkOwner()
+                if (!opened || !wanted()) {
+                    // The site may be on its way to that page. What the person sees here is read from its own page again.
+                    if (mine && path == from) path = "#left"
+                    if (client !== session || !mounted || !foreground || visiting || loading) return@launch
+                    if (turn == visits) stage?.messages?.show("YouTube Music didn’t open that page. Try again.")
+                    if (keeps(this@MainActivity.place.serial)) checkOwner() else reload(renew = false)
                     return@launch
                 }
             }

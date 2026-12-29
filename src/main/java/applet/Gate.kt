@@ -19,7 +19,7 @@ internal enum class Effect(val command: String, val action: String = "") {
 internal object Gate {
     private val on = emptySet<Effect>()
 
-    private val reads = setOf("guest", "accountMenu", "openRowMenu", "pagePress", "pageCatalog", "mood", "pause")
+    private val reads = setOf("guest", "accountMenu", "openRowMenu", "pagePress", "pageCatalog", "mood", "pause", "stands")
     private val playback = setOf("play", "pause", "confirm", "next", "previous", "seek", "rewind", "forward", "shuffle", "repeat", "speed", "skipAd", "still",
         "restAt", "tab", "tune", "queuePlay", "refreshQueue", "checkItem", "queueMenu", "songMenu", "videoMenu", "audio", "video", "stage")
 

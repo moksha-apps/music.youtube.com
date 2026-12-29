@@ -775,6 +775,24 @@ function chipState(chip: HTMLElement, button: HTMLElement): boolean | undefined 
   return marked ? false : undefined;
 }
 
+// True on the page that [path] names, also at the address that the site itself writes for an album, a playlist or a channel.
+function standsAt(doc: Document, path: unknown): boolean {
+  if (typeof path !== 'string' || !/^\/(?!\/)/.test(path)) return false;
+  const want = new URL(path, origin);
+  if (want.origin !== origin) return false;
+  const now = new URLSearchParams(location.search);
+  const same = [...new Set(want.searchParams.keys())].every(key =>
+    JSON.stringify(want.searchParams.getAll(key)) === JSON.stringify(now.getAll(key)));
+  if (want.pathname === location.pathname) return same;
+  if (asked() !== want.pathname + want.search) return false;
+  const lists = location.pathname === '/playlist' ? now.getAll('list') : [];
+  const list = lists.length === 1 ? lists[0] : '';
+  if (albumPath.test(want.pathname)) return !!list && albumOf(doc) === list;
+  if (/^\/browse\/(?:VL|MPSP)/.test(want.pathname)) return !!list && want.pathname.replace(/^\/browse\/(?:VL|MPSP)/, '') === list;
+  if (want.pathname.startsWith('/browse/UC')) return location.pathname === want.pathname.replace('/browse/', '/channel/') || location.pathname.startsWith('/@');
+  return want.pathname.startsWith('/channel/UC') && /^\/@[^/]+$/.test(location.pathname);
+}
+
 function homeFilters(doc: Document) {
   const list: Filter[] = [];
   for (const chip of doc.querySelectorAll<HTMLElement>(homeChips)) {
@@ -1805,6 +1823,8 @@ startAgent(definePageModule({
   },
   controls: {
     guest: args => args.document === documentKey && principal() === false,
+    // Whether this document shows the page that was asked for, before it is put in front of anybody.
+    stands: (args, doc) => args.document === documentKey && doc.readyState !== 'loading' && standsAt(doc, args.path),
     accountMenu: (args, doc) => {
       if (!principal() || args.document !== documentKey || !['profile', 'settings'].includes(args.section)) return false;
       const shown = (node: HTMLElement) => visibleControl(node) && !node.closest(

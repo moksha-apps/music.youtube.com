@@ -240,7 +240,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         operation.cancel()
         if (settings === operation) settings = null
         stage.close()
-        if (operation.player) app.openPlayer() else app.visit()
+        if (operation.player) app.openPlayer() else visit()
     }
     /** The same for a page whose address is known. */
     private fun finish(route: String) { stage.close(); app.visitPlace(route) }
@@ -385,7 +385,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     override fun menu(entry: Entry) {
         if (!live(entry)) stage.sheet = Local.Menu(entry.copy(menu = "")) else stage.show(Local.Menu(entry), main.start(entry.path, opener(entry)))
     }
-    override fun later(entry: Entry) = handoff("Save this episode for later?", "It opens on YouTube Music, with the same choice in its menu.") {
+    override fun later(entry: Entry) = handoff("Save this episode for later?", if (entry.path.startsWith("/podcast/")) "It opens on YouTube Music, with the same choice in its menu." else "The page that lists it opens on YouTube Music. Choose it in the menu of its line there.") {
         finish(entry.path.takeIf { it.startsWith("/podcast/") } ?: entry.route)
     }
     override fun pageMenu(entry: Entry) {
@@ -416,12 +416,12 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         if (choice.kind == "rate") {
             stage.detach()
             stage.sheet = null
-            return handoff("Rate this song?", "YouTube Music opens at its menu, with the same thumbs.", operation.player, operation::close) { finishThere(operation) }
+            return handoff("Rate this song?", if (operation.player) "The player opens on YouTube Music, with the same thumbs." else "The page that lists it opens on YouTube Music. The thumbs are in the menu of its line.", operation.player, operation::close) { finishThere(operation) }
         }
         if (choice.token.isEmpty() || !Gate.looks(choice.kind, choice.section, choice.title)) {
             stage.detach()
             stage.sheet = null
-            return handoff("${choice.title}?", "YouTube Music opens at the same menu, where you can choose it.", operation.player, operation::close) { finishThere(operation) }
+            return handoff("${choice.title}?", if (operation.player) "The player opens on YouTube Music. Choose it in the same menu there." else "The page that lists it opens on YouTube Music. Choose it in the same menu there.", operation.player, operation::close) { finishThere(operation) }
         }
         if (operation.busy || !operation.live || pressing === operation) return
         val turn = turn(operation.player)
