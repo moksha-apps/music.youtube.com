@@ -117,7 +117,7 @@ private fun tabOf(path: String) = when {
             else HoldPage(why, accountList(), { pick(it.handle) }, { pick(null) }, { recreate() }, damaged, !changingProfile)
             MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
-        key(stage.cut) { Confirm(stage.question, { stage.question === it }) { stage.question = null } }
+        key(stage.cut) { Confirm(stage.question, { stage.question === it }, stage::accept) { stage.question = null } }
         return
     }
     val session = client
@@ -648,7 +648,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         // The site can take its question back, for example when playback goes on elsewhere.
         try { awaitCancellation() } finally { if (stage.question === asked) stage.question = null }
     }
-    key(stage.cut) { Confirm(stage.question, { stage.question === it }) { stage.question = null } }
+    key(stage.cut) { Confirm(stage.question, { stage.question === it }, stage::accept) { stage.question = null } }
     // Full screen needs a song that is proven right now, like the small picture.
     val full = stage.full && desk?.now()?.video == true
     if (full) Dialog({ stage.full = false }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {

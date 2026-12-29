@@ -32,7 +32,19 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     private var asked by mutableStateOf<Question?>(null)
     var question: Question?
         get() = asked
-        set(value) { if (value != null) spoken = value; asked = value }
+        set(value) {
+            val left = leaving.takeIf { value !== asked }
+            if (left != null) leaving = null
+            if (value != null) spoken = value
+            asked = value
+            left?.invoke()
+        }
+    /** What the open question took over from the sheet before it. It runs once when the question goes away in any way but a yes. */
+    private var leaving: (() -> Unit)? = null
+    /** Leaves [cleanup] to the open question. */
+    fun entrust(cleanup: () -> Unit) { if (asked == null) cleanup() else leaving = cleanup }
+    /** The answer is yes. What the question held belongs to that answer now. */
+    fun accept() { leaving = null; question = null }
     /** The last question and the last sheet. Either can still fade out after it was closed. */
     private var spoken: Question? = null
     private var risen: Local? = null
@@ -265,14 +277,23 @@ private const val FILTER = 8_000L
         else ask("Look for it yourself?", "This phone doesn’t know which page shows this change. YouTube Music opens at its front page.", "Open page") { finish("/") }
     }
     /** Says that a button leads to the site before it does. Nothing here changes the account yet. */
-    private fun handoff(title: String, detail: String, player: Boolean = false, refuse: () -> Unit = {}, go: () -> Unit) =
-        ask(title, "This can’t be done here yet. $detail", if (player) "Open player" else "Open page", refuse = refuse, answer = go)
+    private fun handoff(title: String, detail: String, player: Boolean = false, go: () -> Unit) =
+        ask(title, "This can’t be done here yet. $detail", if (player) "Open player" else "Open page", answer = go)
+    /** The same for a line of the menu [operation] has open. The menu stays open for a yes and closes when the question goes away without one. */
+    private fun handoff(title: String, detail: String, operation: Operation) {
+        stage.detach()
+        stage.sheet = null
+        handoff(title, detail, operation.player) { finishThere(operation) }
+        stage.entrust(operation::close)
+    }
     /** Opens the site where [operation] was. The site's own menu or settings page stays open there, at the same item. */
     private fun finishThere(operation: Operation) {
         operation.cancel()
         if (settings === operation) settings = null
         stage.close()
         if (operation.player) app.openPlayer() else visit()
+        // The way there can ask something more. Without a yes to that one nobody goes to look, so the menu closes after all.
+        if (stage.question != null) stage.entrust(operation::clear)
     }
     /** The same for a page whose address is known. */
     private fun finish(route: String) { stage.close(); app.visitPlace(route) }
@@ -468,14 +489,10 @@ private const val FILTER = 8_000L
             return
         }
         if (choice.kind == "rate") {
-            stage.detach()
-            stage.sheet = null
-            return handoff("Rate this song?", if (operation.player) "The player opens on YouTube Music, with the same thumbs." else "The page that lists it opens on YouTube Music. The thumbs are in the menu of its line.", operation.player, operation::close) { finishThere(operation) }
+            return handoff("Rate this song?", if (operation.player) "The player opens on YouTube Music, with the same thumbs." else "The page that lists it opens on YouTube Music. The thumbs are in the menu of its line.", operation)
         }
         if (choice.token.isEmpty() || !Gate.looks(choice.kind, choice.section, choice.title)) {
-            stage.detach()
-            stage.sheet = null
-            return handoff("${choice.title}?", if (operation.player) "The player opens on YouTube Music. Choose it in the same menu there." else "The page that lists it opens on YouTube Music. Choose it in the same menu there.", operation.player, operation::close) { finishThere(operation) }
+            return handoff("${choice.title}?", if (operation.player) "The player opens on YouTube Music. Choose it in the same menu there." else "The page that lists it opens on YouTube Music. Choose it in the same menu there.", operation)
         }
         if (operation.busy || !operation.live || pressing === operation) return
         val turn = turn(operation.player)

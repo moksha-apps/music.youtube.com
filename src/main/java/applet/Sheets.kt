@@ -254,10 +254,11 @@ data class Question(val title: String, val detail: String, val yes: String, val 
 
 /**
  * Asks one question after the other. An answer counts only for the one that is [asked] right now, once that one was seen in full. Back and
- * a tap beside it are no answer. They only take the question away, from the first moment on and also when it was never drawn.
+ * a tap beside it are no answer. They only take the question away, from the first moment on and also when it was never drawn. [accept]
+ * takes it away for a yes.
  */
 @Composable
-internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true }, close: () -> Unit) {
+internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true }, accept: (() -> Unit)? = null, close: () -> Unit) {
     val open = remember { Animatable(0f) }
     val shown = leaving(question, open) ?: return
     val arrival = arrival(question)
@@ -266,7 +267,7 @@ internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true 
         PlainWindow()
         val presses = apart()
         val ready = arrival.drawn && LocalWindowInfo.current.isWindowFocused
-        fun settle(answer: () -> Unit) { if (question != null && ready && asked(question)) { close(); answer() } }
+        fun settle(leave: () -> Unit, answer: () -> Unit) { if (question != null && ready && asked(question)) { leave(); answer() } }
         CompositionLocalProvider(LocalPresses provides presses) { Box(Modifier.fillMaxSize().guarded(presses).drawBehind { drawRect(Color(0xff1e1419), alpha = .5f * open.value); if (shown === question) arrival.draw(open.value) }
             .pointerInput(question) { detectTapGestures { dismiss() } }.safeDrawingPadding().padding(24.dp), Alignment.Center) {
             Column(Modifier.departing(!ready).widthIn(max = 360.dp).fillMaxWidth()
@@ -277,8 +278,8 @@ internal fun Confirm(question: Question?, asked: (Question) -> Boolean = { true 
                 Label(shown.detail, Modifier.padding(top = 8.dp, end = 4.dp).weight(1f, false).verticalScroll(rememberScrollState()), 14, soft)
                 FlowRow(Modifier.fillMaxWidth().padding(top = 18.dp), Arrangement.spacedBy(8.dp, Alignment.End),
                     itemVerticalAlignment = Alignment.CenterVertically) {
-                    if (shown.no.isNotEmpty()) Action(shown.no, tone = Tone.PLAIN, height = 44.dp) { settle(shown.refuse) }
-                    Action(shown.yes, tone = if (shown.danger) Tone.DANGER else Tone.MAIN, height = 44.dp) { settle(shown.answer) }
+                    if (shown.no.isNotEmpty()) Action(shown.no, tone = Tone.PLAIN, height = 44.dp) { settle(close, shown.refuse) }
+                    Action(shown.yes, tone = if (shown.danger) Tone.DANGER else Tone.MAIN, height = 44.dp) { settle(accept ?: close, shown.answer) }
                 }
             }
         } }

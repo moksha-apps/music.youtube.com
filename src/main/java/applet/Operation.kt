@@ -32,7 +32,7 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
     }
     internal fun forget(operation: Operation) { open.remove(operation); if (last === operation) last = null }
     /** Drops everything at once, because the account or the page is no longer the one it was meant for. */
-    fun stop() { open.toList().forEach { it.cancel() } }
+    fun stop() { open.toList().forEach { it.withdraw() } }
 }
 
 /**
@@ -147,6 +147,15 @@ internal class Lane(val session: Session, val context: String, val scope: Corout
         open = false
         dropped = true
         lane.scope.launch { try { withContext(NonCancellable) { withTimeoutOrNull(4_000) { send("close") } } } finally { cancel(false) } }
+    }
+
+    /** Closes what the site still has open for one that ended before. The page ignores it once something else was opened. */
+    fun clear() { lane.scope.launch { withTimeoutOrNull(4_000) { send("close") } } }
+
+    /** The account or page is not certain any more, so nothing can be sent. If the very same ones are proven again, the site's menu still closes. */
+    internal fun withdraw() {
+        cancel()
+        lane.scope.launch { withTimeoutOrNull(30_000) { snapshotFlow { proven }.first { it }; send("close") } }
     }
 
     /** Ends without closing anything on the site, so its menu is still there for the person who goes to look. */
