@@ -339,7 +339,7 @@ type Row = {
     episode?: Episode; scopes?: Credit[]; playlistDialog?: {label: string; token: string};
     kind?: string; buttons?: Switch[]; choosers?: {title: string; token: string; opens: boolean}[]; wide?: boolean; sectionPath?: string;
     filters?: Filter[]; answers?: boolean; actions?: Credit[]; description?: string; number?: string; menu?: string; opens?: boolean;
-    credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean; asked?: string; album?: string; track?: boolean; mood?: string;
+    credits?: Credit[]; batch?: number; skipped?: string[]; more?: boolean; continuation?: boolean; asked?: string; album?: string; track?: boolean; mood?: string;
     title: string; subtitle: string; path: string; image: string; section: string; route: string; documentKey: string;
   };
 };
@@ -1203,7 +1203,9 @@ function catalog(doc: Document) {
     batchChips = marks;
   }
   const seen = new Map<string, number>();
-  let skip = batch * batchSize;
+  const before = batch * batchSize;
+  // The rows before this part, by name and in order. The app compares them with the ones it has, so that nothing goes missing in between.
+  const skipped: string[] = [];
   const header = pageHeader(doc);
   const heading = clean(header?.querySelector('h1, .title'));
   if (!batch && header && heading && ['/playlist', '/browse/', '/channel/', '/podcast/', '/@'].some(prefix => location.pathname.startsWith(prefix))) {
@@ -1249,15 +1251,15 @@ function catalog(doc: Document) {
     if (pathname === '/moods_and_genres' && title && item.matches('ytmusic-navigation-button-renderer')) {
       const button = item.querySelector('button');
       if (!button || button.disabled || !button.getClientRects().length) continue;
-      if (skip > 0) { skip--; continue; }
       const token = moodButtons.get(button) ?? crypto.randomUUID();
       moodButtons.set(button, token);
+      if (skipped.length < before) { skipped.push(token); continue; }
       const grid = item.closest('ytmusic-grid-renderer');
       const section = clean(grid?.querySelector('ytmusic-grid-header-renderer, #header .title, h2'));
       rows.push({key: token, value: { title, subtitle: '', path: 'mood:' + token, route, section, documentKey, image: '' }});
       continue;
     }
-    const entry = readEntry(item, title, link, skip > 0);
+    const entry = readEntry(item, title, link, skipped.length < before);
     if (!entry) continue;
     const covers = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-grid-renderer');
     const track = !!album && albumTrack(item, entry.path, album);
@@ -1266,7 +1268,7 @@ function catalog(doc: Document) {
     if (album && !track && (!covers || entry.path.startsWith('/watch') || !headingOf(covers))) continue;
     const occurrence = seen.get(entry.key) ?? 0;
     seen.set(entry.key, occurrence + 1);
-    if (skip > 0) { skip--; continue; }
+    if (skipped.length < before) { skipped.push(`${entry.key}-${occurrence}`); continue; }
     const {path, key, subtitle, image, credits} = entry;
     const shelf = item.closest('ytmusic-carousel-shelf-renderer,ytmusic-shelf-renderer,ytmusic-grid-renderer');
     // An album keeps its songs in an ordinary shelf. It has no suggestions below them, as a playlist does.
@@ -1339,7 +1341,7 @@ function catalog(doc: Document) {
     // An album without a song so far has no next rows to ask for. It is still arriving, or it isn't the album.
     const going = !album || !!batch || songs.size > 0;
     const more = full && going;
-    Object.assign(rows[0].value, {batch, more, continuation: !full && going && !!continuation(doc), asked: asked(), album, mood: mood && pathname.startsWith('/moods_and_genres') ? mood : undefined});
+    Object.assign(rows[0].value, {batch, skipped: batch ? skipped : undefined, more, continuation: !full && going && !!continuation(doc), asked: asked(), album, mood: mood && pathname.startsWith('/moods_and_genres') ? mood : undefined});
   }
   return rows;
 }

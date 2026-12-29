@@ -337,6 +337,10 @@ internal class Browser(private val session: Session, val document: String, val p
         private set
 
     private val batches = HashMap<Int, List<Entry>>()
+    /** The names of those rows, in the order of the site. */
+    private val names = HashMap<Int, List<String>>()
+    /** The site's list changed above its newest part, so that part doesn't follow the rows that are here. */
+    private var gap by mutableStateOf(false)
     /** The last filters this document showed. */
     private var drawn = emptyList<SiteFilter>()
     private val hold: Finger = from?.hold ?: Finger()
@@ -362,6 +366,7 @@ internal class Browser(private val session: Session, val document: String, val p
     private fun lose(why: String) {
         live = null
         batches.clear()
+        names.clear()
         fault = why
         // A page on screen stays. It is as good as before, and the site has nothing to put in its place.
         if (!solid) page = null
@@ -417,7 +422,11 @@ internal class Browser(private val session: Session, val document: String, val p
                                 orders.clear()
                             }
                             drawn = filters
-                            if (batch == 0) batches.clear()
+                            val before = rows.first().value.optJSONArray("skipped")
+                            gap = batch > 0 && (0 until batch).flatMap { names[it].orEmpty() } != List(before?.length() ?: 0) { before?.optString(it) }
+                            if (gap) return@collect
+                            if (batch == 0) { batches.clear(); names.clear() }
+                            names[batch] = rows.map { it.id }.filter { it != "detail" && it != "episode" }
                             val parts = (0 until batch).map { batches[it].orEmpty() }
                             // The site fills its first page in pieces. The order outlives this page, so coming back shows the shelves where they were left.
                             val seen = orders[batch].orEmpty()
@@ -499,11 +508,12 @@ internal class Browser(private val session: Session, val document: String, val p
                 snapshotFlow { live != null || !stands() }.first { it }
                 var found: Page? = null
                 while (stands()) {
+                    if (gap) { changed = true; break }
                     val now = live ?: break
                     if (now.extends(old)) { if (now.rows.size > old.rows.size) { found = now; break } }
                     else if (!old.extends(now)) { changed = true; break }
                     // The same rows again, or none, and it would never end.
-                    if (!turn(now) || (live?.entries?.size ?: 0) <= now.entries.size) break
+                    if (!turn(now) || !gap && (live?.entries?.size ?: 0) <= now.entries.size) break
                 }
                 found
             }
@@ -520,7 +530,7 @@ internal class Browser(private val session: Session, val document: String, val p
         return try {
             val last = now.entries.lastOrNull() ?: return false
             val args = JSONObject().put("document", document).put("route", last.route).put("batch", now.batch).put("direction", direction)
-            session.tell("main", "pageCatalog", args) && withTimeoutOrNull(PART) { snapshotFlow { live?.entries?.lastOrNull()?.id }.first { it != null && it != last.id } } != null
+            session.tell("main", "pageCatalog", args) && withTimeoutOrNull(PART) { snapshotFlow { gap to live?.entries?.lastOrNull()?.id }.first { (gap, id) -> gap || id != null && id != last.id } } != null
         } catch (_: ClientFailure) { false }
     }
 }
