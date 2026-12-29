@@ -214,13 +214,12 @@ const menuButtons = new WeakMap<Element, string>();
 const itemSelector = 'ytmusic-responsive-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-navigation-button-renderer';
 const menuSelector = 'ytmusic-menu-renderer button';
 
-// The song an address names. One that names two names none.
-const soleVideo = (query: URLSearchParams) => {
-  const found = query.getAll('v');
-  return found.length === 1 ? found[0] : null;
-};
-
+// An address with two songs or two lists contradicts itself. It is never read, played, shortened or handed on.
 const unclear = (query: URLSearchParams) => query.getAll('v').length > 1 || query.getAll('list').length > 1;
+// The song an address names. One that contradicts itself names none.
+const soleVideo = (query: URLSearchParams) => unclear(query) ? null : query.get('v');
+// The song that the site's own data gives this row, where it has any.
+const ownVideo = (item: Element) => { const own = dataOf(item) as any; return own?.videoId ?? own?.playlistItemData?.videoId; };
 
 function itemLink(item: Element) {
   return item.querySelector<HTMLAnchorElement>('.title a[href]') ??
@@ -333,7 +332,8 @@ function pageChoosers(doc: Document) {
 
 const pagePath = /^\/(watch|browse|channel|playlist|podcast|new_releases|charts|moods_and_genres|podcasts|library|history|@)/;
 function localPath(link: HTMLAnchorElement | null | undefined) {
-  if (!link?.href || link.origin !== origin || link.username || link.password || !pagePath.test(link.pathname)) return;
+  if (!link?.href || link.origin !== origin || link.username || link.password || !pagePath.test(link.pathname) ||
+      unclear(new URLSearchParams(link.search))) return;
   const path = link.pathname + link.search;
   return path.length <= 1200 ? path : undefined;
 }
@@ -1101,8 +1101,14 @@ function asksToPlay(target: EventTarget | null) {
   const link = target.closest<HTMLAnchorElement>('a[href]');
   if (link && (!['', '_self'].includes(link.target ?? '') || link.hasAttribute('download') || link.origin !== origin)) return false;
   const watch = link?.pathname === '/watch';
+  const query = new URLSearchParams(link?.search ?? '');
+  if (unclear(query)) return false;
+  const linked = watch ? soleVideo(query) : null;
   // Without a song in its address nothing says what it would play.
-  if (watch && !videoId.test(soleVideo(new URLSearchParams(link!.search)) ?? '')) return false;
+  if (watch && !videoId.test(linked ?? '')) return false;
+  // A control inside a link plays the song of that link or nothing.
+  const playable = (aim: any) => !!(aim?.watchEndpoint || aim?.watchPlaylistEndpoint) &&
+    (!linked || (aim.watchEndpoint?.videoId ?? linked) === linked);
   if (target.closest('ytmusic-you-there-renderer button')) return target.closest('button') === stillThere(target.ownerDocument);
   if (target.closest(inPlayer('#play-pause-button', '.play-pause-button', '.next-button', '.previous-button') +
       ', ytmusic-player .ytp-play-button, ytmusic-player .ytp-large-play-button')) return resting(target.ownerDocument);
@@ -1121,7 +1127,6 @@ function asksToPlay(target: EventTarget | null) {
   const owner = control.closest<HTMLElement>('ytmusic-menu-navigation-item-renderer, ytmusic-button-renderer, yt-button-renderer') ?? control;
   return playable(dataOf(owner)?.navigationEndpoint);
 }
-const playable = (aim: any) => !!(aim?.watchEndpoint || aim?.watchPlaylistEndpoint);
 
 const hostOf = (node: Element) => node.closest('ytmusic-player-bar') ?? node.closest('ytmusic-player-controls');
 /** Whether a finger could press [button] where it stands: it has a size, can be seen, is on the screen and has nothing over it. */
@@ -1247,7 +1252,7 @@ function panelEntries(panel: Element, name: string, id: string): PanelEntry[] {
       }
       if (link.pathname !== '/watch') continue;
       const id = soleVideo(new URLSearchParams(link.search));
-      if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) continue;
+      if (!id || !videoId.test(id) || (ownVideo(item) ?? id) !== id) continue;
       result.push({text, detail: clean(item.querySelector('.subtitle, .secondary-flex-columns')), path: '/watch?v=' + id,
         image: picture(item), section});
       if (result.length === 40) break;
@@ -1496,17 +1501,24 @@ function queueDetails(item: Element) {
   const artist = clean(item.querySelector('.byline'));
   const duration = clean(item.querySelector('.duration'));
   const target = item.querySelector<HTMLAnchorElement>('a[href*="watch"]')?.href;
-  return {title, artist, duration, target, video: queueVideo(item, target)};
+  const video = queueVideo(item);
+  return {title, artist, duration, target, video: video ?? '', clash: video === null};
 }
 
-// The song this row stands for, or nothing when the site does not say or contradicts itself.
-function queueVideo(item: Element, target?: string) {
+// The song this row stands for. Empty means that the site does not say, and null that it contradicts itself:
+// an address with two songs or two lists, or two places in the row that name different songs.
+function queueVideo(item: Element) {
+  const named = new Set<unknown>();
+  for (const link of item.querySelectorAll<HTMLAnchorElement>('a[href*="watch"]')) {
+    const query = new URL(link.href, origin).searchParams;
+    if (unclear(query)) return null;
+    if (query.has('v')) named.add(query.get('v'));
+  }
   const own = (dataOf(item) as any)?.videoId;
-  const query = target ? new URL(target, origin).searchParams : undefined;
-  if (query && unclear(query)) return '';
-  const linked = query && soleVideo(query);
-  const id = own ?? linked;
-  return typeof id === 'string' && videoId.test(id) && (!linked || linked === id) ? id : '';
+  if (own != null) named.add(own);
+  if (named.size > 1) return null;
+  const [id] = named;
+  return typeof id === 'string' && videoId.test(id) ? id : '';
 }
 
 // The whole queue, whichever page of it is loaded. It stays the same while songs
@@ -1558,17 +1570,18 @@ function queueTarget(doc: Document, id: string, index: number, revision: string,
 }
 
 function queueEntry(item: Element, index: number, details = queueDetails(item)) {
-  const {title, artist, duration, target, video} = details;
+  const {title, artist, duration, target, video, clash} = details;
   const selected = item.hasAttribute('selected');
   const play = queueControl(item, 'ytmusic-play-button-renderer[role=button]');
   const menu = queueControl(item, 'ytmusic-menu-renderer button');
-  const signature = JSON.stringify([index, title, artist, duration, selected, target, video]);
+  const signature = JSON.stringify([index, title, artist, duration, selected, target, video, clash]);
   const prior = entries.get(item);
   const token = prior?.signature === signature && prior.play === play && prior.menu === menu
     ? prior.token : crypto.randomUUID();
   entries.set(item, {signature, token, play, menu});
-  const playable = !!title && !selected && !!play;
-  const options = !!title && !!menu;
+  // A row that contradicts itself is shown and does nothing. One that only lacks a name still answers.
+  const playable = !!title && !selected && !!play && !clash;
+  const options = !!title && !!menu && !clash;
   const opens = options && opensMenu(menu!);
   const cover = item.querySelector<HTMLImageElement>('yt-img-shadow img,img.image');
   const src = cover?.currentSrc || cover?.src || '';
