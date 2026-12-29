@@ -24,8 +24,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
 /** One visited page: where it was scrolled to and, while it slides away, what it last showed. */
-@Stable private class Screen(val place: Place) {
-    val list = LazyListState()
+@OptIn(ExperimentalFoundationApi::class) @Stable private class Screen(val place: Place) {
+    val ahead = Ahead()
+    val list = ahead.list
     var last by mutableStateOf<Page?>(null)
     /** The proof [last] was read under. */
     var proofs = 0
@@ -242,6 +243,7 @@ private val Unanswered = setOf("slow", "failed")
         }
         if (page != null) snapshotFlow { screen.list.firstVisibleItemIndex to screen.list.firstVisibleItemScrollOffset }.collect { screen.spot = it }
     }
+    if (page != null) LaunchedEffect(screen) { screen.ahead.fill() }
     LaunchedEffect(top) { if (top > 0) { if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
     val waiting = loading || checking || proven
     val reason = when {
