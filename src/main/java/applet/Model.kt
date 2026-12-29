@@ -223,18 +223,23 @@ internal fun answers(wanted: String, route: String, album: String): Boolean {
     }
 }
 
-/** Whether [path] opens an album, by its own address or by that of its list. */
-private fun opensAlbum(path: String) = isAlbum(path) || path.startsWith("/playlist?") && LIST.matches(Uri.parse(path).sole("list").orEmpty())
+/** Whether [path] opens an album, by its own address or by one of its list. */
+internal fun opensAlbum(path: String) = isAlbum(path) || path.startsWith("/playlist?") && LIST.matches(Uri.parse(path).sole("list").orEmpty()) ||
+    path.startsWith("/browse/VL") && LIST.matches(path.substringBefore('?').removePrefix("/browse/VL"))
 
-/** How long an album may take to show its first song. */
-private const val ALBUM_LIMIT = 12_000L
+/** How long an album may take from the tap to its first song. */
+internal const val ALBUM_LIMIT = 12_000L
+
+/** Whether this page of an album shows a song of it, or says that there is none. */
+internal val Page.answered get() = empty != null || rows.any { it.track }
 
 /** What a page publishes instead of its content. */
 private val Said = setOf("trouble", "notice", "empty", "empty-songs")
 
 /** Follows the catalogue of the current document and drops anything another page published. */
 internal class Browser(private val session: Session, val document: String, val path: String, private val guest: Boolean = false,
-                       /** The shelves in the order they were shown, for each part of the page. */ internal val orders: MutableMap<Int, List<String>> = HashMap(), private val arrived: (String) -> Unit = {}) {
+                       /** The shelves in the order they were shown, for each part of the page. */ internal val orders: MutableMap<Int, List<String>> = HashMap(),
+                       /** When an album asked for with this page has to show a song, on the clock that runs since the phone started. */ private val limit: Long = 0, private val arrived: (String) -> Unit = {}) {
     // A mood has no address until the site opens it. The first page of that mood without mood buttons settles it once,
     // and from then on only that very address counts. The site can also keep the address of the buttons. That one belongs to no mood.
     private val opening = path.startsWith("#mood")
@@ -286,12 +291,13 @@ internal class Browser(private val session: Session, val document: String, val p
         var read = false
         fun wait() = launch { delay(12_000); if (page == null && trouble.isEmpty()) trouble = "slow" }
         var slow = wait()
-        // An album without a song is no answer. This limit starts once, and neither more rows nor another address moves it.
+        // An album without a song is no answer. Its limit belongs to the tap that asked for it. Neither more rows nor another address,
+        // document or proof moves it.
         var late = false
         var heard = false
-        fun answered() = page.let { it != null && (it.empty != null || it.rows.any { row -> row.track }) }
+        fun answered() = page?.answered == true
         if (opensAlbum(bound)) launch {
-            delay(ALBUM_LIMIT)
+            delay(if (limit == 0L) ALBUM_LIMIT else limit - android.os.SystemClock.elapsedRealtime())
             late = true
             if (!answered()) { slow.cancel(); page = null; batches.clear(); if (trouble.isEmpty()) trouble = if (heard) "album" else "slow" }
         }
@@ -323,7 +329,6 @@ internal class Browser(private val session: Session, val document: String, val p
                         } else if (rows.isNotEmpty()) {
                             read = true
                             slow.cancel()
-                            trouble = ""
                             if (bound.isEmpty()) rows.first().value.optString("route").takeIf { it != MOODS }?.let { bound = it; arrived(it) }
                             val batch = rows.first().value.optInt("batch")
                             if (batch == 0) batches.clear()
@@ -346,8 +351,11 @@ internal class Browser(private val session: Session, val document: String, val p
                             // Nothing moves under a finger, however long it rests there and whatever has come. Nothing may wait between
                             // this look and the change itself.
                             if (old != null && next !== old) while (held) snapshotFlow { held }.first { !it }
+                            // Reading took time, and the limit can have passed meanwhile.
+                            if (late && !next.answered) { page = null; batches.clear(); if (trouble.isEmpty()) trouble = "album"; return@collect }
                             orders[batch] = order
                             batches[batch] = fresh
+                            trouble = ""
                             page = next
                         } else {
                             clear()

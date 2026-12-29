@@ -1257,8 +1257,13 @@ class MainActivity : ComponentActivity() {
         place = place.copy(path = route)
     }
 
+    /** When the album that was asked for has to show a song. Only another request moves it. */
+    internal var limit by mutableLongStateOf(0L)
+        private set
+
     private fun load(destination: String, renew: Boolean = false) {
         val session = client ?: return
+        limit = if (opensAlbum(destination)) android.os.SystemClock.elapsedRealtime() + ALBUM_LIMIT else 0L
         renewing = renew
         returnToCatalog = false
         if (starting) problem = "Playback start cancelled by navigation."

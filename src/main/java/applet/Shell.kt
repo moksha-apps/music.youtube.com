@@ -308,7 +308,8 @@ private val Unanswered = setOf("slow", "failed")
     SideEffect {
         val known = history.mapTo(HashSet()) { it.serial } + place.serial
         pile.screens.keys.filter { it !in known }.forEach { pile.screens.remove(it); kept.removeState(it) }
-        keeps = { pile.screens[it]?.run { local || page != null } == true }
+        // An album without a song is no page to come back to.
+        keeps = { pile.screens[it]?.run { local || page?.let { rows -> rows.answered || !opensAlbum(place.path) } == true } == true }
     }
 
     val proven = !loading && !visiting && (owner != null || signedOut && touring)
@@ -317,7 +318,7 @@ private val Unanswered = setOf("slow", "failed")
     val address = if (screen.local) path else here.path
     val site = if (!proven || !stands) null else remember(client, owner, signedOut, document, screen, if (screen.local) path else "") {
         val source = document
-        screen.reader(source, address, renewing, pile.last) { orders -> Browser(client!!, source, address, owner == null, orders) { route -> arrived(here.serial, source, route) } }
+        screen.reader(source, address, renewing, pile.last) { orders -> Browser(client!!, source, address, owner == null, orders, limit) { route -> arrived(here.serial, source, route) } }
     }
     val page = screen.page
     SideEffect {
@@ -349,13 +350,18 @@ private val Unanswered = setOf("slow", "failed")
     if (page != null && proven) LaunchedEffect(screen) { screen.ahead.fill(screen.rows) }
     LaunchedEffect(top) { if (top > 0) { if (screen.list.firstVisibleItemIndex > 12) screen.list.scrollToItem(12); screen.list.animateScrollToItem(0) } }
     val waiting = loading || checking || proven
+    // The limit of an album also runs while the site opens the page and the account is checked.
+    var spent by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(limit) { if (limit != 0L) { delay(limit - android.os.SystemClock.elapsedRealtime()); spent = limit } }
+    val overdue = limit != 0L && spent == limit && page?.answered != true && opensAlbum(here.path)
     val reason = when {
         pageFailed -> "slow"
-        site != null -> if (site === screen.shown) site.trouble else ""
+        site != null -> if (site === screen.shown) site.trouble.ifEmpty { if (overdue) "slow" else "" } else ""
         !waiting && !visiting && !openingSite && mounted -> "account"
+        overdue && !visiting -> "slow"
         else -> ""
     }
-    val trouble = if (reason in Unanswered && page == null && cutOff(reason, ::reload)) "offline" else reason
+    val trouble = if (reason in Unanswered && (page == null || overdue) && cutOff(reason, ::reload)) "offline" else reason
     Box(Modifier.fillMaxSize()) {
         // They are composed in one lasting order and drawn in the order of the pile. A page that changes places while it is composed again
         // can miss what it reads next.
@@ -368,7 +374,8 @@ private val Unanswered = setOf("slow", "failed")
 /** One built page. */
 @Composable private fun MainActivity.Layer(desk: Desk, shown: Screen, current: Boolean, proven: Boolean, trouble: String, kept: SaveableStateHolder, level: Float) {
     val stage = desk.stage
-    val page = shown.page
+    // The header of an album that brought no song in time is no album. It leaves for what went wrong.
+    val page = shown.page?.takeIf { trouble.isEmpty() || it.answered || !opensAlbum(shown.place.path) }
     // The account can be lost while the site replaces its page, and nothing tells the two apart. So the rows of a page that leaves are
     // gone from the moment the site is asked for the next one, and do not come back while it moves.
     val may = (if (shown.local) open else proven) && (current || shown.proofs == stage.proofs && shown.steps == stage.steps)

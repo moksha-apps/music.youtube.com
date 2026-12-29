@@ -1080,8 +1080,6 @@ function catalog(doc: Document) {
   }
   const items = doc.querySelectorAll(itemSelector);
   const fixed = rows.length;
-  // The songs of the album that were found in this read.
-  const songs = new Set<string>();
   // Several visible cards share the same heading. Cache only for this read.
   const headings = new Map<Element, string>();
   const offered = new Set<Element>();
@@ -1117,7 +1115,6 @@ function catalog(doc: Document) {
     // Beside its own songs an album page keeps only the ways to other pages, such as other releases, under a heading that says
     // so. A song that doesn't name the album is not shown at all, because nothing would tell it apart from the album's own.
     if (album && !track && (!covers || entry.path.startsWith('/watch') || !headingOf(covers))) continue;
-    if (track) songs.add(soleVideo(new URL(entry.path, origin).searchParams)!);
     const occurrence = seen.get(entry.key) ?? 0;
     seen.set(entry.key, occurrence + 1);
     if (skip > 0) { skip--; continue; }
@@ -1140,6 +1137,11 @@ function catalog(doc: Document) {
     rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, episode: entry.episode, actions, sectionPath, track: track || undefined,
       wide: /16_9$/.test(item.getAttribute?.('aspect-ratio') ?? '') || undefined, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), opens: provenMenu(item), image } });
   }
+  // The row past the batch only tells that there are more. Nothing else follows from it, because it isn't shown.
+  const full = rows.length > batchSize + fixed;
+  if (full) rows.pop();
+  // The songs of the album among the rows that are shown.
+  const songs = new Set(rows.filter(row => row.value.track).map(row => soleVideo(new URL(row.value.path, origin).searchParams)));
   // Play of the album's own page counts when it starts one of the songs found below it, and a mix when it says that it is one.
   if (album && rows[0]?.key === 'detail') rows[0].value.actions = rows[0].value.actions?.filter(link =>
     albumAction(link, album) && (isMix(link.path) || songs.has(soleVideo(new URL(link.path, origin).searchParams) ?? '')));
@@ -1181,8 +1183,6 @@ function catalog(doc: Document) {
     if (choosers.length) rows[0].value.choosers = choosers.map(({title, token, opens}) => ({title, token, opens}));
     const dialog = !batch && playlistDialog(doc);
     if (dialog) rows[0].value.playlistDialog = {label: dialog.label, token: dialog.token};
-    const full = rows.length > batchSize + fixed;
-    if (full) rows.pop();
     // An album without a song so far has no next rows to ask for. It is still arriving, or it isn't the album.
     const going = !album || !!batch || songs.size > 0;
     const more = full && going;
