@@ -103,7 +103,7 @@ private fun tabOf(path: String) = when {
 
 @Composable internal fun MainActivity.Dashboard() {
     val scope = rememberCoroutineScope()
-    val stage = remember { Stage(scope) }
+    val stage = remember { Stage(scope) { visits } }
     DisposableEffect(stage) { this@Dashboard.stage = stage; onDispose { if (this@Dashboard.stage === stage) this@Dashboard.stage = null } }
     LaunchedEffect(stage) {
         val erased = Kept.erased ?: return@LaunchedEffect
@@ -589,7 +589,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         val work = last
         when (sheet) {
             Local.Switcher -> SwitcherSheet(accountList(), owner != null, { stage.sheet = null; if (!it.current) switchAccount(it.slot) }, { stage.sheet = null; switchAccount(null) },
-                { stage.sheet = null; if (desk == null) stage.pages.add(Local.Accounts) else desk.local(Local.Accounts) }, { stage.close(); visit() }, damaged) { desk?.local(Local.Settings) }
+                { stage.sheet = null; if (desk == null) stage.push(Local.Accounts) else desk.local(Local.Accounts) }, { stage.close(); visit() }, damaged) { desk?.local(Local.Settings) }
             is Local.AccountMenu -> accountList().firstOrNull { it.handle == sheet.handle }?.let { account ->
                 AccountSheet(account, owner != null, { stage.sheet = null; switchAccount(account.slot) }, { stage.close(); visit() }, damaged) {
                     stage.sheet = null

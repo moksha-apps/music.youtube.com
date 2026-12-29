@@ -13,7 +13,7 @@ import org.json.JSONObject
 internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
 
 /** What is open above the current page. */
-@Stable internal class Stage(private val scope: CoroutineScope) {
+@Stable internal class Stage(private val scope: CoroutineScope, private val visit: () -> Int = { 0 }) {
     private var open by mutableStateOf<Local?>(null)
     /** What the open sheet reads from the site. It ends with the sheet, however that goes. */
     var work by mutableStateOf<Operation?>(null)
@@ -25,6 +25,10 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     /** Takes the operation out of the sheet without ending it. */
     fun detach(): Operation? = work.also { work = null }
     val pages: SnapshotStateList<Local> = mutableStateListOf()
+    /** Counts the times a page without an address was opened or closed. The same ones can be open again and mean nothing to a press from before. */
+    var stack by mutableIntStateOf(0)
+        private set
+    fun push(page: Local) { pages.add(page); stack++ }
     private var asked by mutableStateOf<Question?>(null)
     var question: Question?
         get() = asked
@@ -47,19 +51,22 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     val held: SnapshotStateList<() -> Unit> = mutableStateListOf()
     /** How far a Back gesture has pulled what it would close, from 0 to 1. */
     val pulled = Animatable(0f)
+    /** Everything that can pass between a press and its end and leave the same things open. The page in front was left and came back, a page without an address was opened and closed, or something was withdrawn. */
+    private data class Moment(val visit: Int, val stack: Int, val input: Int)
+    private val moment get() = Moment(visit(), stack, input)
     /** The very thing a gesture took hold of, and how much was open then. */
-    private data class Hold(val grip: Grip, val what: Any?, val depth: Int, val input: Int)
+    private data class Hold(val grip: Grip, val what: Any?, val depth: Int, val moment: Moment)
     /** What the gesture took hold of. It stays the same while that leaves, so nothing else moves with it. */
-    private var hold by mutableStateOf(Hold(Grip.NONE, null, 0, 0))
+    private var hold by mutableStateOf(Hold(Grip.NONE, null, 0, Moment(0, 0, 0)))
     /** What Back would close now. A menu or a question has its own window, and nothing beneath it closes. */
     private fun top(place: Any?) = when {
-        sheet != null || playerSheet != null || question != null -> Hold(Grip.NONE, this, 0, input)
-        full -> Hold(Grip.NONE, "full", 0, input)
-        held.isNotEmpty() -> Hold(Grip.NONE, held.last(), held.size, input)
-        panel != null -> Hold(Grip.PANEL, panel, 0, input)
-        lift.up -> Hold(Grip.PLAYER, null, 0, input)
-        pages.isNotEmpty() -> Hold(Grip.LOCAL, pages.last(), pages.size, input)
-        else -> Hold(Grip.PAGE, place, 0, input)
+        sheet != null || playerSheet != null || question != null -> Hold(Grip.NONE, this, 0, moment)
+        full -> Hold(Grip.NONE, "full", 0, moment)
+        held.isNotEmpty() -> Hold(Grip.NONE, held.last(), held.size, moment)
+        panel != null -> Hold(Grip.PANEL, panel, 0, moment)
+        lift.up -> Hold(Grip.PLAYER, null, 0, moment)
+        pages.isNotEmpty() -> Hold(Grip.LOCAL, pages.last(), pages.size, moment)
+        else -> Hold(Grip.PAGE, place, 0, moment)
     }
 
     val busy get() = full || held.isNotEmpty() || panel != null || lift.up || pages.isNotEmpty()
@@ -75,9 +82,9 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         private set
     fun withdraw() { input++ }
     fun step() { steps++ }
-    private data class Front(val input: Int, val place: Any?, val page: Local?, val depth: Int, val sheet: Local?, val small: PlayerSheet?, val question: Question?, val full: Boolean)
+    private data class Front(val moment: Moment, val place: Any?, val page: Local?, val sheet: Local?, val small: PlayerSheet?, val question: Question?, val full: Boolean)
     /** What a finger or a key would meet now. [place] is the page with an address that is open. */
-    fun front(place: Any?): Any = Front(input, place, pages.lastOrNull(), pages.size, sheet, playerSheet, question, full)
+    fun front(place: Any?): Any = Front(moment, place, pages.lastOrNull(), sheet, playerSheet, question, full)
     /** What the Back key went down on. */
     private var key: Hold? = null
     fun keyDown(place: Any?) { key = top(place) }
@@ -133,7 +140,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             held.isNotEmpty() -> held.last()()
             panel != null -> panel = null
             lift.up -> lift.shut()
-            pages.isNotEmpty() -> pages.removeAt(pages.lastIndex)
+            pages.isNotEmpty() -> { pages.removeAt(pages.lastIndex); stack++ }
             else -> return false
         }
         return true
@@ -143,11 +150,11 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         if (private && risen?.private == true) { risen = null; shut++ }
         if (!private || sheet?.private == true) sheet = null
         if (private) {
-            pages.removeAll { it.private }
+            if (pages.removeAll { it.private }) stack++
             // One that was answered a moment ago still fades out, and its text goes as well.
             if (spoken?.plain == false) { spoken = null; question = null; cut++ }
             messages.discard()
-        } else pages.clear()
+        } else if (pages.isNotEmpty()) { pages.clear(); stack++ }
         if (!private) { panel = null; if (lift.up) lift.shut() }
     }
 
@@ -182,9 +189,9 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         private val turn = app.visits
         private val serial = app.place.serial
         private val who = app.owner
-        private val above = stage.pages.toList()
+        private val above = stage.stack
         /** Also true while the account of that person is being checked again. */
-        val stands get() = turn == app.visits && serial == app.place.serial && above == stage.pages.toList() && app.foreground && !app.visiting &&
+        val stands get() = turn == app.visits && serial == app.place.serial && above == stage.stack && app.foreground && !app.visiting &&
             who != null && (app.owner ?: app.lastOwner) == who
     }
     /** Brings the site back to the page in front when it is elsewhere, and goes on with what it shows there, unless the [visit] ended. */
@@ -270,7 +277,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     override fun signIn() { stage.close(); app.visit() }
     override fun voice() = app.voiceSearch()
     override fun local(place: Local) {
-        if (place.page) { stage.sheet = null; if (stage.pages.lastOrNull() != place) stage.pages.add(place) } else stage.sheet = place
+        if (place.page) { stage.sheet = null; if (stage.pages.lastOrNull() != place) stage.push(place) } else stage.sheet = place
     }
     override fun next() { val page = browser ?: return; if (standing) scope.launch { page.turn() } }
     override fun rest() {
