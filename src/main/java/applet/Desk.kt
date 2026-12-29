@@ -224,11 +224,11 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             if (visit.stands) site?.live?.takeIf { app.owner != null }?.let(then) ?: late()
         }
     }
-    /** Waits until [source] has the rows of [wish]. Until then, and when they don't come, the rows on screen stay. */
-    private fun await(wish: Wish, source: Browser, visit: Visit) {
+    /** Waits until [source] has the rows with [title] turned [on], or off. Until then, and when they don't come, the rows on screen stay. */
+    private fun await(title: String, on: Boolean, source: Browser, visit: Visit) {
         scope.launch {
-            if (!source.answer(wish) { visit.stands && site === source } && visit.stands)
-                said.show("YouTube Music hasn’t confirmed ${wish.title}. These are the rows from before.", "Refresh") { if (visit.stands) app.reload() }
+            if (!source.answer(title, on) { visit.stands && site === source } && visit.stands)
+                said.show("YouTube Music hasn’t confirmed $title. These are the rows from before.", "Refresh") { if (visit.stands) app.reload() }
         }
     }
     private fun late() = said.show("YouTube Music didn’t answer. Pull down to load this page again.")
@@ -370,10 +370,9 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             val now = named.firstOrNull { it.token == filter.token } ?: named.singleOrNull() ?: return@there refused("That filter changed. Pull down to refresh the page.")
             if (!now.known) return@there refused(unsure)
             val source = site ?: return@there late()
-            val press = now.selected != on
-            val wish = source.wish(now.title, on, press)
-            fun take() = await(wish, source, visit)
-            if (!press) take()
+            source.stay()
+            fun take() = await(now.title, on, source, visit)
+            if (now.selected == on) take()
             else app.choose(now.token, now.title, false, on, visit::stands) { if (it == null) late() else if (it) take() else refused("That filter changed. Pull down to refresh the page.") }
         }
     }
@@ -473,15 +472,16 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             /** Nobody closed it and the account is the same, so its result may be said. */
             fun mine() = still(turn) && stage.work === operation
             try {
-                // Another order or country makes another list, and the person asked for it. One that is on already changes nothing.
-                val source = site?.takeIf { stage.sheet is Local.Options && !operation.player && !choice.on }
-                val wish = source?.wish(choice.title, null)
+                // Another order or country makes another list. One that is on already changes nothing.
+                val other = stage.sheet is Local.Options && !operation.player && !choice.on
+                if (other) site?.stay()
                 val taken = operation.press(choice)
                 if (!mine()) return@launch
                 if (taken != true) { stage.sheet = null; return@launch refused(player = operation.player) }
                 if (stage.sheet is Local.Options) {
                     stage.sheet = null
-                    if (source != null && wish != null) await(wish, source, Visit())
+                    // Nothing on the page says which rows belong to the new list. So the rows, and the name above them, stay as they are here.
+                    if (other) said.show("“${choice.title}” opens on the original page. The rows here are the ones from before.", "Open page", run = ::visit)
                     return@launch
                 }
                 // The menu goes away and the credits should follow. If they don't, the sheet does not stay empty.

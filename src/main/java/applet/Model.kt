@@ -8,9 +8,7 @@ import computer.nirvana.moksha.contracts.Query
 import computer.nirvana.moksha.sdk.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.mapLatest
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -90,7 +88,8 @@ internal fun entry(id: String, row: JSONObject): Entry {
 @Immutable class Page(val entries: List<Entry> = emptyList(), val filters: List<SiteFilter> = emptyList(),
                       val scopes: List<Link> = emptyList(), val batch: Int = 0, val more: Boolean = false,
                       val continues: Boolean = false, val partial: Boolean = false, val choosers: List<HeaderButton> = emptyList(),
-                      /** The list of the album that this page proved to be. */ val album: String = "") {
+                      /** The list of the album that this page proved to be. */ val album: String = "",
+                      /** The site handed over these rows together with the marks of [filters], after the last press. */ val answers: Boolean = false) {
     /** Only the site can load further rows for a guest. */
     internal fun first() = Page(entries, filters, scopes, batch, false, false, partial, emptyList(), album)
     val header = entries.firstOrNull { it.id == "detail" }
@@ -113,18 +112,19 @@ internal fun entry(id: String, row: JSONObject): Entry {
 
     /** True when drawing [other] would change nothing. The site often publishes the same page again. */
     internal fun same(other: Page) = batch == other.batch && more == other.more && continues == other.continues && partial == other.partial &&
-        filters == other.filters && scopes == other.scopes && choosers == other.choosers && album == other.album && entries == other.entries
+        filters == other.filters && scopes == other.scopes && choosers == other.choosers && album == other.album && answers == other.answers && entries == other.entries
 
     /**
      * True when this page shows every row of [old] in the same order and under the same filter, and at most more between and below them.
      * A heading can arrive after its rows. A list without any filter in sight can't say that it is still the same one, and the filters of
-     * a document may arrive after its rows as well.
+     * a document may arrive after its rows as well. Another name on a drop-down, such as another country, means another list.
      */
     internal fun extends(old: Page) = (if (old.filters.isEmpty()) filters.none { it.selected } || document == old.document else filters.isNotEmpty() && filters.marks() == old.filters.marks()) &&
-        (old.album.isEmpty() || album == old.album) && old.rows.within(rows)
+        (old.album.isEmpty() || album == old.album) && (choosers.isEmpty() || old.choosers.isEmpty() || choosers.map { it.title } == old.choosers.map { it.title }) &&
+        old.rows.within(rows)
     private val document get() = entries.firstOrNull()?.document
-    /** True when neither of the two lists is a part of the other. One that only gained or lost lines may still be the same list. */
-    internal fun replaces(old: Page) = if (rows.isEmpty()) empty != null && old.rows.isNotEmpty() else old.rows.isEmpty() || !old.rows.within(rows) && !rows.within(old.rows)
+    /** True when the site says that these are the rows with the filter [title] turned [on], or off. */
+    internal fun answers(title: String, on: Boolean) = answers && filters.filter { it.title == title }.singleOrNull()?.let { it.known && it.selected == on } == true
 }
 
 /** [by] says whose shelf it is, for the heading of the page behind "More". */
@@ -199,7 +199,8 @@ internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List
     val known = fresh.mapTo(HashSet()) { it.id }
     return Page(earlier.filter { it.id !in known } + fresh,
         filters, links(first.optJSONArray("scopes")), first.optInt("batch"), first.optBoolean("more"), first.optBoolean("continuation"), partial,
-        first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false, it.optBoolean("opens")) }, first.optString("album"))
+        first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false, it.optBoolean("opens")) }, first.optString("album"),
+        first.optBoolean("answers"))
 }
 
 /** A place in the applet. The hint is what the person tapped, so the next page can draw its title and cover at once. */
@@ -261,24 +262,11 @@ private val Said = setOf("trouble", "notice", "empty", "empty-songs")
 
 /** How long the site may take to show the rows of a filter. */
 private const val FILTER = 8_000L
-/** How long rows have to stay the same before they count as the answer to a filter. */
-private const val STEADY = 500L
 /** How long the site may take for all the later rows that are needed at once, and for each part of them. */
 private const val REST = 30_000L
 private const val PART = 4_500L
 /** How long a refresh waits for more than the first rows. */
 private const val RENEW = 1_500L
-
-/**
- * What a person chose for the list on screen, and the rows that are not its answer because they were there before. A filter has to carry
- * the mark [on] itself. An order or a country has no mark on the page, so [on] is null and the rows alone tell.
- */
-internal class Wish(val title: String, private val on: Boolean?, private val before: List<Page>) {
-    private fun chip(page: Page) = page.filters.filter { it.title == title }.singleOrNull()
-    private fun gone(page: Page) = on != null && chip(page) == null
-    fun answered(page: Page) = (on == null || chip(page)?.let { it.known && it.selected == on } == true) && before.all(page::replaces)
-    fun ends(page: Page?) = page != null && (gone(page) || answered(page))
-}
 
 /** Whether a finger is on a page. The next reader of the same page takes it over. */
 @Stable internal class Finger { var on by mutableStateOf(false) }
@@ -480,25 +468,18 @@ internal class Browser(private val session: Session, val document: String, val p
         if (next == null) page = null else { decision = Decision(next, true) { true }; settle() }
     }
 
-    /** A new choice. When something is pressed for it, the rows the site shows until then are no answer either. */
-    fun wish(title: String, on: Boolean?, press: Boolean = true): Wish {
-        renew = false
-        decision = null
-        return Wish(title, on, listOfNotNull(page, live.takeIf { press }))
-    }
+    /** Another choice came. A refresh or an answer from before it no longer changes the rows. */
+    fun stay() { renew = false; decision = null }
 
-    /** Waits for the answer to [wish]. It ends once: with the rows, when its time is up, or when the site no longer has that filter. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    suspend fun answer(wish: Wish, stands: () -> Boolean): Boolean {
-        pending = wish.title
+    /**
+     * Waits until the site hands over the rows with the filter [title] turned [on], or off. Time alone never makes other rows the answer.
+     * False when they don't come, and then the rows on screen stay.
+     */
+    suspend fun answer(title: String, on: Boolean, stands: () -> Boolean): Boolean {
+        stay()
+        pending = title
         val answer = try {
-            withTimeoutOrNull(FILTER) {
-                snapshotFlow { if (stands()) live to false else null to true }
-                    // The same rows with other marks for their buttons are no news.
-                    .distinctUntilChanged { (a, _), (b, over) -> !over && (a === b || a != null && b != null && wish.ends(a) == wish.ends(b) && a.rows.size == b.rows.size && b.extends(a)) }
-                    .mapLatest { (now, over) -> if (!over && wish.ends(now)) delay(STEADY); now.takeIf { over || wish.ends(it) } to over }
-                    .first { (now, over) -> over || now != null }.first?.takeIf(wish::answered)
-            }
+            withTimeoutOrNull(FILTER) { snapshotFlow { stands() to live?.takeIf { it.answers(title, on) } }.first { (here, found) -> !here || found != null }.second }
         } finally { pending = null }
         if (answer == null || !stands()) return false
         ended = false

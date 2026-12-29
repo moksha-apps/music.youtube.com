@@ -338,7 +338,7 @@ type Row = {
   value: {
     episode?: Episode; scopes?: Credit[]; playlistDialog?: {label: string; token: string};
     kind?: string; buttons?: Switch[]; choosers?: {title: string; token: string; opens: boolean}[]; wide?: boolean; sectionPath?: string;
-    filters?: Filter[]; actions?: Credit[]; description?: string; number?: string; menu?: string; opens?: boolean;
+    filters?: Filter[]; answers?: boolean; actions?: Credit[]; description?: string; number?: string; menu?: string; opens?: boolean;
     credits?: Credit[]; batch?: number; more?: boolean; continuation?: boolean; asked?: string; album?: string; track?: boolean; mood?: string;
     title: string; subtitle: string; path: string; image: string; section: string; route: string; documentKey: string;
   };
@@ -789,7 +789,7 @@ function pressPopup(args: Record<string, any>, doc: Document) {
   return true;
 }
 
-type Filter = { title: string; token: string; selected: boolean };
+type Filter = { title: string; token: string; selected: boolean; known: boolean };
 const homeChips = 'ytmusic-chip-cloud-renderer ytmusic-chip-cloud-chip-renderer, ytmusic-chip-cloud-renderer yt-chip-cloud-chip-renderer';
 const filters = new WeakMap<HTMLElement, string>();
 
@@ -867,6 +867,37 @@ function homeFilters(doc: Document) {
     if (list.length === 24) break;
   }
   return list;
+}
+
+// The list that was there when a filter was pressed. Without any press the page itself is the answer to its address.
+let listBefore: { list: unknown } | undefined;
+// The site answers a filter with one object that holds the strip with its mark and the shelves together. Undefined unless every filter
+// stands in the same one.
+function filterList(doc: Document) {
+  const holders = new Set(Array.from(doc.querySelectorAll<HTMLElement>(homeChips)).filter(chip => visibleControl(chip) &&
+    !chip.closest('ytmusic-player-page,ytmusic-player-bar,[inert],[aria-hidden=true]')).map(chip => chip.closest('ytmusic-section-list-renderer')));
+  const [holder] = holders;
+  return holders.size === 1 && holder ? dataOf(holder) : undefined;
+}
+// True when [shown] all come out of the very object that carries the marks of [chips], and that object came after the last press. Rows of
+// the list before, or of nobody knows which list, never pass, however long they stay.
+function answersFilters(doc: Document, chips: Filter[], shown: Element[]) {
+  const list = filterList(doc);
+  if (!list || !shown.length || listBefore && (!listBefore.list || listBefore.list === list)) return false;
+  const marks = under(list.header?.chipCloudRenderer?.chips, 'chipCloudChipRenderer').filter(chip => chip.isSelected === true).map(chip => textOf(chip.text));
+  if (chips.some(chip => !chip.known) || JSON.stringify(marks) !== JSON.stringify(chips.filter(chip => chip.selected).map(chip => chip.title))) return false;
+  const parts = new Set<unknown>();
+  const collect = (value: any) => {
+    if (!value || typeof value !== 'object' || parts.size > 4000) return;
+    if (Array.isArray(value)) return value.forEach(collect);
+    for (const [name, part] of Object.entries<any>(value)) if (/Renderer$/.test(name) && part && typeof part === 'object') {
+      parts.add(part);
+      collect(part.contents);
+      collect(part.items);
+    }
+  };
+  collect(list.contents);
+  return shown.every(node => parts.has(dataOf(node)));
 }
 
 // The site owns all playlist edits, including the privacy and collaboration
@@ -1132,6 +1163,7 @@ function unreadable(doc: Document, album: boolean): Doubt | undefined {
 
 function catalog(doc: Document) {
   const rows: Row[] = [];
+  const shown: Element[] = [];
   const pathname = location.pathname;
   const route = pathname + location.search;
   const album = albumOf(doc);
@@ -1142,6 +1174,7 @@ function catalog(doc: Document) {
     batchScope = scope;
     batch = 0;
     batchChips = '';
+    listBefore = undefined;
   }
   // Another filter makes another list at the same address, so its later rows never follow the earlier ones of the list before. Only the
   // marks tell the lists apart. A strip that is drawn again with the same marks, or is out of sight for a moment, changes nothing.
@@ -1234,6 +1267,7 @@ function catalog(doc: Document) {
       ? clean(item.querySelector('.index, .rank, .track-number')) || rankOf(item) : '';
     rows.push({ key: `${key}-${occurrence}`, value: { title, subtitle, section, path, route, documentKey, credits, episode: entry.episode, actions, sectionPath, track: track || undefined,
       wide: /16_9$/.test(item.getAttribute?.('aspect-ratio') ?? '') || undefined, number: /^\d{1,4}$/.test(number) ? number : undefined, menu: menuFor(item), opens: provenMenu(item), image } });
+    shown.push(item);
   }
   // The row past the batch only tells that there are more. Nothing else follows from it, because it isn't shown.
   const full = rows.length > batchSize + fixed;
@@ -1247,6 +1281,7 @@ function catalog(doc: Document) {
     const marker = Array.from(doc.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer'))
       .find(node => node.getClientRects().length && !node.closest('[hidden],ytmusic-player-page,[aria-hidden=true]'));
     const {title: said, detail} = noticeOf(marker);
+    if (marker) shown.push(marker);
     const text = said || clean(marker);
     const empty = location.pathname === '/search' && /^No results\b/i.test(text) ? 'No results for this search'
       : location.pathname === '/history' && /^(?:No (?:watch |listening )?history|Your history is empty)\b/i.test(text)
@@ -1277,6 +1312,7 @@ function catalog(doc: Document) {
   if (rows.length) {
     // Every part of the list says under which filter it stands.
     if (pathname === '/' || pathname === '/search') rows[0].value.filters = chips;
+    if (chips.length && !batch) rows[0].value.answers = answersFilters(doc, chips, shown);
     if (location.pathname === '/search') rows[0].value.scopes = searchScopes(doc);
     const choosers = batch ? [] : pageChoosers(doc);
     if (choosers.length) rows[0].value.choosers = choosers.map(({title, token, opens}) => ({title, token, opens}));
@@ -2008,6 +2044,7 @@ startAgent(definePageModule({
           // The next list starts at its first row, also when its rows come before the mark.
           batch = 0;
           pressed = true;
+          listBefore = {list: filterList(doc)};
           button.click();
           scheduleCatalog();
           return true;
