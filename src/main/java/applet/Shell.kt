@@ -67,11 +67,14 @@ private fun MainActivity.appInfo() =
     val fresh = current in pending && !touring && owner == null
 
     CompositionLocalProvider(LocalArtwork provides catalogMemory.artwork, LocalHost provides (desk ?: Idle), LocalBack provides stage.held, LocalProof provides stage.proofs) {
-        val front = if (fresh) Front.WELCOME else if (desk == null) Front.OPENING else Front.APP
+        // What went wrong comes first, also for an account that nobody signed in to yet.
+        val unloaded = fresh && mounted && pageFailed && !checking && !loading && !visiting
+        val front = if (broken || late || unloaded) Front.OPENING else if (fresh) Front.WELCOME else if (desk == null) Front.OPENING else Front.APP
         Crossfade(front, Modifier.fillMaxSize(), Motion.page(), "front") { shown ->
             if (shown == Front.APP) { if (desk != null) Box(Modifier.fillMaxSize().departing(front != shown)) { Frame(desk) } }
             else Box(Modifier.fillMaxSize().departing(front != shown)) {
-                if (shown == Front.OPENING) Opening(broken, slots.size > 1, { recreate() }, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
+                if (shown == Front.OPENING) Opening(when { broken -> Trouble.FAILED; late -> Trouble.SLOW; unloaded -> Trouble.UNLOADED; else -> null }, current in pending,
+                    slots.size > 1, { if (unloaded) reloadHome() else recreate() }, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
                 // An account that is proven has nothing to read here any more, also while this page is on its way out.
                 else Welcome(if (owner == null) status else "", mounted && !openingSite && !loading, slots.size > 1, ::visit,
                     if (signedOut) ({ tour() }) else null, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
@@ -88,7 +91,7 @@ private fun MainActivity.appInfo() =
 
 private object Idle : Host
 
-/** What is in front: the first page of an account nobody signed in to, an account whose browser is still opening, or the app. */
+/** What is in front: the first page of an account nobody signed in to, an account whose browser is still opening or didn’t open, or the app. */
 private enum class Front { WELCOME, OPENING, APP }
 
 @Composable private fun MainActivity.Accounts(stage: Stage, back: () -> Unit) = AccountsPage(accountList(), back,

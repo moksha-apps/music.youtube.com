@@ -27,6 +27,9 @@ private class Picture(context: android.content.Context) : FrameLayout(context) {
     override fun dispatchTouchEvent(event: android.view.MotionEvent) = !through && super.dispatchTouchEvent(event)
 }
 
+/** How long an account may take to open before the screen says something. */
+private const val OPENING_LIMIT = 15_000L
+
 class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs by lazy { getSharedPreferences("browsers", MODE_PRIVATE) }
@@ -48,6 +51,10 @@ class MainActivity : ComponentActivity() {
     /** Whether the browser of this account could not be opened. */
     internal var broken by mutableStateOf(false)
         private set
+    /** Whether the browser has been opening for longer than anyone should wait without a word. It may still open. */
+    internal var late by mutableStateOf(false)
+        private set
+    private var opening: Job? = null
     internal var status by mutableStateOf("Connecting…")
     internal var mounted by mutableStateOf(false)
     private var foreground = false
@@ -103,7 +110,6 @@ class MainActivity : ComponentActivity() {
         // Android can end this app while its own screen for speech is open.
         speechOwner = savedInstanceState?.getString("listening")
         carried = Spot.of(savedInstanceState?.getStringArray("spot"))
-        scope.launch { snapshotFlow { transport?.track }.collect(::mark) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val found = Records.read(prefs.all)
         val choices = found.choices
@@ -178,21 +184,26 @@ class MainActivity : ComponentActivity() {
             screen.disposeComposition()
             client?.close()
             client = null
+            late = false
             broken = true
             status = "Could not open this browser profile."
             root.removeAllViews()
             root.addView(content())
         }
-        if (hold == null) scope.launch {
+        if (hold == null) opening = scope.launch {
             try {
+                // A slow opening goes on behind the page that says so, and takes that page away when it is done.
+                val clock = launch { delay(OPENING_LIMIT); late = !broken }
                 val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = current)
+                val made = Transport(this@MainActivity, session, scope, { stopPlayer() },
+                    { if (starting) request?.cancel() }, { restorePlayerSound(session) }) { owner }
+                made.proven = { owner?.let { who -> Holder(current, who) } }
+                made.playWaiting = { entry -> play(entry.path, true) }
+                made.say = { text, action, run -> stage?.messages?.show(text, action, run = run) }
+                transport = made
                 client = session
-                transport = Transport(this@MainActivity, session, scope, { stopPlayer() },
-                    { if (starting) request?.cancel() }, { restorePlayerSound(session) }) { owner }.also {
-                    it.proven = { owner?.let { who -> Holder(current, who) } }
-                    it.playWaiting = { entry -> play(entry.path, true) }
-                    it.say = { text, action, run -> stage?.messages?.show(text, action, run = run) }
-                }
+                // The position is noted for as long as this player exists.
+                launch { snapshotFlow { made.track }.collect(::mark) }
                 session.onSignal { event ->
                     when (event) {
                         is SessionSignal.Website -> {
@@ -252,8 +263,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 root.removeAllViews()
-                session.mount("main", root, screen, palette.paper.toArgb()) { status = "Check your connection." }
+                session.mount("main", root, screen, palette.paper.toArgb()) {
+                    status = "Check your connection."
+                    if (owner == null) pageFailed = true
+                }
                 window.setBackgroundDrawable(null)
+                clock.cancel()
+                late = false
                 mounted = true
                 checkOwner()
                 session.failure.collect { if (it != null && client === session) failed() }
@@ -603,9 +619,10 @@ class MainActivity : ComponentActivity() {
 
     /** Leaves an unfinished sign-in for [handle], by default the account it was begun from. A slot made for it goes too, once nothing can be signed in there. */
     private fun abandon(sign: SignIn, handle: String = sign.from) {
-        if (changingProfile || !mounted) return
-        // Only a profile made for this attempt, in this run of the app, that nobody has used may be erased. Any other one stays in the list.
-        val unused = !damaged && sign.created && !sign.opened && owner == null && sign.handle in Kept.made && sign.handle !in Kept.used
+        if (changingProfile || !mounted && !broken && !late) return
+        // Only a profile made for this attempt, in this run of the app, that nobody has used may be erased. Any other one stays in the list,
+        // and so does one whose browser is opening right now.
+        val unused = !late && !damaged && sign.created && !sign.opened && owner == null && sign.handle in Kept.made && sign.handle !in Kept.used
         note(null)
         if (unused) forgetCurrent(handle) else switchTo(slots.indexOf(handle))
     }
@@ -714,7 +731,11 @@ class MainActivity : ComponentActivity() {
         val open = unfinished
         val target = slot?.let { slots.getOrNull(it) ?: return }
         // The slot in use is still free, so signing in goes on there.
-        if (target == null && current in pending) { touring = false; return }
+        if (target == null && current in pending) {
+            touring = false
+            if (!mounted) stage?.messages?.show("The account you’re adding hasn’t opened yet. Try that one again first.", plain = true)
+            return
+        }
         if (open != null && target != null && target != open.handle) return abandon(open, target)
         confirmSwitch {
             val from = current
@@ -843,6 +864,8 @@ class MainActivity : ComponentActivity() {
         stopPlayer()
         mounted = false
         val previous = client
+        // A browser that is still opening for the account that is left would arrive in the middle of this.
+        if (previous == null) opening?.cancel()
         scope.launch {
             request?.join()
             stop?.join()
@@ -865,6 +888,7 @@ class MainActivity : ComponentActivity() {
             if (!saved) {
                 changingProfile = false
                 mounted = previous != null
+                if (previous == null) { late = false; broken = true }
                 checkOwner()
                 attempt?.takeIf { it.created && it.handle != current }?.let { sign ->
                     // No browser was ever opened for this slot.

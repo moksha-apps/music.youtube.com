@@ -36,13 +36,25 @@ import androidx.compose.ui.unit.*
         }
     }
 
-/** Stands in while the browser of an account that is in use opens, and says so when it doesn't. It never asks for a new sign-in. */
-@Composable internal fun Opening(broken: Boolean, other: Boolean, retry: () -> Unit, accounts: () -> Unit, settings: () -> Unit) =
+/** What keeps an account from opening. */
+internal enum class Trouble { FAILED, SLOW, UNLOADED }
+
+/** Stands in while the browser of an account opens, and says so when it doesn't. It never asks for a new sign-in. [empty] means that
+ * nobody has signed in to this account yet. */
+@Composable internal fun Opening(trouble: Trouble?, empty: Boolean, other: Boolean, retry: () -> Unit, accounts: () -> Unit, settings: () -> Unit) =
     Box(Modifier.fillMaxSize().background(paper).statusBarsPadding().navigationBarsPadding()) {
-        if (broken) Blank("This account didn’t open", "Its sign-in is still on this phone. Nothing was changed.", Art.Hills, Modifier.align(Alignment.Center).verticalScroll(rememberScrollState())) {
+        if (trouble == null) Label("Opening your account", Modifier.align(Alignment.Center).semantics { liveRegion = LiveRegionMode.Polite }, color = muted)
+        else Blank(when (trouble) {
+            Trouble.FAILED -> "This account didn’t open"
+            Trouble.SLOW -> "This account is slow to open"
+            Trouble.UNLOADED -> "music.youtube.com didn’t load"
+        }, when (trouble) {
+            Trouble.FAILED -> if (empty) "Nothing was changed." else "Its sign-in is still on this phone. Nothing was changed."
+            Trouble.SLOW -> "It is still opening, and it appears here as soon as it is ready. You can also start again."
+            Trouble.UNLOADED -> "Check your connection, then try again."
+        }, Art.Hills, Modifier.align(Alignment.Center).verticalScroll(rememberScrollState())) {
             Action("Try again", tone = Tone.MAIN, action = retry)
             if (other) Action("Use another account", action = accounts)
             Action("Moksha Settings", action = settings)
         }
-        else Label("Opening your account", Modifier.align(Alignment.Center).semantics { liveRegion = LiveRegionMode.Polite }, color = muted)
     }
