@@ -88,7 +88,8 @@ private fun releases(page: Page): Map<String, List<Entry>>? {
     // A chosen chip survives a visit to another page, and stays chosen when more of the page arrives.
     var only by rememberSaveable(path) { mutableStateOf("") }
     val kinds = remember(page) { if (page != null && path.startsWith("/new_releases")) releases(page) else null }
-    if (kinds != null && only !in kinds) SideEffect { only = kinds.keys.first() }
+    // The shelves can arrive one after the other. A chosen kind that isn't there yet stays chosen, and the first one stands in for it.
+    if (kinds != null && only.isEmpty()) SideEffect { only = kinds.keys.first() }
     val kind = kinds?.let { if (only in it) only else it.keys.first() }
     val podcasts = path == "/podcasts"
     // The site leads the shelves for everyone to a page of their own. The ones without are its topics.
