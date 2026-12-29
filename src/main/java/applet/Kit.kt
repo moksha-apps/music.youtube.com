@@ -217,13 +217,13 @@ internal fun TextLink(text: String, modifier: Modifier = Modifier, tint: Color =
         Label(text, size = 14, color = tint, weight = FontWeight.Bold, lines = 1)
     }
 
-/** A choice in a row of filters. */
+/** A choice in a row of filters. Without [press] it only shows what will be there. */
 @Composable
-internal fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier, icon: Symbol? = null, after: Symbol? = null, press: () -> Unit) {
+internal fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier, icon: Symbol? = null, after: Symbol? = null, press: (() -> Unit)?) {
     val fill by animateColorAsState(if (selected) accent else card, Motion.quick(), label = "chip")
     val tint by animateColorAsState(if (selected) onAccent else soft, Motion.quick(), label = "chip text")
     // The chip draws 36 dp tall inside a 44 dp target.
-    Box(modifier.heightIn(min = 44.dp).clip(Square).selectable(selected, role = Role.Tab, onClick = press), Alignment.Center) {
+    Box(modifier.heightIn(min = 44.dp).clip(Square).then(if (press != null) Modifier.selectable(selected, role = Role.Tab, onClick = press) else Modifier), Alignment.Center) {
         Row(Modifier.heightIn(min = 36.dp).clip(Square).background(fill)
             .border(1.dp, if (selected) Color.Transparent else edge, Square).padding(horizontal = 13.dp, vertical = 6.dp),
             Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {

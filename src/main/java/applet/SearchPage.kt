@@ -145,9 +145,10 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
     Divider()
 }
 
+private val KINDS = listOf("All", "Songs", "Videos", "Artists", "Albums")
+
 /** Results as the site groups them: the best match on a card, then a few of each kind. */
 @Composable internal fun ResultBones() {
-    Row(Modifier.padding(start = Gutter, top = 10.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) { listOf(48, 72, 78, 74).forEach { BoneShape(it.dp, 36.dp) } }
     repeat(8) { row ->
         Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 10.dp), Arrangement.spacedBy(12.dp)) {
             BoneShape(40.dp, 40.dp, shape = androidx.compose.foundation.shape.CircleShape)
@@ -160,6 +161,9 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
 @Composable internal fun ResultsPage(phrase: String, page: Page?, trouble: String, list: LazyListState, mine: Boolean, edit: () -> Unit,
                                      scope: (Boolean) -> Unit, ended: Boolean = false) {
     val host = LocalHost.current
+    // The kind just pressed, until its results are here. Every other search starts with all of them.
+    var picked by remember(phrase) { mutableStateOf(KINDS.first()) }
+    LaunchedEffect(page) { if (page != null) picked = KINDS.first() }
     Endless(list, page)
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = Gutter, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -169,8 +173,11 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
         Divider()
         if (mine && page != null && page.scopes.any { it.title == "Library" }) Scopes(true, scope)
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
-            if (!ready) Loading {
-                ResultBones()
+            if (!ready) {
+                // The labels are the same for every search, so they stand there from the start. The library has others.
+                if (mine) Spacer(Modifier.height(8.dp))
+                else ChipRow(Modifier.padding(vertical = 6.dp).hushed(true)) { items(KINDS) { Chip(it, it == picked, press = null) } }
+                Loading { ResultBones() }
             } else if (page == null) Trouble(trouble, "Search")
             else if (page.rows.isEmpty()) Nothing(page, "Nothing for “$phrase”", "Check the spelling, or try fewer words.", Art.Bottle, Modifier.fillMaxHeight()) {
                 Action("Change search", tone = Tone.MAIN, action = edit)
@@ -181,7 +188,7 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
                     ChipRow(Modifier.padding(vertical = 6.dp), page.filters.indexOf(chosen) + if (all) 1 else 0) {
                         // The site has no "All" of its own. The search as it was first opened, without a kind, is certain to show everything.
                         if (all) item("all") { Chip("All", chosen == null) { if (chosen != null) host.retry() } }
-                        items(page.filters, { it.title }) { Chip(it.title, it.selected) { if (!it.selected) host.filter(it) } }
+                        items(page.filters, { it.title }) { Chip(it.title, it.selected) { if (!it.selected) { picked = it.title; host.filter(it) } } }
                     }
                 }
                 page.shelves.forEach { shelf ->
