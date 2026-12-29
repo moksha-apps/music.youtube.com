@@ -578,13 +578,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Stores all of [next] in one step. Null takes a name away. A failed write can still change what this process reads, so each of
-     * these names then gets back exactly what it had. */
-    private fun replace(next: Map<String, Any?>): Boolean {
+    /** Stores all of [next] in one step. Null takes a name away. A failed write can still change what this process reads, and nobody
+     * knows what the phone kept. So each of these names gets back exactly what it had. Until the phone confirms that too, no other
+     * change of the accounts is stored. */
+    private fun replace(next: Map<String, Any?>): Boolean = synchronized(Kept) {
+        if (!settled()) return false
         val before = runCatching { prefs.all.toMap() }.getOrNull() ?: return false
         if (runCatching { prefs.edit().put(next).commit() }.getOrDefault(false)) return true
-        runCatching { prefs.edit().put(next.mapValues { before[it.key] }).apply() }
+        Kept.unsettled = !runCatching { prefs.edit().put(next.mapValues { before[it.key] }).commit() }.getOrDefault(false)
         return false
+    }
+
+    /** Whether the phone's storage holds what this process reads. After a failed write that is asked again, and what was stored since
+     * then counts too, so nothing newer is taken back. */
+    private fun settled(): Boolean {
+        if (Kept.unsettled) Kept.unsettled = !runCatching { prefs.edit().commit() }.getOrDefault(false)
+        return !Kept.unsettled
     }
 
     /** Android answers with nothing when it can't read the file. A new app has no file at all, or one that is a whole empty list. */

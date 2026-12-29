@@ -31,6 +31,8 @@ internal object Kept {
     var erased: Boolean? = null
     /** What the person pressed on the first page of a new app, before there was a browser for it. */
     var first: First? = null
+    /** True while a failed write leaves it open what the phone's storage holds. No change of the accounts is stored before that is known. */
+    var unsettled = false
     /** The search phrase as it was before the phone listened. */
     var phrase = ""
     fun forget(handle: String) {
