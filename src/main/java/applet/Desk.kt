@@ -391,13 +391,22 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
             track != null && live.sleepAtEnd == track.id, track == null,
             // Without a song that is proven right now there is no picture either.
-            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers)
+            stage.video && track != null && track.id.isNotBlank() && !track.failed, live?.failure, live?.stays == true, stage.covers, stalled(live))
+    }
+    /** What the music waits for, in words. Empty while nothing holds it up. */
+    private fun stalled(live: Transport?): String {
+        val track = live?.track
+        return when (live?.stall) {
+            null -> ""
+            Transport.Stall.START -> if (track == null || track.pauseOnly) "This song is taking longer than usual." else "This song is ready. Press play to start it."
+            Transport.Stall.AD -> if (track?.playing == true) "This ad is taking longer than usual." else "An ad is waiting. It can only go on in YouTube Music’s own player."
+        }
     }
     /** A song that waits without a player. It has a Play button and nothing that would need one. */
     private fun resting(spot: Spot) = Track(spot.id, spot.title.ifEmpty { "Your last song" }, spot.artist.ifEmpty { "Paused at ${timestamp(spot.second)}" }, false, spot.second, spot.length, false, false,
         emptySet(), "resting", emptyList(), 0, false, "", "", spot.image, 1f, 0, 0, null, false, "", "")
     /** Opens the full player. A song that waits has none yet. */
-    fun expand() { if (transport?.track != null) stage.lift.open() else if (app.resting != null) said.show("Press play to go on with this song.") }
+    fun expand() { if (transport?.track != null || app.playing || app.starting) stage.lift.open() else if (app.resting != null) said.show("Press play to go on with this song.") }
     fun stopMusic() = app.stopAll()
     val still get() = transport?.still.orEmpty()
     fun goOn(token: String) { transport?.command("still", press = token, onRefused = { said.show("The music didn’t go on. Press play.") }) }

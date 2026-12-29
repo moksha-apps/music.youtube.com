@@ -47,6 +47,9 @@ internal data class Holder(val handle: String, val owner: String)
 /** How many added songs can wait. */
 internal const val MOST = 100
 
+/** How long ads may hold the music up before the person is asked. */
+private const val AD_LIMIT = 90_000L
+
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
                 private val cancelStart: () -> Unit,
@@ -121,6 +124,8 @@ class Transport(private val context: Context, private val browser: Session,
         var tries = 0
         var sentAt = 0L
         val since = SystemClock.elapsedRealtime()
+        /** How long ads may still hold it up, all of them together. */
+        var patience = AD_LIMIT
         /** The Pauses there had been when this move began. One more ends it. */
         val mark = pauses
     }
@@ -137,6 +142,41 @@ class Transport(private val context: Context, private val browser: Session,
     private var stopped by mutableStateOf(false)
     /** How often that has happened. Everything that starts by itself keeps the count it began with and ends when it has changed. */
     private var pauses by mutableIntStateOf(0)
+    /** What the music waits for when it doesn't start or go on. The person decides what happens then, nothing is tried again. */
+    internal enum class Stall { START, AD }
+    internal var stall by mutableStateOf<Stall?>(null)
+        private set
+    private var patience: Job? = null
+    private var adSince = 0L
+    private fun forgetStall() { patience?.cancel(); patience = null; adSince = 0; stall = null }
+
+    /** The start that was asked for hasn't been confirmed. */
+    internal fun startUnsure() { if (!stopped && track?.let { it.playing || it.ad || it.failed } != true) stall = Stall.START }
+
+    /** Gives an ad a limited time, a paused one less, because nothing here can go on with it. */
+    private fun attend(next: Track, before: Track?) {
+        if (stopped) return forgetStall()
+        if (!next.ad) {
+            patience?.cancel()
+            patience = null
+            // A row without a name doesn't say that the ad is over.
+            if (next.id.isBlank()) return
+            adSince = 0
+            stall = if (stall == null || next.playing || next.failed) null else Stall.START
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (adSince == 0L) adSince = now
+        if (stall == Stall.START) stall = null
+        if (patience != null && before?.ad == true && before.playing == next.playing) return
+        patience?.cancel()
+        val wait = if (next.playing) (adSince + AD_LIMIT - now).coerceAtLeast(0) else 3_000
+        if (next.playing && wait > 0) stall = null
+        patience = scope.launch {
+            delay(wait)
+            if (!stopped && track?.ad == true) stall = Stall.AD
+        }
+    }
     /** The count that something starting by itself has to keep. Null while the listener wants quiet. */
     internal val mark: Int? get() = pauses.takeIf { !stopped }
     /** Ends every start that would have come by itself. */
@@ -146,6 +186,7 @@ class Transport(private val context: Context, private val browser: Session,
         gap = null
         stopped = true
         pauses++
+        forgetStall()
         // Nothing is about to play any more, so Android's own controls say the same.
         if (track == null) media?.let { notice.clear(); it.setPlaybackState(quiet(PlaybackState.STATE_PAUSED)) }
     }
@@ -383,12 +424,12 @@ class Transport(private val context: Context, private val browser: Session,
                 aim = turn.page
                 followQueue()
                 if (queue.requested != turn.page) queue.turn(turn.page)
-                if (!settled(plan, turn.page)) return@launch astray()
+                if (!settled(plan, turn.page)) return@launch lost()
                 if (turn.target == null && !turn.turned) {
                     // Without the place of the song that ended, the site's current one may already be the next.
-                    val at = turn.from ?: queue.current.takeIf { !turn.ended } ?: return@launch astray()
+                    val at = turn.from ?: queue.current.takeIf { !turn.ended } ?: return@launch lost()
                     turn.from = at
-                    if (!plan.leads(at)) return@launch astray()
+                    if (!plan.leads(at)) return@launch lost()
                     turn.target = plan.next(at)
                     // The site loads more of a long queue by itself, a little later.
                     if (turn.target == null && !plan.closed && (queue.last > turn.page || turn.own && within(6_000) { queue.ready && queue.last > turn.page })) {
@@ -396,7 +437,7 @@ class Transport(private val context: Context, private val browser: Session,
                         turn.page += 1
                         aim = turn.page
                         queue.turn(turn.page)
-                        if (!settled(plan, turn.page)) return@launch astray()
+                        if (!settled(plan, turn.page)) return@launch lost()
                     }
                 }
                 // The site may have moved to the next page by itself. The song it selected has no button to start it, but it is the one.
@@ -405,7 +446,7 @@ class Transport(private val context: Context, private val browser: Session,
                 val target = turn.target
                 if (target == null) {
                     // Something plays, and nothing shows that it is the right song.
-                    if (turn.own && track?.playing == true) return@launch astray()
+                    if (turn.own && track?.playing == true) return@launch lost()
                     val last = track?.id
                     say("That was the last song in your queue.", "Play on") {
                         if (queuePlan === plan && track?.id == last && guide?.isActive != true) { queuePlan = null; command("next") }
@@ -417,11 +458,11 @@ class Transport(private val context: Context, private val browser: Session,
                     // The answer to a press can be lost. Only the page's own refusal shows that it failed, so without one it isn't repeated.
                     if (turn.sent && queue.current != target) {
                         within((turn.sentAt + 6_000 - SystemClock.elapsedRealtime()).coerceAtLeast(0)) { queue.current == target }
-                        if (!settled(plan, turn.page)) return@launch astray()
+                        if (!settled(plan, turn.page)) return@launch lost()
                         if (queue.current != target) return@launch unsure(turn, target)
                     }
                     if (queue.current == target) {
-                        if (!plays(target)) return@launch astray()
+                        if (!plays(target)) return@launch lost()
                         if (turn.page != plan.page) queuePlan = null
                         if (turn.mark != pauses) return@launch
                         if (!turn.own && !turn.ended) { if (track?.playing == false) command("play") }
@@ -432,10 +473,10 @@ class Transport(private val context: Context, private val browser: Session,
                         return@launch
                     }
                     if (turn.mark != pauses) return@launch
-                    if (++turn.tries > 2) return@launch astray()
-                    select(queue.row(target) ?: return@launch astray())
+                    if (++turn.tries > 2) return@launch lost()
+                    select(queue.row(target) ?: return@launch lost())
                     withTimeoutOrNull(6_000) { while (queueRequest != null) delay(80) }
-                    if (!settled(plan, turn.page)) return@launch astray()
+                    if (!settled(plan, turn.page)) return@launch lost()
                 }
             } finally {
                 if (guide === coroutineContext[Job]) { guide = null; aim = null; due = null; followQueue() }
@@ -454,13 +495,18 @@ class Transport(private val context: Context, private val browser: Session,
         guide(turn, true)
     }
 
-    /** Waits for something, but not while an ad holds everything up. */
+    /** Waits for something. The time of an ad counts separately, and a move waits for ads only so long in all. */
     private suspend fun within(limit: Long, ready: () -> Boolean): Boolean {
         var left = limit
         while (!ready()) {
             if (left <= 0) return false
             delay(80)
-            if (track?.ad != true) left -= 80
+            val turn = due
+            if (track?.ad != true || turn == null) left -= 80
+            else {
+                turn.patience -= 80
+                if (turn.patience <= 0) return false
+            }
         }
         return true
     }
@@ -490,6 +536,11 @@ class Transport(private val context: Context, private val browser: Session,
                 })
             }
         }
+    }
+
+    /** The move can't go on. An ad says nothing about the order, so the order stays for the songs after it. */
+    private fun lost() {
+        if (track?.ad == true) say("An ad is holding up your queue. Your order is kept.", "") {} else astray()
     }
 
     private fun astray() {
@@ -626,6 +677,7 @@ class Transport(private val context: Context, private val browser: Session,
         track?.takeIf { !it.pauseOnly }?.let(::keep)
         generation++
         error = ""
+        forgetStall()
         guide?.cancel()
         guide = null
         aim = null
@@ -903,6 +955,7 @@ class Transport(private val context: Context, private val browser: Session,
         if (handed == next.id && next.playing && next.position < next.duration - 5) handed = ""
         if (before != null && (before.id != next.id || before.pauseOnly != next.pauseOnly)) releaseMedia()
         track = next
+        attend(next, before)
         if (next.id.isNotBlank() && !next.failed) stayed = null
         heard(next)
         followQueue()

@@ -485,7 +485,7 @@ class MainActivity : ComponentActivity() {
                     // Both pages now prove the same owner. A delayed first row is a
                     // separate failure from a lost account and gets its own deadline.
                     proofDeadline?.cancel()
-                    // play() owns the initial row deadline and ad handoff.
+                    // play() owns the initial row deadline and says when it has passed.
                     proofDeadline = if (starting) null else scope.launch {
                         delay(3500)
                         problem = "Player status unavailable. Try the website."
@@ -494,7 +494,6 @@ class MainActivity : ComponentActivity() {
                     transport?.observe(expected) {
                         proofDeadline?.cancel()
                         proofDeadline = null
-                        if (transport?.track?.playing == true && problem.startsWith("Waiting for the player.")) problem = ""
                         if (transport?.track?.playing == true && problem == "Playback paused while checking the account.") problem = ""
                     }
                     return@launch
@@ -1268,11 +1267,10 @@ class MainActivity : ComponentActivity() {
                             snapshotFlow { transport?.track }.first { it?.ad == true || it?.id == id && (it.playing || it.failed) }
                         }
                         if (!playing || !wanted()) return@launch
-                        // A slow clock is not consent to leave the app. Keep the guarded
-                        // player mounted and offer the website explicitly if interaction is needed.
-                        opened = if (running?.ad == true || transport?.track?.ad == true)
-                            session.showWebsite("player") else true
-                        if (running == null) problem = "Waiting for the player. You can stop or open the website."
+                        // Neither a slow clock nor an ad is consent to leave the app. The guarded player
+                        // stays open, says what it waits for and offers the website or Stop.
+                        opened = true
+                        if (running == null) transport?.startUnsure()
                         return@launch
                     }
                 }

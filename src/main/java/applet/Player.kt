@@ -36,7 +36,9 @@ import kotlin.math.roundToInt
                               /** Whether the listener chose to stay with that failure. */
                               val stays: Boolean = false,
                               /** Grows whenever the picture was covered from outside. */
-                              val covers: Int = 0)
+                              val covers: Int = 0,
+                              /** What the music waits for. Empty while nothing holds it up. */
+                              val stall: String = "")
 
 /** Everything the player's buttons do. */
 internal interface Deck {
@@ -323,11 +325,30 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
             if (now.notice.isNotBlank()) last = now.notice
             Label(last, Modifier.padding(horizontal = 24.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }, 14, Peach)
         }
+        AnimatedVisibility(now.stall.isNotBlank(), enter = Motion.open, exit = Motion.close) {
+            var last by remember { mutableStateOf(now) }
+            if (now.stall.isNotBlank()) last = now
+            Stalled(last, deck, now.stall.isBlank())
+        }
         if (track != null && track.duration > 0 && !track.failed) Timeline(track, Modifier.padding(horizontal = 24.dp), !track.ad) { deck.seek(it) }
         else Spacer(Modifier.height(44.dp))
         if (track?.ad == true) AdRow(track, deck)
         // A failed song leaves by itself in a moment, so Pause has something to stop.
         else Buttons(track, deck, now.failure != null && !now.stays && deck.mark != null)
+    }
+}
+
+/** Says what the music waits for and leaves the choice to the person. */
+@Composable private fun Stalled(now: Now, deck: Deck, gone: Boolean) {
+    // The row of a paused ad has its own button for the player.
+    val opens = now.track?.ad != true || now.track.playing
+    Column(Modifier.departing(gone).fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)) {
+        Label(now.stall, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, 15, Cream)
+        if (now.sleepAt > 0 || now.sleepAtEnd) Label("Opening the player turns your sleep timer off.", Modifier.padding(top = 2.dp), 13, Haze)
+        FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(4.dp)) {
+            if (opens) TextLink("Open player", Modifier.offset(x = (-8).dp), Peach, action = deck::visit)
+            TextLink("Stop", if (opens) Modifier else Modifier.offset(x = (-8).dp), Peach, action = deck::stop)
+        }
     }
 }
 
@@ -361,7 +382,7 @@ private fun Modifier.pointerSwipe(track: Track?, far: Animatable<Float, Animatio
         }
         // An ad can be paused here. Only the site's own player can go on with it.
         if (track.playing) PlayPause(true, Cream, 24) { deck.send("pause") }
-        else Action("Go on in the player", height = 46.dp, action = deck::visit)
+        else Action("Go on in the player", tone = Tone.GOLD, action = deck::visit)
         if (can || !promo?.countdown.isNullOrBlank()) Box(Modifier.clip(Square).background(if (can) Peach else Cream.copy(.85f)).clickable(enabled = can, role = Role.Button) { deck.send("skipAd") }
             .heightIn(min = 46.dp).padding(horizontal = 20.dp), Alignment.Center) {
             val wait = promo.countdown.filter { it.isDigit() }
