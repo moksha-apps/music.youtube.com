@@ -10,8 +10,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import computer.nirvana.moksha.contracts.*
 import computer.nirvana.moksha.sdk.*
@@ -98,10 +100,19 @@ import kotlinx.coroutines.*
                 } else {
                     val lines = picked.orEmpty().sorted().mapNotNull { view.rows.getOrNull(it)?.text }
                     SheetTitle("Share a line") { Tool(Symbol.Close, "Stop choosing") { picked = null } }
-                    Box(Modifier.padding(Gutter, 8.dp).fillMaxWidth().heightIn(min = 150.dp).clip(Square).background(Night)) {
-                        Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
-                            Label(lines.joinToString("\n").ifEmpty { "Choose a line" }, size = 20, color = Cream, weight = FontWeight.Bold, lines = 6)
-                            Label("${track.title} · ${track.artist}", Modifier.padding(top = 8.dp), 13, Peach, lines = 1)
+                    // The picture as it will be sent: the cover, darkened, with the lines on it.
+                    Box(Modifier.padding(Gutter, 8.dp).fillMaxWidth().heightIn(min = 190.dp).clip(Square).background(Night)) {
+                        if (track.image.isNotEmpty()) {
+                            Cover(track.image, Modifier.matchParentSize(), size = CoverSize.FULL)
+                            Box(Modifier.matchParentSize().background(Color(LYRIC_SHADE)))
+                        }
+                        // Large text stops growing here, so that the lines above stay in reach.
+                        val scale = LocalDensity.current
+                        CompositionLocalProvider(LocalDensity provides Density(scale.density, minOf(scale.fontScale, 1.3f))) {
+                            Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
+                                Label(lines.joinToString("\n").ifEmpty { "Choose a line" }, size = 20, color = Cream, weight = FontWeight.Bold, lines = 6)
+                                Label("${track.title} · ${track.artist}", Modifier.padding(top = 8.dp), 13, Peach, lines = 1)
+                            }
                         }
                     }
                     SheetNote("Up to 5 lines. Tap lines above to change the choice.")

@@ -155,6 +155,8 @@ internal suspend fun Context.keep(picture: Bitmap, sure: () -> Boolean): android
 }
 
 private const val POSTER = 1080
+/** Dark enough that cream words stay readable on a white cover. */
+internal const val LYRIC_SHADE = 0xc4231a1d
 
 private fun paint(context: Context, font: Int, size: Float, color: Int) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
     typeface = ResourcesCompat.getFont(context, font)
@@ -186,15 +188,23 @@ internal fun poster(context: Context, cover: Bitmap?, title: String, detail: Str
     return result
 }
 
-/** Up to five lyric lines set large, with the song named below. */
-internal fun lyricCard(context: Context, lines: List<String>, title: String, artist: String): Bitmap {
+/** Up to five lyric lines set large on the darkened cover, with the song named below. */
+internal fun lyricCard(context: Context, cover: Bitmap?, lines: List<String>, title: String, artist: String): Bitmap {
     val words = block(lines.joinToString("\n"), paint(context, applet.android.R.font.zen_maru_bold, 68f, 0xfff7f1e6.toInt()), POSTER - 192, 14)
     val by = block("$title · $artist", paint(context, applet.android.R.font.zen_maru_regular, 36f, 0xffecc6a0.toInt()), POSTER - 192, 1)
     val height = maxOf(POSTER, words.height + by.height + 280)
     val result = Bitmap.createBitmap(POSTER, height, Bitmap.Config.ARGB_8888)
     Canvas(result).apply {
         drawColor(0xff231a1d.toInt())
-        put(words, 96f, (height - by.height - 96f - words.height) / 2)
+        if (cover != null) {
+            // Text longer than a square makes the picture taller. The cover fills it from the middle.
+            val scale = maxOf(POSTER / cover.width.toFloat(), height / cover.height.toFloat())
+            val wide = cover.width * scale
+            val high = cover.height * scale
+            drawBitmap(cover, null, RectF((POSTER - wide) / 2, (height - high) / 2, (POSTER + wide) / 2, (height + high) / 2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+            drawColor(LYRIC_SHADE.toInt())
+        }
+        put(words, 96f, height - 96f - by.height - 40f - words.height)
         put(by, 96f, height - 96f - by.height)
     }
     return result

@@ -238,6 +238,7 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
     val track = live.track ?: return
     val session = client ?: return
     val scope = rememberCoroutineScope()
+    val artwork = LocalArtwork.current
     if (name == "Up next") return UpNextPage(live.queueView(), desk.line, track.playing)
     val view = panel(session, track.id, name)
     fun open(path: String) = if (path.startsWith("/watch?")) desk.play(path) else desk.open(path)
@@ -245,7 +246,8 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
         "Lyrics" -> LyricsPage(view, track, { openPlayer() }) { lines, save, done ->
             val turn = desk.turn(player = true)
             scope.launch {
-                val picture = withContext(Dispatchers.IO) { lyricCard(this@Panel, lines, track.title, track.artist) }
+                val cover = artwork.picture(track.image)
+                val picture = withContext(Dispatchers.IO) { lyricCard(this@Panel, cover, lines, track.title, track.artist) }
                 // The account can be gone by the time the picture is drawn. Then nothing is written or leaves the app.
                 if (!desk.still(turn)) return@launch done(false)
                 val file = withContext(Dispatchers.IO) { if (save) keep(picture) { desk.still(turn) } else lend(picture) }
