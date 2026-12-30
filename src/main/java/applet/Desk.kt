@@ -566,9 +566,11 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         scope.launch {
             val verified = expected == null || try { session.accountScope("main") == expected } catch (_: ClientFailure) { false }
             if (!verified || app.owner != expected) said.show("Could not check this item. Try again.")
-            else stage.sheet = Local.Share(Shared(entry.title, entry.subtitle, entry.image, link))
+            else stage.sheet = Local.Share(Shared(entry.title, entry.subtitle, entry.image, link, playedTo(entry)))
         }
     }
+    /** How far the player is in this song, or 0 when it has another one. */
+    private fun playedTo(entry: Entry) = transport?.track?.takeIf { entry.watch && !it.pauseOnly && it.id == entry.video }?.position ?: 0
     private fun shareSong() {
         val live = transport ?: return
         val track = live.track ?: return
