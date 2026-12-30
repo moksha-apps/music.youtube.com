@@ -211,10 +211,30 @@ type Press = {
   /** One unbroken piece of the song: whose it is, where it began, and the last look at it. */
   id: string; from: number; at: number; seen: number;
   heard: string;
+  /** The app has let the song out for a short while. From here on whatever is not that song, playing on, ends it. */
+  open?: boolean;
 };
 let press: Press | undefined;
 // The request that ended here before it was heard.
 let lost = '';
+// Which condition turned a control down last, by the name of the control and the state it met. It never names a song or a person.
+let refused = '';
+let tell = () => {};
+function refuse(control: string, state: string) {
+  refused = `${control}: ${state}`;
+  tell();
+  return false;
+}
+// Which piece of sound the player holds: its element, its source, and how often that began anew. The same song can come twice.
+let piece = 0;
+let pieceOf: {media: HTMLMediaElement; source: string} | undefined;
+function pieceNow(media: HTMLMediaElement) {
+  if (pieceOf?.media !== media || pieceOf.source !== media.currentSrc) {
+    pieceOf = {media, source: media.currentSrc};
+    piece++;
+  }
+  return piece;
+}
 const clock = () => globalThis.performance?.now() ?? Date.now();
 
 /** Nothing may play any more, and a request that was under way is over. */
@@ -258,11 +278,11 @@ function watchRest(doc: Document) {
   if (!media.paused) cutoff = window.setTimeout(() => { cutoff = 0; watchRest(doc); }, Math.max(50, (left - .5) * 1000));
 }
 
-type Asked = {press?: string; left?: number; wanted?: string; action?: string};
+type Asked = {press?: string; left?: number; wanted?: string; action?: string; piece?: number; document?: string};
 /** Takes over a request. False when it is already too late for it. */
 function begin(doc: Document, media: HTMLMediaElement, args: Asked, leaves: boolean) {
   press = undefined;
-  lost = '';
+  lost = refused = '';
   if (args.press === undefined) return true;
   if (!args.press || !Number.isFinite(args.left) || args.left! <= 0 || args.left! > 90_000) return false;
   const mine: Press = press = {token: args.press, wanted: args.wanted ?? '', until: clock() + args.left!, leaves, back: args.action === 'previous',
@@ -283,14 +303,21 @@ function measure(doc: Document, media: HTMLMediaElement) {
   turn.at = at;
   turn.seen = now;
   // The site plays its next song in the same element, so its clock falls back.
-  if (step < -0.5) turn.turned = true;
+  if (step < -0.5) { turn.turned = true; piece++; }
   const id = now < turn.until ? activeItem(doc) : null;
-  if (!id || !principal() || doc.querySelector('.ad-showing') || media.paused || media.ended || media.seeking || media.readyState < 3 ||
-      !turn.turned || turn.wanted && turn.wanted !== id) {
+  const off = now >= turn.until ? 'time' : !principal() ? 'account' : inAd(doc) ? 'ad' : !id || turn.wanted && turn.wanted !== id ? 'other song' :
+    media.paused || media.ended ? 'paused' : media.seeking || media.readyState < 3 ? 'loading' : !turn.turned ? 'song before' : '';
+  const jump = turn.id !== id || step < 0 || Math.abs(step - time) > 0.5 * Math.max(1, media.playbackRate);
+  if (turn.open) {
+    const end = off || (stillThere(doc) ? 'site asks' : jump ? 'jump' : '');
+    if (end) { refused = `run: ${end}`; hold(); pause(doc); }
+    return;
+  }
+  if (off || !id) {
     turn.id = turn.heard = '';
     return;
   }
-  if (turn.id !== id || step < 0 || Math.abs(step - time) > 0.5 * Math.max(1, media.playbackRate)) {
+  if (jump) {
     turn.id = id;
     turn.from = at;
     turn.heard = '';
@@ -2092,10 +2119,11 @@ startAgent(definePageModule({
     },
     pause: (_, doc) => { hold(); return pause(doc); },
     startItem: async (args, doc) => {
-      if (!sameProof(args) || args.document !== documentKey || !args.id || args.id !== activeItem(doc) ||
-          doc.hidden || doc.querySelector('.ad-showing')) return false;
+      const off = !sameProof(args) ? 'account' : args.document !== documentKey ? 'page' : !args.id || args.id !== activeItem(doc) ? 'other song' :
+        doc.hidden ? 'hidden' : inAd(doc) ? 'ad' : '';
+      if (off) return refuse('startItem', off);
       const item = doc.querySelector<HTMLMediaElement>('video,audio');
-      if (!item || item.error || !begin(doc, item, args, false)) return false;
+      if (!item || item.error || !begin(doc, item, args, false)) return refuse('startItem', item ? 'player' : 'no player');
       // Where the listener was. Before the first sound, so that nothing is heard from another place.
       if (args.seconds > 0 && Number.isFinite(item.duration) && args.seconds < item.duration) item.currentTime = args.seconds;
       return playMedia(doc, item, args.id);
@@ -2129,11 +2157,26 @@ startAgent(definePageModule({
           if (!media.paused) { blocked = false; return true; }
           return playMedia(doc, media, id);
         }
-        // The last look before the sound comes on. After it the request is over, and the song simply plays.
+        // The last look before the sound comes on. After it the request is over, and the song simply plays. With a time that is [left],
+        // the page ends the song itself when that has passed, whatever becomes of the app.
         case 'confirm': {
           measure(doc, media);
-          if (!press || !args.press || press.token !== args.press || press.heard !== id || blocked || doc.hidden || media.paused) return false;
-          press = undefined;
+          const off = !press || !args.press || press.token !== args.press ? 'press' : press.heard !== id ? 'not heard' : blocked || media.paused ? 'paused' :
+            doc.hidden ? 'hidden' : args.document !== undefined && args.document !== documentKey ? 'page' :
+            args.piece !== undefined && args.piece !== pieceNow(media) ? 'other piece' : stillThere(doc) ? 'site asks' : '';
+          if (off) return refuse('confirm', off);
+          if (args.left === undefined) { press = undefined; return true; }
+          const mine = press!;
+          if (mine.open || !(args.left > 0)) return refuse('confirm', 'time');
+          mine.open = true;
+          mine.until = Math.min(mine.until, clock() + args.left);
+          window.setTimeout(() => {
+            if (press !== mine) return;
+            refused = 'run: time';
+            hold();
+            pause(doc);
+            tell();
+          }, mine.until - clock());
           return true;
         }
         case 'checkItem': {
@@ -2329,7 +2372,7 @@ startAgent(definePageModule({
       }
       if (ad) {
         const promo = ad.contains(media) ? advertisement(ad).info : undefined;
-        const info = {id, ad: true, playing: !media.paused && !media.ended, promo, proof, ...(lost && {lost})};
+        const info = {id, ad: true, playing: !media.paused && !media.ended, promo, proof, ...(lost && {lost}), ...(refused && {refused})};
         const next = JSON.stringify(info);
         if (next !== lastState) {
           page.feed('playback').publish([{key:'current', value:info}], {complete:true});
@@ -2358,7 +2401,7 @@ startAgent(definePageModule({
       }
       lastCover = image;
       const asked = stillThere(doc);
-      const info = { proof, ...(restAt === id && {rests: true}), ...(press?.heard === id && {heard: press.token}), ...(lost && {lost}), controls, mode, ...(asked && {still: tokenFor(asked)}),
+      const info = { proof, ...(restAt === id && {rests: true}), ...(press?.heard === id && media && {heard: press.token, piece: pieceNow(media)}), ...(refused && {refused}), ...(lost && {lost}), controls, mode, ...(asked && {still: tokenFor(asked)}),
         videoMenu: videoMenu(doc, media)?.token, songMenu: songMenu(doc)?.token,
         rating: playerRating(doc, id),
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
@@ -2379,6 +2422,7 @@ startAgent(definePageModule({
     doc.addEventListener('error', event => {
       if (event.target === doc.querySelector('video,audio')) state();
     }, true);
+    tell = state;
     let lastTick = -1;
     doc.addEventListener('timeupdate', event => {
       if (restAt) watchRest(doc);
@@ -2394,6 +2438,7 @@ startAgent(definePageModule({
     // The player lets go of the song from before. Previous can also send that song back to its start.
     for (const event of ['emptied','loadedmetadata','seeked']) doc.addEventListener(event, e => {
       const media = e?.target as HTMLMediaElement | undefined;
+      if (event === 'emptied') piece++;
       if (press && media && media === doc.querySelector('video,audio') && (event !== 'seeked' || press.back && media.currentTime < 1)) press.turned = true;
       // The player has let go of the song to stop after, so whatever loads now comes after it.
       if (restAt && event === 'emptied' && closing && !blocked && !inAd(doc)) restNow(doc);
