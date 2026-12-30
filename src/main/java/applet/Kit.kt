@@ -514,7 +514,8 @@ fun Loading(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
     LaunchedEffect(Unit) { delay(120); shown.animateTo(1f, tween(200)) }
     val pulse = rememberInfiniteTransition(label = "loading")
         .animateFloat(1f, .5f, infiniteRepeatable(tween(850, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "loading")
-    Column(quiet.graphicsLayer { alpha = shown.value * pulse.value }, content = content)
+    // The bars don't overlap, so each one takes the alpha itself. The usual way draws the whole page twice in every frame of the wait.
+    Column(quiet.graphicsLayer { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = shown.value * pulse.value }, content = content)
 }
 
 /** A dimmed bar as tall as one line of text of [size], so content replaces it without moving anything. */
