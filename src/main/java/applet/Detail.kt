@@ -180,6 +180,11 @@ internal fun kindOf(path: String, header: Entry? = null): String {
             ?: tracks.firstOrNull()?.playable
         val shuffle = proven.actions.firstOrNull { it.title.contains("shuffle", true) }?.path
         val mix = proven.actions.firstOrNull { it.title.contains("mix", true) || it.title.contains("radio", true) }?.path
+        // An empty playlist keeps its two buttons in place, but there is nothing for them to start.
+        if (play == null && tracks.isEmpty() && kind.endsWith("playlist", true)) Row(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 4.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
+            Action("Play", Modifier.weight(1f), Tone.MAIN, false, Symbol.Play) { }
+            Action("Shuffle", Modifier.weight(1f), enabled = false, icon = Symbol.Shuffle) { }
+        }
         if (play != null) Row(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 4.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
             Action("Play", Modifier.weight(1f), Tone.MAIN, icon = Symbol.Play) { host.play(play, tracks.firstOrNull() ?: proven) }
             if (shuffle != null) Action("Shuffle", Modifier.weight(1f), icon = Symbol.Shuffle) { host.play(shuffle, proven) }
