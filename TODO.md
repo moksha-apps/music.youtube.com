@@ -1,130 +1,344 @@
-# YouTube Music tasks
+# YouTube Music delivery checklist
 
-The sections follow the [product specification](SPEC.md). Each section describes the current implementation. Checked items record evidence from the source, host checks, sample renders or device runs. Use synthetic accounts and content for changes. Dismiss sharing previews without sending.
+The [product guide](SPEC.md) describes what a press does today. The tables below compare the design with the implementation at `98cb425`. [Device evidence](docs/verification.md) ends at an earlier build.
 
-## Evidence
+**This version is silent on purpose.** [Trial.kt](src/main/java/applet/Trial.kt) sets `AUDIBLE` to false and `ALONE` to true. One deliberate press can start one muted run. The 1.5 second limit starts just before the confirmation request. The original page stays muted too. Guest listening hands off to that page. Android Home, switching apps and calls pause playback in silence. Returning never authorizes a restart.
 
-- [x] ✅ TypeScript, 37 [adapter checks](tests/page.test.mjs) and four [JVM suites](tests/host.sh) passed. The signed default Dev APK matched the Reader resource at `res/raw/moksha_reader.js`, browser policy and two font notices. Run `node --test tests/page.test.mjs` and, after the Dev build, `sh tests/host.sh`.
-- [x] ✅ At `0faced5`, Android Layoutlib rendered the welcome, guest and Search screens with sample data in Moksha theme. The welcome banner clips to its bounds. All nine labels across the two browse grids exceeded 4.5:1 contrast in those renders.
-- [x] ✅ Earlier Samsung checks opened guest website results with the query intact, switched WebView to GeckoView and back in signed-out Moksha Settings, and retained Classic dark after relaunch.
-- [x] ✅ The signed default Dev APK at `0faced5`, version code 0, installed in place on a Samsung SM-M307F. One cold `am start -W` reached the protected activity in the foreground with TotalTime 2361 ms. Android classified 17 of 38 frames as janky in the first 10 seconds. This was a debuggable build on a variable network. Android stopped the UI reader. This run establishes neither signed-in screen behavior nor playback.
-- [x] ✅ At `975cdac`, the standard Search render on the host matched the previous image byte for byte. At 200% text size the New releases label wrapped and its tile grew to fit. The lowest contrast among the five visible labels was 8.63:1.
-- [x] ✅ The Samsung SM-M307F accepted the Dev update at `975cdac` in place with the same signer and version code 0. The first cold launch after the update took 2354 ms to first display. Android classified 26 of 37 frames as janky in the first 10 seconds. This debuggable run on a variable network confirmed only that the protected activity reached the foreground. It did not verify playback.
+## Due in priority order
 
-See [earlier device results](docs/verification.md) for the specific revisions tested. A moving timer or selected queue entry cannot establish audible output.
+### 1. Keep sound off until the stop conditions hold
 
-## 1. Listeners and channels
+- [x] ✅ [Transport.kt](src/main/java/applet/Transport.kt) and [page.ts](page.ts) limit a run to its verified occurrence. [Desk.kt](src/main/java/applet/Desk.kt) shows Loading after a press until the page gives a song ID. It borrows the pressed title and cover only for the same owner and ID. [MainActivity.kt](src/main/java/applet/MainActivity.kt) preserves the saved position and path when closing. If the site opened a different song and it was never saved before its run ended, the bar returns to the earlier saved song under its own name. Without a named record the bar can disappear.
+- [ ] Verify both redirects on a phone. Press one song and let the page return another without a title. Expect Loading and no Play without an ID. For a named replacement choose Play this one. Close before and after saving it. Check the fallback above, then reopen a saved replacement at its own position. A failed start must preserve the earlier place. Repeat after process death and with an older unnamed record in [Kept.kt](src/main/java/applet/Kept.kt).
+- [ ] Repeat the silent run on the final code. Confirm both initial mutes before navigation or video display. A refused mute must keep the affected page shut. Confirm one start, visible Stop before release, muted progress on one source, timely pause or closure and a settled bar. Try a fresh row after completion. No stuck Loading, stray Next, unexplained refusal, automatic successor or media focus. Check a queue addition and the Play it offer after Skip now. Neither may start a song without a deliberate press.
+- [ ] Interrupt preparation, the pending reply and the run itself with Home, app switch, lock, a call, lost window focus, rotation, proof loss, an ad, an idle question, a seek and a replacement document, media element or source. Each must invalidate stale work. Check refusal, delay, cancellation, late success and concurrent close. A missed answer must block new starts until mute or closure is confirmed. Test the player both visible and hidden.
+- [ ] ⚠️ A separate dialog can cover Stop while silence is uncertain. In [Shell.kt](src/main/java/applet/Shell.kt) and [Trial.kt](src/main/java/applet/Trial.kt), keep Stop reachable in the foremost window without account proof, or establish quiet before opening it. Verify the row takes only its own touches and disappears on confirmed closure. Check Pause through a stale player update.
+- [ ] Before any audible trial, repeat the failure cases with the proposed sound change under simulation. The earlier alternate build lacked a clean result. Review the exact change, keep the one-song restrictions independent, and settle what the SDK can confirm about browser mute, late replies and actual output. Require fresh matching owners, current documents, one control and uninterrupted progress on the intended source. Arm a cutoff before the song ends and invalidate it on a change. Measure loss of permission to actual silence separately from the 250 ms command budget and 1.5 second run limit. Require an attended silent pass first. No timer, browser reply or system player count alone proves silence.
 
-The welcome banner clips its artwork to its own bounds. Settings sits above the scrollable profile and appearance choices. When signed out, the fixed footer offers sign-in and guest access. The applet stores separate browser profiles. Removing a profile erases its local sign-in and site data. Google sign-in, channel selection and onboarding run on the website.
+### 2. Protect accounts and restore the right page
 
-- [x] ✅ Adapter checks require explicit sign-out and an unambiguous account menu. Host checks cover invalid and duplicate profiles, pending removal, selection after filtering and invalid library choices.
-- [ ] Check both footer buttons, banner edges and scrolling to Classic dark at large text sizes. Open a guest destination and return to profiles.
-- [ ] Verify first sign-in, skipping artist picks, choosing among multiple libraries and signing in again after expiry. The applet has no separate channel picker. Check pending sign-in and a channel change on the site.
-- [ ] Add two profiles and switch accounts and channels. Confirm cancellation preserves playback, confirmation stops playback before saving browser data, and each library and its recommendations stay separate after restart.
-- [ ] Check that Move up survives relaunch without changing the active profile or interrupting playback. Verify Reconnect, synthetic profile removal and failed storage writes. A failed save must not trigger deletion on restart.
+- [ ] Exercise [Accounts.kt](src/main/java/applet/Accounts.kt), [Preferences.kt](src/main/java/applet/Preferences.kt) and MainActivity with no choice, one unselected slot, pending sign-in, failed Continue, cancellation, expiry, two verified slots and a channel change. Expect no inferred selection. Check reorder after restart, active-only removal, interruption after exclusion, unreadable records, slow and failed saves, recreation and rollback. Never revive a removed slot or erase another slot. Measure time to first usable page separately from storage time.
+- [ ] Inspect every frame on proof loss, including outgoing pictures, menus, sheets, typed text, messages, shares and delayed keyboard or voice results. Private content must disappear immediately. Only the same verified owner can recover the earlier rows and place. Test browser return, failed popup dismissal and replaced questions. No delayed tap, Back, save or menu command may affect a new target.
+- [ ] Check [Model.kt](src/main/java/applet/Model.kt) and [CatalogMemory.kt](src/main/java/applet/CatalogMemory.kt) on singles, long albums and mismatched redirects. Require the correct list and tracks within the original 12 second budget or an explicit fallback. Back must restore the same New releases tiles and offset. Check Podcasts with and without saved shows, both episode shortcuts and empty Library categories. Changing a loading view must preserve other saved choices.
+- [ ] Repeat multiword searches with a real keyboard, spaces, literal plus signs, punctuation and different scripts. Check suggestions, corrections, Library scope, All and Back. The public answer must never fill Library results. Try a slow or missing scope, empty results, changing filters, lists beyond 50 rows and a site that recycles visible rows. Retry a mixed part with Load the rest. Require the same part exactly once or a clear recovery path. Check refresh when the result shrinks, empties or changes order.
 
-## 2. Home and listening history
+### 3. Finish interaction and device checks
 
-Home groups the first consecutive rows into a shelf when enough covers exist. It reads site filters and supplied play links. Holding a supported row or tapping its menu reveals links and options. Opening the catalog website stops playback. History supports filtering and sorting on the loaded page.
+- [ ] Repeat the [phone journeys](docs/verification.md) on the same build and device conditions. Measure first display, first live rows, first scroll both ways, tab changes, Songs selection and long scroll separately. Compare late frames with the earlier counts. The loading bar change has no measured improvement yet.
+- [ ] Test feed swipes, covers, tabs and buttons with one to three retained pages, before, during and after sheets, questions, messages, the player and Stop. Check a cancelled drag, an interrupted cover swipe, edge Back across windows, keyboard dismissal, reduced motion, both appearances, screen reader labels, large text and narrow layouts. Check full screen on a flat phone, both axes and rotation lock.
+- [ ] Compare shelf order, repeated links, credits, history, release types, chart choices, show progress, chapters, artist sections and profile links against the current page. Check guest paths, explicit empty answers, regional notices, offline retries and changed layouts. Verify the dimmed Lyrics tab, five-line preview, private image expiry and gallery failure. Dismiss external share previews without sending.
+- [ ] Check [UpNext.kt](src/main/java/applet/UpNext.kt) with duplicates across pages, a move interrupted by an ad, changed order, failed additions, Undo, selection and stale Clear. Preserve the right occurrence or decline the edit. Check unavailable songs and Skip now. With longer playback enabled, check Stay, a cancelled countdown and a paused successor after blank media. Verify ad labels and Skip against the actual control.
+- [ ] Once longer playback is supported, verify time-based sleep across track changes separately from End of this song with late duration, seek and speed changes. Confirm cancellation on exit or site entry. Check stale notification actions, headset buttons, replacement sessions, audio and video transitions and automatic progression separately. None qualifies as working from an earlier timer observation.
 
-- [x] ✅ Adapter checks cover replaced shelves, repeated rows, stale menus and mood buttons. Rating reads require a matching watch link and one consistent pair of Like and Dislike controls. Before sharing, the applet verifies that the catalog and player belong to the same account and checks the live track. The shared link keeps only the watch ID.
-- [ ] Compare shelf order and repeats with the site. Check Listen again, Quick picks, Play all, personal, discovery, new-release and replay mixes, albums and videos. Find a mix in Search. Start a track, a mix and shuffle where offered.
-- [ ] Pull to refresh, cancel a short pull and go Back during reload. Change mood or select podcasts. Check repeated taps, replaced buttons and return to the original shelf.
-- [ ] Verify artist, album and credit links, rating display and the selected row's website menu. Check hidden and stale controls and the playback warning. Preview song, episode, channel, mix and playlist links.
-- [ ] On the website check Like, Dislike, Start mix, Play next versus append, saving to a playlist or library, eligible downloads and pinning to Listen again. Check feedback, Undo and effects on YouTube. Native edits need independent confirmation and recovery after an interrupted change.
-- [ ] Find a prior play. Verify individual removal, pause and clear on the website. Keep watch history separate from search history.
+### 4. Website handoffs and external blockers
 
-## 3. Discovery and episodes
+- [ ] Keep account writes on the website by design. [Gate.kt](src/main/java/applet/Gate.kt) enables none. Observe and review exact markup **one action at a time** before considering a native change. Require a unique target, direction, confirmation and visible outcome for that account, including repeated songs, duplicates and lost replies. Never retry an uncertain write. See the [evidence checklist](docs/site.md#account-changes).
+- [ ] Site and account state determine onboarding, channel choice, eligible plans, imports, collaboration, comments, captions and which controls exist. Verify each destination with an eligible session. Keep authentication, billing and consent on the service. A visible label cannot establish permission.
+- [ ] Platform work needs a supported Cast session, offline rights and media storage, a microphone path for hum recognition, reliable interruption signals or an update entry point before the corresponding blocked screens can work. Android output settings, dictation and manual updates remain available separately.
 
-Guests open Charts, New releases, Moods and Podcasts on the website. The signed-in catalog can open these destinations in the applet. Country selection goes to the website. Explore, New releases, Moods and Podcasts offer Find on page and a choice of site order, A to Z or Z to A. Sorting stays within each section. Home and chart ranks keep their original order.
+## Waiting for the developer
 
-On pages with episode rows, filter by Unplayed, In progress or Played when those states appear. Newest first uses supplied calendar dates and leaves undated episodes at the end. Filters cover the loaded page and exclude playlist suggestions. A missing progress label stays unknown unless the site explicitly offers Resume. The applet passes the supplied resume link to the player without calculating a position from rounded time left.
+- [ ] Choose the starting version. No version follows from the manifest revision or an installed build.
+- [ ] Decide what may remain visible during a sign-in re-check. Private content disappears immediately under the current rules. No grace period applies.
+- [ ] Deferred choices include remembering guest access across launches and keeping a queue across account switches. Both currently start fresh.
 
-- [x] ✅ Adapter checks tie progress to the episode and chapter timestamps to the current track and time. They reject contradictory labels, conflicting dates and ambiguous or unrelated resume links. JVM checks cover episode filters, equal dates, repeated entries and missing data.
-- [ ] Check sorting and filtering in Explore, new albums, singles and videos, moods and genres. Confirm that shelf actions stay with the section and that Back closes the order choices. Verify chart ranks and country changes. Compare popular shows, episodes and topic shelves with the site.
-- [ ] Check show cadence, notifications, newest and unplayed episodes. Identify missing fields and actions in the show view.
-- [ ] Check show pages for episode links, progress labels, absolute dates and resume links. Verify filters across pages, the episode description, played status, time left and Save for later. Confirm the player actually resumes at the supplied position. Jump to a chapter in Details. Reject another episode's timestamps and jumps outside the duration.
+## Design coverage
 
-## 4. Finding music
+The 154 screens include 5 done, 22 missing only Cast, 77 otherwise partial, 30 website handoffs and 20 blocked. The 61 flows include 7 done, 25 partial, 21 handoffs and 8 blocked. Screen 5.35 is partial because the one-song limit suppresses the idle question. Flow 4.4 is partial because clearing Recent leaves website history intact.
 
-Signed-in Search keeps up to 12 phrases in this session. Forget and Clear affect this list only. Browse tiles and recent phrases have button roles. Forget is a separate button. As the listener types, Search suggests up to five titles and linked credits on the current verified page. It ranks exact and prefix matches first and excludes phrases already visible in the recent list. The applet sends the query only on submission. The microphone requests Android speech recognition. Library and Uploads scopes require matching website links.
+Done means implemented for the stated input. Phone verification is tracked above. Cast means the screen otherwise matches the design. Partial names the remaining difference. Site means the person finishes there. Blocked means a required capability or reliable signal is missing even if a fallback exists. Screen numbers restart in each section. Flow numbers follow the design. The player limits apply throughout, including screens marked Cast.
 
-- [x] ✅ Adapter checks reject conflicting scope links and distinguish an explicit empty result from a failure. JVM checks cover accent and case matching, reordered words, duplicate phrases, replacement pages and the five-result limit.
-- [ ] Check recent queries and shortcuts before keyboard focus. Try a live suggestion with the keyboard open and confirm it disappears on account change. Verify TalkBack button names and focus order for guest tiles, rerunning a query and Forget. Check Clear and website history separately.
-- [ ] Confirm the applet rechecks the account before showing a voice query for review. Test cancellation and unavailable speech recognition. Assess service suggestions beyond loaded titles and whether hum search is available.
-- [ ] Compare catalog, Library and Uploads results. Verify filters for songs, videos, artists, albums, community and featured playlists, profiles, podcasts and episodes.
-- [ ] Repeat queries with delayed results, empty results and final pages. Check Back restores the shelf and stale pages cannot replace newer results.
+### 1 Start and accounts
 
-## 5. Now playing
+[Welcome.kt](src/main/java/applet/Welcome.kt) · [Accounts.kt](src/main/java/applet/Accounts.kt) · [Preferences.kt](src/main/java/applet/Preferences.kt) · [MainActivity.kt](src/main/java/applet/MainActivity.kt)
 
-The mini-player and expanded player use a separate website player. Controls require matching catalog and player accounts. The applet keeps Pause reachable during recovery. Moving video, quality, captions, rating changes and item menus use the website player.
+| Screen | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 01 Welcome | Site | Sign in opens the site. Guest access and Moksha Settings are here. |
+| 02 Google sign-in page | Blocked | Google owns the form, consent and challenges. |
+| 03 Choose a channel | Blocked | The site decides which channels exist and shows the chooser. |
+| 04 Pick artists you like | Blocked | Only eligible first visits get the site's artist picker. |
+| 05 Signed-out home | Partial | Public shelves vary. No guaranteed weekly list. |
+| 06 Session ended | Partial | Reconnect is available. No offline collection. |
+| 07 Account switcher | Partial | Numbered local slots replace personal details. |
+| 08 Switch while playing | Partial | The question names the destination. Switching discards the queue. |
+| 09 Manage accounts | Partial | Drag or move slots. No account pictures or design switches. |
+| 10 Account options | Partial | Continue, switch or visit Google. Removal needs current proof. |
+| 11 Remove account | Partial | Only the active verified slot can be removed. |
 
-- [x] ✅ Host checks cover buffering, late play replies after Pause, media errors, ad restrictions, current menu targets, episode speed, seek limits and Android media button choices.
-- [ ] Verify audible music, radio, mixes, video and episodes while browsing and after automatic advances. Expand and collapse without restarting. Swipe down to collapse and across artwork with previous or next available.
-- [ ] Check seek, previous, play, pause, next, shuffle, repeat including one song, volume and mute. Switch between audio and video. Check full screen, quality and captions on the website.
-- [ ] Check episode speed and 15-second jumps in place of song skips. Verify timer expiry, continued timing during catalog navigation and cancellation on Stop or a website visit.
-- [ ] Verify ad position, sponsor and countdown. Allow Skip only for one live eligible button. Reject stale taps after the ad changes. Hide track controls and private song details during ads.
-- [ ] Compare playback details with speed, duration, buffering and video dimensions. Do not infer bitrate. Check service support for reporting and output device selection. Neither has a dedicated applet control.
+| Flow | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 1.1 Sign in for the first time | Site | Google handles consent, channel choice and optional artist picks. |
+| 1.2 Listen without an account | Site | Browse public pages here. Listening goes to the website. |
+| 1.3 Sign in again after the session ends | Partial | Reconnect and recheck. There is no offline list while waiting. |
+| 1.4 Switch account or channel | Partial | Confirm a numbered account. Switching drops the queue. Channels use the site. |
+| 1.5 Manage or reorder accounts | Partial | Reorder by drag or move buttons. Names and management switches differ. |
+| 1.6 Remove an account from this phone | Partial | Confirm only for the current verified slot. |
 
-### Up next
+### 2 Home, actions and history
 
-The applet pages through 25 loaded entries at a time. Plan order lets the listener move or remove playable entries on one page, clear the plan and undo the last edit. Each play requires a tap. The service retains its queue and autoplay. The applet reads the source, tuning and autoplay when present. Save queue opens a site dialog for review.
+[Home.kt](src/main/java/applet/Home.kt) · [Rows.kt](src/main/java/applet/Rows.kt) · [Menus.kt](src/main/java/applet/Menus.kt) · [Share.kt](src/main/java/applet/Share.kt) · [Library.kt](src/main/java/applet/Library.kt)
 
-- [x] ✅ JVM checks cover moves, removal, clearing and one-step Undo. Synthetic checks distinguish repeated songs, reject reordered queues and stale buttons, confirm selection by occurrence and leave the save dialog unsubmitted.
-- [ ] Check duplicates across pages, unavailable entries, search, Clear and Current item. Compare the selected occurrence with the visible website queue after shuffle, repeat and automatic advance.
-- [ ] Reopen a plan, undo an edit and use Play first or Play next. Check a changed queue invalidates the plan. Confirm a timeout never repeats a play request.
-- [ ] Check the source, selected tuning and autoplay. Verify popularity, discovery, depth, energy and decade options on the website. Check Save queue opens the right dialog and refuses stale or missing controls. Verify reorder, removal and clearing on the website. Native service edits still need precise targets and confirmation.
+| Screen | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 01 Home | Partial | Quick picks can offer More without a Play all target. |
+| 02 Further down Home | Cast | Scroll through the shelves the site supplies. |
+| 03 A mood chosen | Cast | Select a chip and wait for matching rows. |
+| 04 Listen again | Partial | No reliable pin badge. |
+| 05 Mixed for you | Cast | Open the supplied mix links. |
+| 06 A mix | Partial | Search and play controls exist. Save opens the site. No download. |
+| 07 Song menu | Partial | Hold or open options. Site choices vary. No download. |
+| 08 Playing next | Partial | A local addition waits if the player is idle. |
+| 09 Added to queue | Partial | Append goes after local additions, ahead of the site's list. |
+| 10 Liked | Site | Rate on the song page. |
+| 11 Disliked | Site | Change the rating on the site. |
+| 12 Pinned to Listen again | Site | Pin or unpin on the site. |
+| 13 Song credits | Cast | Roles precede names. Only unique artist matches link out. |
+| 14 Share | Partial | Copy, send or display a QR code. The subtitle omits the song prefix. |
+| 15 Save to playlist | Site | Choose the destination on the site. |
+| 16 Saved | Site | Check membership there before leaving. |
+| 17 Already in the playlist | Site | The site handles duplicates. |
+| 18 History | Cast | Group plays by the supplied dates. |
+| 19 Search history | Cast | Filter loaded history and retain the originating tab. |
+| 20 Song in history | Partial | Removal opens the original page. |
+| 21 Removed | Site | Check the entry and any Undo on the site. |
+| 22 History options | Partial | Pause and Clear lead to service settings. |
+| 23 Pause history | Site | Confirm the scope on the site. |
+| 24 Clear history | Site | Confirm deletion on the site. |
+| 25 No history | ✅ Done | An empty history offers discovery. |
+| 26 Loading | Cast | Loading bars stand in for rows. |
+| 27 Offline | Partial | Retry is available. No offline collection. |
+| 28 Couldn't load | Partial | Retry or open the page. No downloads fallback. |
+| 29 Not in this country | Partial | The notice depends on regional wording. No local playback. |
 
-### Lyrics, Comments, Details and Related
+| Flow | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 2.1 Play something from Home | Partial | Press a verified item for one short muted run. |
+| 2.2 Browse by mood | Partial | Choose a mood. Returning to filtered Home starts over. |
+| 2.3 Listen to a mix | Partial | Open and search the mix. Save on the site. No downloads or sustained play. |
+| 2.4 Line up a song | Partial | Play next and append affect the temporary group before the site queue. |
+| 2.5 Like or dislike a song | Site | Choose the direction and check the result there. |
+| 2.6 Pin to Listen again | Site | Check the pin on the site. |
+| 2.7 Save a song to a playlist | Site | Choose a playlist and resolve duplicates there. |
+| 2.8 Share | ✅ Done | Copy, send or show the link, with position for the current song. |
+| 2.9 Find something you played before | ✅ Done | Browse dates and narrow the loaded history. |
+| 2.10 Remove one song from history | Site | Remove the exact entry on the original page. |
+| 2.11 Pause or clear history | Site | Choose watch history and confirm the scope there. |
 
-The applet reads identifiable player panels and offers the website when content is missing. Comments are read-only in the applet. Lyrics follow a line only when the site marks it active.
+### 3 Explore and podcasts
 
-- [x] ✅ Adapter checks cover stale panels, ambiguous comment tabs and the active lyric line.
-- [ ] Check fixed playback controls in each panel and Up next. Verify missing tabs, static lyrics, manual scrolling, Follow and line sharing. Play a Related item and return to its queue.
-- [ ] Check comments load for the right item. Verify sorting, liking, writing and replies on the website with synthetic content.
+[Explore.kt](src/main/java/applet/Explore.kt) · [Episodes.kt](src/main/java/applet/Episodes.kt) · [EpisodePage.kt](src/main/java/applet/EpisodePage.kt)
 
-## 6. Artists and releases
+| Screen | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 01 Explore | Cast | Open the four discovery destinations and supplied shelves. |
+| 02 New releases | Cast | Release types depend on the site's labels. |
+| 03 Charts | Partial | Ranked rows lack change arrows. |
+| 04 Choose a country | Partial | Choose here, finish on the site. |
+| 05 Moods and genres | Cast | Open the live category buttons. |
+| 06 One mood | Cast | Browse the resulting shelves. |
+| 07 Podcasts | Partial | Topic chips follow shelves. The site controls their order. |
+| 08 Show | Partial | Episode filters are local. No notification bell. |
+| 09 Episode | Partial | Read details. Saving opens the site. |
+| 10 Episode menu | Partial | Queue and site actions depend on the episode. No download. |
+| 11 Episode saved | Site | Verify Save for later there. |
+| 12 Show menu | Partial | No automatic downloads or reliable whole-show queue. |
 
-Detail pages use supplied descriptions, linked credits, numbered rows and play, shuffle or mix links. Subscription, recommendation and profile changes remain on the website.
+| Flow | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 3.1 See what's new | ✅ Done | Browse releases by the types the page identifies. |
+| 3.2 Check the charts for a country | Site | Inspect countries here. Complete the change on the chart page. |
+| 3.3 Explore a mood or genre | ✅ Done | Choose a mood, open its shelves and return to the directory. |
+| 3.4 Find and play a podcast episode | Partial | Open a show and episode. Only a short muted run is possible. |
+| 3.5 Save an episode for later | Site | Check Episodes for later on the site. |
+| 3.6 Act on an episode or show | Partial | Queue locally. Mark and save there. No automatic downloads. |
 
-- [ ] Compare artist reach, songs, releases, performances, videos, playlists, similar acts and biography with the website. Check missing actions and distinguish a mix from playing the first song.
-- [ ] Verify subscription and exclusion controls, feedback and effects on YouTube. Check album saving, track numbers, plays, explicit labels, durations, alternate versions and related releases.
-- [ ] Check public playlists and top artists on profiles. Verify profile editing and privacy routes on the website.
+### 4 Search
 
-## 7. Library and offline listening
+[SearchPage.kt](src/main/java/applet/SearchPage.kt) · [CatalogMemory.kt](src/main/java/applet/CatalogMemory.kt) · [Model.kt](src/main/java/applet/Model.kt)
 
-The applet stores collection, sort order and list or grid choice per profile and account scope. Text filters apply to one loaded page. The Sort button lists site order, A to Z and Z to A. Playlist search and sort exclude suggestions. The applet can open New playlist and Edit playlist dialogs. The website handles submission and membership changes.
+| Screen | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 01 Search | Cast | Recent phrases and browse shortcuts precede typing. |
+| 02 Typing | Partial | Local suggestions replace live completion. |
+| 03 Voice and hum | Blocked | Android dictation only. No microphone or hum recognizer here. |
+| 04 Results | Partial | Best-match actions depend on the page. |
+| 05 One type of result | Cast | Use its type chips and return to All. |
+| 06 Search your library | Partial | Suggestions cover seen rows. Submitted searches need the site's Library scope. |
+| 07 Clear recent | Partial | Confirmation clears local phrases only. |
+| 08 Searching | ✅ Done | Placeholder rows and chips show the pending search. |
+| 09 No results | ✅ Done | An empty answer offers another search. |
+| 10 Microphone is off | Partial | Type instead replaces the microphone permission shortcut. |
 
-- [x] ✅ Adapter checks require explicit empty notices, separate playlist and track menus and reject edit launchers for automatic lists. JVM checks preserve headers, suggestions, section boundaries and repeated titles in both sort directions.
-- [ ] Check playlists, songs, albums, artists, podcasts and profiles after relaunch and Reset library view. Verify filters across collection and page changes, channel isolation and preference removal when forgetting a profile.
-- [ ] Keep Liked music, Episodes for later and New episodes distinct. Verify names and order remain protected. Test empty playlists with suggestions, title sorting, search, sharing and stale or missing menus.
-- [ ] Use a synthetic playlist to check creation, privacy, channel requirements, cancellation, rename, collaboration and deletion. Verify adding, moving and removing tracks and returning to the updated list.
-- [ ] Establish offline rights for eligible Premium content and owned uploads. The applet has no offline store. Verify what remains playable during outages, regional restrictions and expired sessions before offering downloads.
+| Flow | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 4.1 Search for music | ✅ Done | Submit a phrase, filter the results and reopen All. |
+| 4.2 Search only your library | Partial | Local suggestions are incomplete. Wait for the site's Library result. |
+| 4.3 Search by voice | Blocked | Android can return words. No live microphone or hum screen here. |
+| 4.4 Tidy recent searches | Partial | Remove one phrase or clear this session. Account history is separate. |
 
-## 8. Preferences and help
+### 5 Player
 
-Moksha theme is the default. Classic dark is optional. The expanded player stays dark in both. The illustrated browse tiles can grow with wrapped labels and keep the dark background behind the text. Both themes use Zen Maru Gothic for text and IBM Plex Mono for counts and times. Moksha Settings is available before sign-in. Android handles alarm, timer, notification, sound and app storage shortcuts.
+[Player.kt](src/main/java/applet/Player.kt) · [Transport.kt](src/main/java/applet/Transport.kt) · [UpNext.kt](src/main/java/applet/UpNext.kt) · [Panels.kt](src/main/java/applet/Panels.kt) · [PlayerSheets.kt](src/main/java/applet/PlayerSheets.kt) · [FullScreen.kt](src/main/java/applet/FullScreen.kt)
 
-- [x] ✅ Both font licenses ship with the applet. About and help includes the version or development label, independence notice and guidance for reporting problems without private details. Its Moksha Settings button opens the panel that lists the offline licenses.
-- [ ] Open Moksha Settings from About and help and read both font notices to the end under Licenses while offline. Verify the website routes to support, terms and privacy. The standalone SDK exposes no applet update check.
-- [ ] Check large text, mixed scripts and contrast in both themes on a phone. Check tile wrapping on the phone, switch themes during playback and restore Moksha theme.
-- [ ] Check unavailable browser fallback and authenticated website return in WebView and shared GeckoView. Verify Android shortcuts and missing handlers.
-- [ ] Check website account and Settings entry, channel management, Premium, Family Center, language, chart location and Google data. Verify fresh account checks on return.
+| Screen | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 01 Playing a song | Partial | The controls follow the verified song. Thumbs open the site. |
+| 02 Paused | Partial | A saved song waits for Play. Thumbs remain site actions. |
+| 03 Buffering | Partial | Pause remains available while the page catches up. |
+| 04 Video | Partial | The website supplies the picture. No sustained playback. |
+| 05 Video, full screen | Partial | Quality and captions need the player on the site. |
+| 06 Playing an episode | Partial | Jump controls and speed depend on the media. |
+| 07 During an ad | Partial | Controls follow the ad. No ordinary song actions during it. |
+| 08 Repeat one song | Partial | Repeat state can display. No automatic replay. |
+| 09 Up next | Partial | Autoplay opens the site. Local additions come first. |
+| 10 Tuned mix | Partial | Only supplied tuning chips work. Autoplay stays on the site. |
+| 11 Queue options | Partial | Local shuffle, select and clear. No download. |
+| 12 Select in queue | Partial | Saving uses the site's queue. |
+| 13 Save the queue | Site | Choose the playlist in the website player. |
+| 14 Clear queue | Partial | Clear affects the local order only. |
+| 15 Queue ends here | Partial | Find songs here. Autoplay belongs to the site. |
+| 16 Lyrics | Partial | Only a site-marked line can be followed. No line seek. |
+| 17 Share a line | ✅ Done | Choose up to five lines and share or save the picture. |
+| 18 No lyrics | Partial | A dimmed tab needs live confirmation. |
+| 19 Comments | Partial | Read here. Interactions use the website. |
+| 20 Sort comments | Blocked | The signed-in sort controls lack verified targets. |
+| 21 Write a comment | Blocked | No verified composer or reply target. |
+| 22 Comment menu | Partial | Copy or view a profile here. Report on the site. |
+| 23 Related | ✅ Done | Open supplied recommendations. |
+| 24 Player menu | Partial | No download or verified native quality selector. |
+| 25 Sleep timer | Cast | Choose minutes or the approximate end of the song. |
+| 26 Sleep timer running | Cast | The foreground countdown ends with the player. |
+| 27 Playback speed | Cast | Choose a speed or reset to normal. |
+| 28 Quality | Site | Use player settings. No native quality reader. |
+| 29 Captions | Blocked | No verified caption choices. Use the original player. |
+| 30 Stats for nerds | Partial | Copy available values. Codec and loudness are absent. |
+| 31 Play on another device | Blocked | Android output settings cannot pair a Cast receiver. |
+| 32 Playing on a device | Blocked | No Cast session or remote transport. |
+| 33 Android media notification | Partial | No rating button. The trial disables media controls. |
+| 34 Song unavailable | Partial | General reason only. No automatic successor. |
+| 35 Still listening? | Partial | The site must ask. The trial ends instead of offering Keep playing. |
+| 36 Playing somewhere else | Blocked | No reliable signal for another active device. |
+| 37 Background play blocked | Blocked | No reliable diagnosis of a system restriction. |
 
-### Listening preferences
+| Flow | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 5.1 Control playback | Partial | Seek and pause depend on live media. No sound or automatic advance. |
+| 5.2 Watch the video | Partial | Switch mode where offered. Captions use the site. The run stays short. |
+| 5.3 Listen to a podcast | Partial | Use episode jumps and speed during a limited run. |
+| 5.4 Reorder or remove songs in the queue | Partial | Drag within a group or remove locally. Site order stays intact. |
+| 5.5 Tune what plays next | Partial | Use supplied mix chips. The trial cannot demonstrate the next song. |
+| 5.6 Save the queue as a playlist | Site | The site saves its own queue, without local edits. |
+| 5.7 Clear the queue | Partial | Confirm against the displayed order. The website keeps its queue. |
+| 5.8 Follow the lyrics and share a line | Partial | Share a picture. Follow needs a marked line and jumping lacks timestamps. |
+| 5.9 Read and write comments | Blocked | Read, copy and open profiles. The signed-in writing and sorting controls need evidence. |
+| 5.10 Set a sleep timer | Partial | Set a foreground timer. The short trial ends before the shortest interval. |
+| 5.11 Change the quality of this song | Site | Choose quality in the original player. |
+| 5.12 Play on another device | Blocked | Android output selection lacks Cast pairing and control. |
+| 5.13 See playback details | Partial | Copy reported stats. No verified codec, loudness or tab visibility. |
+| 5.14 Deal with interrupted playback | Blocked | Unavailable and idle states exist. Other-device and battery diagnoses lack signals. |
 
-Check which of these choices the website and Android offer before adding applet controls.
+### 6 Artists, albums and profiles
 
-- [ ] Verify restricted mode, explicit labels, inclusion of YouTube likes and remembered save destination. Explain effects on other YouTube clients before a change.
-- [ ] Check separate mobile and Wi-Fi quality, including 48, 128 and eligible 256 kbps modes. Verify autoplay, dynamic queue, connected devices, silence skipping, volume leveling, unplug pause and Android equalizer access.
-- [ ] Check download quality, Wi-Fi restriction, smart mixes, automatic episodes, used and free space and clearing downloads.
-- [ ] Verify playlist import, feedback, restoring excluded artists, language and artist choices and recommendation reset.
-- [ ] Check new release, podcast, mix and collaboration alerts, quiet hours and Android notification permissions.
+[Artist.kt](src/main/java/applet/Artist.kt) · [Detail.kt](src/main/java/applet/Detail.kt)
 
-## Recovery and performance
+| Screen | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 01 Artist | Partial | Subscription opens the site. |
+| 02 Artist menu | Partial | Hide and pin use the site. Channel links leave the applet. |
+| 03 All songs | Cast | Follow the artist's More link. |
+| 04 Albums and singles | Cast | Chips depend on the supplied discography links. |
+| 05 Album | Partial | Only confirmed album tracks appear. No download. |
+| 06 Saved to library | Site | Confirm the save in the service. |
+| 07 Album menu | Partial | Queue and share where available. No download. |
+| 08 Your profile | Partial | A missing Subscribe button cannot prove ownership for editing. |
+| 09 Someone else's profile | Cast | Follow available public playlists and artist links. |
 
-- [ ] Check warm return, slow sign-in and an account mismatch during playback against the [account deadlines](docs/site.md#playback-and-proof). Hide private content during checks. Verify Pause during startup, buffering and recovery. After a media error check that only Pause, Stop and website access remain.
-- [ ] Distinguish empty history, library, queue and downloads from network failure or denial. Require an explicit site notice for an empty queue. Verify retry, reconnect and update guidance for each recoverable case.
-- [ ] Check the foreground media notification, headset buttons and episode jumps before and after Android 13. Failed playback, ads and account changes must retire old commands. Check delayed commands, audio focus loss, unplugging and Bluetooth changes.
-- [ ] Verify leaving the app or locking the screen silences playback and retires the notification. Check return to a paused item. Background and screen-off listening still need service permission and device verification.
-- [ ] Measure live catalog refresh with a changed row, a replaced shelf and cached artwork. Repeat the [queue and panel measurements](docs/verification.md) with the same warmup. Separate reopen time, first live content, panel latency and frame timing. Host measurements exclude browser layout and Android rendering.
+| Flow | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 6.1 Explore an artist | ✅ Done | Open songs, release lists and linked artist sections. |
+| 6.2 Subscribe to an artist, or hide one | Site | Use the artist's site controls for both changes. |
+| 6.3 Save or act on an album | Site | Browse tracks and share locally. Save on the album page. |
+| 6.4 Look at a profile | ✅ Done | Read public lists and follow privacy links where available. |
+
+### 7 Library and playlists
+
+[Library.kt](src/main/java/applet/Library.kt) · [Detail.kt](src/main/java/applet/Detail.kt) · [QueuePlan.kt](src/main/java/applet/QueuePlan.kt)
+
+| Screen | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 01 Library | Partial | Type filters work. Downloads are absent. |
+| 02 Library as a grid | Partial | Grid choice covers mixed lists and playlists. |
+| 03 Sort | Partial | Local alphabetical orders cover loaded rows. Date orders need the site. |
+| 04 Songs | Partial | The default is Site order. Shuffle depends on a target. |
+| 05 Albums | Cast | Open confirmed album links. |
+| 06 Artists | Partial | Counts depend on supplied labels. |
+| 07 Podcasts | Partial | Episode shortcuts use known routes. Saved shows still need a live check. |
+| 08 Profiles | Partial | Counts depend on the site. |
+| 09 Empty library | Partial | Explore music is available. No import shortcut. |
+| 10 Your playlist | Partial | Search loaded songs. Edits use the site. No download. |
+| 11 Liked music | Partial | Protected automatic list. No download. |
+| 12 Search in a playlist | Cast | Filter songs and see the matching count. |
+| 13 Sort songs | Partial | Title and artist are local. Date orders use the site. |
+| 14 Playlist menu | Partial | No download. Management uses the site. |
+| 15 Auto playlist menu | Partial | Use site Save to playlist to copy. No download. |
+| 16 Edit playlist | Site | Edit the fields on the site. |
+| 17 Who can see it | Site | Choose visibility on the site. |
+| 18 Leave without saving | Site | The website owns the draft and discard prompt. |
+| 19 Work on it together | Blocked | No verified invite or collaborator controls. |
+| 20 Add songs | Site | Find and add songs in the website editor. |
+| 21 New playlist | Site | The website owns creation and confirmation. |
+| 22 Empty playlist | Cast | Play and Shuffle are disabled. Suggestions stay separate. |
+| 23 Delete playlist | Site | Check the playlist and confirm there. |
+| 24 Song in your playlist | Partial | Move and remove open the site. |
+| 25 Song removed | Site | Check removal and any Undo there. |
+| 26 Downloads | Blocked | No authorized offline collection. |
+| 27 Download | Blocked | No download or progress route. |
+| 28 Downloads need Premium | Blocked | No native eligibility check. |
+| 29 No downloads | Blocked | No offline storage to inspect. |
+| 30 Plans | Blocked | Billing and plan choices belong to the service. |
+
+| Flow | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 7.1 Find something in your library | Partial | Choose a type and layout. Full date sorting needs the site. |
+| 7.2 Create a playlist | Site | Set title, description and privacy and confirm there. |
+| 7.3 Add songs to a playlist | Site | Select tracks in the editor on the site. |
+| 7.4 Edit a playlist | Site | Edit details, order and privacy there. |
+| 7.5 Remove or move one song | Site | Choose the exact repeated occurrence there. |
+| 7.6 Sort or search inside a playlist | Partial | Search and sort loaded tracks. Date ordering uses the site. |
+| 7.7 Work on a playlist together | Blocked | The site must expose eligibility, collaborators and invite controls. |
+| 7.8 Act on a whole playlist | Partial | Queue loaded songs locally. Management uses the site. No pin or download guarantee. |
+| 7.9 Delete a playlist | Site | Check the target and confirm on the site. |
+| 7.10 Download music | Blocked | No permitted media storage or offline playback route. |
+
+### 8 Settings
+
+[Settings.kt](src/main/java/applet/Settings.kt) · [Ledger.kt](src/main/java/applet/Ledger.kt) · [Desk.kt](src/main/java/applet/Desk.kt)
+
+| Screen | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 01 Settings | Partial | No personal details or Downloads section. |
+| 02 General | Site | Use the service's general settings. |
+| 03 Playback | Site | Use service playback preferences. |
+| 04 Audio quality | Site | Choose the default quality there. |
+| 05 Downloads | Blocked | No local download preferences. |
+| 06 Clear downloads | Blocked | No downloaded files to clear. |
+| 07 Privacy and data | Site | Use the site's data controls. |
+| 08 Manage feedback | Site | Review exclusions on the site. |
+| 09 Import playlists | Blocked | No verified import workflow for an eligible account. |
+| 10 Recommendations | Site | Change recommendations there. |
+| 11 Music languages | Site | Choose languages there. |
+| 12 Notifications | Site | Service alerts open there. Help links to Android notifications. |
+| 13 Language and location | Site | Use the site's selectors. |
+| 14 About | Partial | Browser policies and Moksha licences open separately. |
+| 15 Original page | Partial | Moksha supplies the browser bar, reload and Done. |
+| 16 Applet needs an update | Partial | Retry is local. Updates require Moksha. |
+
+| Flow | Status | Scope or remaining difference |
+| --- | --- | --- |
+| 8.1 Change the default audio quality | Site | Choose network and quality on the site if offered. |
+| 8.2 Free up space | Blocked | No download store to manage. |
+| 8.3 Import playlists from another service | Blocked | The service must offer import for this account. |
+| 8.4 Let a song or artist back in | Site | Review feedback and restore excluded items there. |
+| 8.5 Reshape recommendations | Site | Choose languages and artists on the site. |
+| 8.6 Update the applet when the site changes | Partial | Retry or visit the site. Check for an update in Moksha separately. |
