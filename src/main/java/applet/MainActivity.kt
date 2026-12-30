@@ -1476,10 +1476,7 @@ class MainActivity : ComponentActivity() {
                 transport?.calmed()
                 if (transport?.loud == true) return@launch refused(UNSURE)
                 // Both browsers have to be mute before a song is asked for.
-                if (!quietSite(session)) {
-                    transport?.say?.invoke("The website couldn’t be kept silent, so nothing was started. Try again.", "") {}
-                    return@launch
-                }
+                if (!quietSite(session)) return@launch refused("The website couldn’t be kept silent, so nothing was started. Try again.")
                 session.silence("main")
                 if (!playerReady) {
                     val cover = android.view.View(this@MainActivity)
@@ -1488,13 +1485,9 @@ class MainActivity : ComponentActivity() {
                     playerReady = true
                 }
                 if (!wanted() || session.accountScope("main") != expected || !wanted()) return@launch
-                if (!session.place("player", PagePlace.PICTURE)) return@launch
-                // The page can play as soon as it loads, so it loads mute.
-                if (!hushPlayer(session)) {
-                    transport?.say?.invoke("The player couldn’t be kept quiet, so nothing was started.", "") {}
-                    return@launch
-                }
-                if (!wanted()) return@launch
+                // The page can play as soon as it loads, so it is mute before it loads and before it is in the window.
+                if (!hushPlayer(session)) return@launch refused("The player couldn’t be kept quiet, so nothing was started.")
+                if (!wanted() || !session.place("player", PagePlace.PICTURE) || !wanted()) return@launch
                 if (!session.replacePage("player", destination)) return@launch
                 repeat(16) {
                     delay(500)
