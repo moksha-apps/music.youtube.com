@@ -20,7 +20,7 @@ import org.json.JSONObject
 
 data class Advertisement(val sponsor: String, val sequence: String, val countdown: String, val token: String)
 
-data class Track(val id: String, val title: String, val artist: String, val playing: Boolean,
+data class Track @JvmOverloads constructor(val id: String, val title: String, val artist: String, val playing: Boolean,
                  val position: Long, val duration: Long, val ad: Boolean, val buffering: Boolean,
                  val controls: Set<String>, val mode: String, val tabs: List<String>,
                  val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String, val image: String,
