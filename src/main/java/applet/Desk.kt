@@ -521,6 +521,9 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         return songs.filter { if (page.album.isNotEmpty()) it.track else it.member }
     }
 
+    /** The artists and the album that the song itself links to. */
+    fun makers(menu: Local.Menu) = menu.entry.credits.ifEmpty { if (menu.player) transport?.links.orEmpty() else emptyList() }
+
     /** What this phone adds to the site's menu. */
     fun mine(menu: Local.Menu): List<MenuLine> = buildList {
         val entry = menu.entry
@@ -529,7 +532,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             add(MenuLine(2, "Play next", Symbol.PlayNext, run = { queue(songs, true) }))
             add(MenuLine(3, "Add to queue", Symbol.Queue, run = { queue(songs, false) }))
         }
-        val made = entry.credits.ifEmpty { if (menu.player) transport?.links.orEmpty() else emptyList() }
+        val made = makers(menu)
         // The name is known, so the next page can show it at once.
         made.firstOrNull { it.path.startsWith("/browse/MPRE") || "list=OLAK" in it.path }?.let { add(MenuLine(9, "Go to album", Symbol.Album, run = { open(it.path, Entry(it.path, it.title, path = it.path)) })) }
         made.firstOrNull { it.path.startsWith("/channel/") }?.let { add(MenuLine(10, "Go to artist", Symbol.Person, run = { open(it.path, Entry(it.path, it.title, path = it.path)) })) }

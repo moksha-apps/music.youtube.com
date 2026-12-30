@@ -607,7 +607,8 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             is Local.Menu -> if (desk != null) {
                 val bare = sheet.entry.menu.isEmpty() && !sheet.player
                 key(work) { SiteSheet(sheet.entry.title, sheet.entry.subtitle, sheet.entry.image, sheet.entry.person, if (bare) listOf(Choice("", "")) else work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work,
-                    if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { if (work != null) desk.press(work, it) }) { stage.sheet = null; if (sheet.player) openPlayer() else visit() } }
+                    if (sheet.entry.id == "queue") emptyList() else desk.mine(sheet), { if (work != null) desk.press(work, it) },
+                    makers = desk.makers(sheet), open = { stage.sheet = null; desk.open(it.path, Entry(it.path, it.title, path = it.path)) }) { stage.sheet = null; if (sheet.player) openPlayer() else visit() } }
             }
             is Local.Options -> if (desk != null) {
                 key(work) { SiteSheet(sheet.title, "", "", false, work?.rows, work?.lost == true, work?.busy == true || work != null && desk.pressing === work, emptyList(), { if (work != null) desk.press(work, it) }, sheet.find) { stage.sheet = null; visit() } }

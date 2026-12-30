@@ -1,9 +1,11 @@
 package applet
 
 import androidx.compose.animation.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -84,7 +86,7 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
 
 /** A menu the site opened for one item, or the credits of a song. The surface stays while its content changes. */
 @Composable internal fun SiteSheet(title: String, detail: String, image: String, round: Boolean, rows: List<Choice>?, lost: Boolean, busy: Boolean,
-                                   mine: List<MenuLine>, press: (Choice) -> Unit, find: String = "", visit: () -> Unit) {
+                                   mine: List<MenuLine>, press: (Choice) -> Unit, find: String = "", makers: List<Link> = emptyList(), open: (Link) -> Unit = {}, visit: () -> Unit) {
     val all = rows.orEmpty()
     val mode = if (all.any { it.kind == "credit" }) "credits" else "menu"
     // While a sheet leaves, or between two of the site's surfaces, the last lines stay readable. They cannot be pressed.
@@ -101,11 +103,17 @@ private val expected = listOf(MenuLine(0, "Start mix", Symbol.Mix, waiting = tru
         Column(Modifier.departing(shown.mode != current || moving)) {
             when (shown.mode) {
                 "credits" -> {
-                    SheetTitle("Song credits", title)
+                    SheetTitle(title.ifEmpty { "Song credits" })
                     last.filter { it.kind == "credit" }.forEach { part ->
-                        Column(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 10.dp)) {
-                            if (part.section.isNotEmpty()) Label(part.section, size = 13, color = muted)
-                            Label(part.title, weight = FontWeight.Medium)
+                        // Only a line that names one of the song's own artists, and nobody else, leads to that artist.
+                        val maker = makers.singleOrNull { it.path.startsWith("/channel/") && it.title == part.title }
+                        Row(Modifier.fillMaxWidth().then(if (maker == null) Modifier else Modifier.clickable(role = Role.Button) { open(maker) })
+                            .padding(horizontal = Gutter, vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                if (part.section.isNotEmpty()) Label(part.section, weight = FontWeight.Medium)
+                                Label(part.title, Modifier.padding(top = 2.dp), 14, muted)
+                            }
+                            if (maker != null) Mark(Symbol.Right, muted, 20)
                         }
                         Divider()
                     }
