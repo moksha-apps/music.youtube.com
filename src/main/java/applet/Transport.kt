@@ -25,7 +25,7 @@ data class Track(val id: String, val title: String, val artist: String, val play
                  val controls: Set<String>, val mode: String, val tabs: List<String>,
                  val volume: Int, val muted: Boolean, val repeatLabel: String, val shuffleLabel: String, val image: String,
                  val speed: Float, val videoWidth: Int, val videoHeight: Int, val promo: Advertisement?, val failed: Boolean,
-                 val videoMenu: String, val songMenu: String) {
+                 val videoMenu: String, val songMenu: String, val dim: List<String> = emptyList()) {
     val episode get() = "rewind" in controls || "forward" in controls
     val pauseOnly get() = failed || ad || id.isBlank()
 }
@@ -1185,7 +1185,8 @@ class Transport(private val context: Context, private val browser: Session,
                                 data.optJSONObject("promo")?.let { promo ->
                                     Advertisement(promo.optString("sponsor"), promo.optString("sequence"),
                                         promo.optString("countdown"), promo.optString("token"))
-                                }, data.optBoolean("failed"), data.optString("videoMenu"), data.optString("songMenu"))
+                                }, data.optBoolean("failed"), data.optString("videoMenu"), data.optString("songMenu"),
+                                data.optJSONArray("dim")?.let { names -> (0 until names.length()).map { names.optString(it) } }.orEmpty())
                             rating = if (next.pauseOnly) "" else data.optString("rating")
                             links = if (next.pauseOnly) emptyList() else data.optJSONArray("links")?.let { found ->
                                 (0 until found.length()).mapNotNull { found.optJSONObject(it) }.map { Link(it.optString("title"), it.optString("path")) }

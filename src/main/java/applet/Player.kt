@@ -153,11 +153,11 @@ private fun between(a: Rect, b: Rect, far: Float) = Rect(a.left + (b.left - a.le
             }
             if (folding || panel != null) Column(Modifier.fillMaxSize().graphicsLayer { alpha = ((tucked.value - .3f) / .7f).coerceIn(0f, 1f) }.hushed(panel == null)) {
                 PanelHead(now, deck, if (calm) drag else Modifier, { open(null) }, { at -> spots.root?.let { spots.stop = it.localBoundingBoxOf(at, false) } }) { found -> spots.root?.let { spots.head = it.localBoundingBoxOf(found, false) } }
-                val names = tabs.filter { it in now.track?.tabs.orEmpty() }
+                val names = tabs.filter { it in now.track?.tabs.orEmpty() || it in now.track?.dim.orEmpty() }
                 var last by remember { mutableStateOf(panel.orEmpty()) }
                 if (panel != null) last = panel
                 Column(Modifier.weight(1f).graphicsLayer { translationY = (1f - tucked.value) * 160.dp.toPx() }.background(paper)) {
-                    PanelTabs(names, last) { open(it) }
+                    PanelTabs(names, last, now.track?.dim.orEmpty()) { open(it) }
                     AnimatedContent(last, Modifier.weight(1f).fillMaxWidth(), transitionSpec = {
                         val side = if (names.indexOf(targetState) >= names.indexOf(initialState)) 1 else -1
                         Motion.swap(side * 36)
@@ -484,7 +484,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
 }
 
 @Composable private fun Footer(track: Track?, open: (String) -> Unit) {
-    val names = tabs.filter { it in track?.tabs.orEmpty() }
+    val names = tabs.filter { it in track?.tabs.orEmpty() || it in track?.dim.orEmpty() }
     Box(Modifier.fillMaxWidth().height(1.dp).background(NightLine))
     // Large text makes the names wider than the screen. Then the row scrolls, and each name stays whole.
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
@@ -492,7 +492,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             names.forEach { name ->
                 Box(Modifier.widthIn(min = share).heightIn(min = 50.dp).clickable(role = Role.Button) { open(name) }.padding(horizontal = 10.dp), Alignment.Center) {
-                    Label(name, size = 14, color = Cream, weight = FontWeight.Bold, lines = 1)
+                    Label(name, size = 14, color = if (name in track?.dim.orEmpty()) Cream.copy(alpha = .5f) else Cream, weight = FontWeight.Bold, lines = 1)
                 }
             }
         }
@@ -521,7 +521,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     }
 }
 
-@Composable private fun PanelTabs(names: List<String>, selected: String, pick: (String) -> Unit) {
+@Composable private fun PanelTabs(names: List<String>, selected: String, dim: List<String>, pick: (String) -> Unit) {
     val at = animateFloatAsState(names.indexOf(selected).coerceAtLeast(0).toFloat(), Motion.quick(), label = "tab")
     val mark = accent
     val thin = line
@@ -534,7 +534,7 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     }) {
         names.forEach { name ->
             Box(Modifier.weight(1f).heightIn(min = 44.dp).selectable(name == selected, role = Role.Tab) { pick(name) }, Alignment.Center) {
-                Snug { Label(name, size = 14, color = if (name == selected) accent else muted, weight = if (name == selected) FontWeight.Bold else FontWeight.Medium, lines = 1) }
+                Snug { Label(name, size = 14, color = if (name == selected) accent else if (name in dim) muted.copy(alpha = .5f) else muted, weight = if (name == selected) FontWeight.Bold else FontWeight.Medium, lines = 1) }
             }
         }
     }

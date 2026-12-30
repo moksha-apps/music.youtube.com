@@ -240,7 +240,8 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
     val scope = rememberCoroutineScope()
     val artwork = LocalArtwork.current
     if (name == "Up next") return UpNextPage(live.queueView(), desk.line, track.playing)
-    val view = panel(session, track.id, name)
+    // The site has nothing to read behind a tab it dims.
+    val view = if (name in track.dim) PanelView(late = true) else panel(session, track.id, name)
     fun open(path: String) = if (path.startsWith("/watch?")) desk.play(path) else desk.open(path)
     when (name) {
         "Lyrics" -> LyricsPage(view, track, { openPlayer() }) { lines, save, done ->

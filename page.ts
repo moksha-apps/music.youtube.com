@@ -1542,6 +1542,12 @@ function playerTabs(doc: Document) {
   return tabs;
 }
 
+// The site keeps the Lyrics tab in its place for a song without lyrics, but it can't be pressed there.
+function dimTabs(doc: Document) {
+  const found = Array.from(doc.querySelectorAll<HTMLElement>('ytmusic-player-page [role="tab"]')).filter(node => clean(node) === 'Lyrics');
+  return found.length === 1 && found[0].getClientRects().length && !found[0].closest('[hidden]') && found[0].closest('[disabled],[aria-disabled=true]') ? ['Lyrics'] : undefined;
+}
+
 // A tab label alone does not establish which content belongs to it.
 // Require a unique, selected tab and its live, visible panel.
 function selectedPanel(doc: Document, name: string) {
@@ -2416,7 +2422,7 @@ startAgent(definePageModule({
         rating: playerRating(doc, id),
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
         ...modes,
-        tabs: Array.from(playerTabs(doc).keys()), volume: Math.round(media.volume * 100), muted: media.muted,
+        tabs: Array.from(playerTabs(doc).keys()), dim: dimTabs(doc), volume: Math.round(media.volume * 100), muted: media.muted,
         links: bar ? headerLinks(bar) : undefined, speed: media.playbackRate,
         videoWidth: media instanceof HTMLVideoElement ? media.videoWidth : 0,
         videoHeight: media instanceof HTMLVideoElement ? media.videoHeight : 0,
