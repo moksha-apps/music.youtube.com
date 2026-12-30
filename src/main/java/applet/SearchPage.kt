@@ -88,6 +88,10 @@ private val browse = listOf(Triple("Moods and genres", "/moods_and_genres", Art.
         Divider()
     }
 
+/** What a search place is: the library's own results, or the way to them. The site offers the library only beside its public results. */
+internal const val LIBRARY_RESULTS = "library"
+internal const val LIBRARY_WANTED = "library wanted"
+
 /** Typing. The bars step aside, and what is already on this phone answers first. With Library chosen, only rows from the library do. */
 @Composable internal fun TypingPage(memory: CatalogMemory, around: List<Entry>, shown: Boolean, visit: Stay, close: () -> Unit, search: (String) -> Unit) {
     val focus = remember { FocusRequester() }
@@ -205,12 +209,11 @@ private val KINDS = listOf("All", "Songs", "Videos", "Artists", "Albums")
             Resting(phrase, Modifier.weight(1f), edit)
         }
         Divider()
-        if (mine && page != null && page.scopes.any { it.title == "Library" }) Scopes(true, scope)
+        if (mine) Scopes(true, scope)
         Swap(page != null || trouble.isNotEmpty(), Modifier.weight(1f)) { ready ->
             if (!ready) {
                 // The labels are the same for every search, so they stand there from the start and take no touch. The library has others.
-                if (mine) Spacer(Modifier.height(8.dp))
-                else KindStrip(kind)
+                if (!mine) KindStrip(kind)
                 Loading { ResultBones() }
             } else if (page == null) Trouble(trouble, "Search")
             else if (page.rows.isEmpty()) Nothing(page, "Nothing for “$phrase”", "Check the spelling, or try fewer words.", Art.Bottle, Modifier.fillMaxHeight()) {

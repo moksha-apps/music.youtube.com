@@ -464,13 +464,19 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         base == "/search" -> {
             val phrase = android.net.Uri.parse(place.path).getQueryParameter("q").orEmpty()
             val library = page?.scopes?.firstOrNull { it.title == "Library" }
-            // The Library side was chosen before the site offered it. Follow it as soon as it does.
-            LaunchedEffect(library != null) { if (memory.mine && library != null && place === this@Body.place && place.hint?.kind != "library") go(library.path, Entry("", phrase, kind = "library"), replace = true) }
+            // The Library side was chosen before the site offered it. Until its own page answers, the public results don't stand in for it.
+            val wanted = open && memory.mine && place.hint?.kind == LIBRARY_WANTED
+            val follow = wanted && library != null && place === this@Body.place
+            LaunchedEffect(follow) { if (follow) library?.let { go(it.path, Entry("", phrase, kind = LIBRARY_RESULTS), replace = true) } }
+            var absent by remember(screen, wanted) { mutableStateOf(false) }
+            // The site can also answer without a way to the library.
+            LaunchedEffect(screen.shown, wanted, page != null) { absent = false; if (wanted && page != null) { delay(12_000); absent = true } }
+            val own = open && (wanted || place.hint?.kind == LIBRARY_RESULTS)
             if (!bare) LaunchedEffect(page) { screen.kind.follow(page) }
             // Which side was searched is the account's own, so the shapes that stand in for the page are the same for both.
-            ResultsPage(if (open) phrase else " ", page, trouble, list, open && memory.mine, { desk.type(phrase) }, { own ->
-                memory.mine = own
-                page?.scopes?.firstOrNull { it.title == if (own) "Library" else "YouTube Music" }?.let { go(it.path, Entry("", phrase, kind = if (own) "library" else ""), replace = true, way = 0) }
+            ResultsPage(if (open) phrase else " ", page.takeIf { !wanted }, if (wanted && page != null) if (absent) "slow" else "" else trouble, list, own, { desk.type(phrase) }, { library ->
+                memory.mine = library
+                if (!library && !wanted) go(page?.scopes?.firstOrNull { it.title == "YouTube Music" }?.path ?: ("/search?q=" + android.net.Uri.encode(phrase)), Entry("", phrase), replace = true, way = 0)
             }, ended, if (open) screen.kind.name else screen.kind.shape, screen.kind::choose)
         }
         base == "/library" || base in collections -> {

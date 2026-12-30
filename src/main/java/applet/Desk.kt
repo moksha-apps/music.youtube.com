@@ -411,7 +411,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         if (query.isEmpty()) return
         memory.remember(query)
         memory.voiceNotice = ""
-        app.go("/search?q=" + android.net.Uri.encode(query), replace = app.place.path == "#typing")
+        app.go("/search?q=" + android.net.Uri.encode(query), Entry("", query, kind = if (memory.mine && !guest) LIBRARY_WANTED else ""), replace = app.place.path == "#typing")
     }
 
     // The page header and the site's menus
