@@ -86,7 +86,7 @@ private val named = mapOf("/charts" to "Charts", "/new_releases" to "New release
 
 private fun tabOf(path: String) = when {
     path.startsWith("#search") || path.startsWith("#typing") || path.startsWith("/search") -> Tab.SEARCH
-    path.startsWith("/library") || path.startsWith("/history") -> Tab.LIBRARY
+    path.startsWith("/library") -> Tab.LIBRARY
     path == "/" -> Tab.HOME
     path in named || path.startsWith("/moods_and_genres") || path.startsWith("#mood") -> Tab.EXPLORE
     else -> null
