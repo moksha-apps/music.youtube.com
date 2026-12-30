@@ -213,7 +213,8 @@ class MainActivity : ComponentActivity() {
                 val clock = launch { delay(OPENING_LIMIT); late = !broken }
                 val session = Session.open(this@MainActivity, Bindings.CONFIG, Bindings.MODULE, profile = current)
                 val made = Transport(this@MainActivity, session, scope, { stopPlayer() },
-                    { if (starting) request?.cancel() }, { hushPlayer(session) }, { restorePlayerSound(session) }) { owner }
+                    { if (starting) request?.cancel() }, { hushPlayer(session) }, { restorePlayerSound(session) },
+                    { shutPlayer(session) }, { playerDocument }, ::hindrance) { owner }
                 made.proven = { owner?.let { who -> Holder(current, who) } }
                 made.playWaiting = { entry -> play(entry.path, true) }
                 made.say = { text, action, run -> stage?.messages?.show(text, action, run = run) }
@@ -226,6 +227,7 @@ class MainActivity : ComponentActivity() {
                         is SessionSignal.Website -> {
                             visibleSite = event.context.takeIf { event.visible }
                             soundDialog?.dismiss()
+                            if (event.visible && !AUDIBLE) android.widget.Toast.makeText(this@MainActivity, "The website is silent in this version.", android.widget.Toast.LENGTH_LONG).show()
                             if (!event.visible && event.context == "player") interruptedPlayer = false
                             if (visiting && event.context == "main") { siteExposed = true; scope.launch { expose() } }
                             if (visiting) {
@@ -291,6 +293,8 @@ class MainActivity : ComponentActivity() {
                     status = "Check your connection."
                     if (owner == null) pageFailed = true
                 }
+                // From its first page on. Before the site is shown this is asked again, and without it the site stays closed.
+                if (!AUDIBLE) session.browserMute("main", true)
                 window.setBackgroundDrawable(null)
                 clock.cancel()
                 late = false
@@ -465,7 +469,7 @@ class MainActivity : ComponentActivity() {
     private var siteMuteConfirmed = false
 
     private suspend fun Session.browserMute(context: String, muted: Boolean): Boolean =
-        try { setAudioMuted(context, muted) } catch (_: ClientFailure) { false }
+        try { setAudioMuted(context, muted || !AUDIBLE) } catch (_: ClientFailure) { false }
 
     private var soundChange = 0L
     private suspend fun Session.changeSiteMute(mute: Boolean): Boolean {
@@ -490,8 +494,31 @@ class MainActivity : ComponentActivity() {
         if (!foreground || visiting || client !== session) return false
         if (!mutedPlayer) return true
         if (!session.browserMute("player", false)) return false
-        mutedPlayer = false
+        mutedPlayer = !AUDIBLE
         return foreground && !visiting && client === session
+    }
+
+    /** Closes the player's browser, so nothing in it can be heard. True only when it is certainly gone. */
+    private suspend fun shutPlayer(session: Session): Boolean {
+        if (client !== session || !playerReady) return true
+        val gone = try { session.unmount("player") } catch (_: ClientFailure) { false }
+        if (gone) { playerReady = false; mutedPlayer = false }
+        return gone || !playerReady
+    }
+
+    /** What stands in the way of a song right now. Stop is in this window, so this window has to be the one in front. */
+    private fun hindrance(): End? = when {
+        !foreground || !resumed || isFinishing -> End.AWAY
+        visiting || !window.decorView.hasWindowFocus() -> End.WINDOW
+        // The site's own picture is drawn over the page.
+        playerRoot.through && transport?.stopAt?.let { it.top < playerRoot.bottom && it.bottom > playerRoot.top } == true -> End.CONTROL
+        else -> null
+    }
+    private var resumed = false
+
+    override fun onWindowFocusChanged(focus: Boolean) {
+        super.onWindowFocusChanged(focus)
+        if (!focus && transport?.loud == true) transport?.leave(End.WINDOW)
     }
 
     private fun interruptSite() {
@@ -527,10 +554,10 @@ class MainActivity : ComponentActivity() {
         stop = scope.launch {
             try {
                 mutedPlayer = true
-                session.browserMute("player", true)
-                val paused = session.silence("player")
-                session.place("player", PagePlace.COVERED)
-                if (!paused) {
+                val muted = withTimeoutOrNull(CUT) { session.browserMute("player", true) } == true
+                val paused = muted && session.silence("player")
+                if (paused) session.place("player", PagePlace.COVERED)
+                else if (playerReady) {
                     if (session.unmount("player")) {
                         playerReady = false
                         mutedPlayer = false
@@ -1465,6 +1492,7 @@ class MainActivity : ComponentActivity() {
             try {
                 before?.join()
                 stop?.join()
+                transport?.calmed()
                 if (!session.silence("main") && siteExposed && !siteMuteConfirmed) return@launch
                 if (!playerReady) {
                     val cover = android.view.View(this@MainActivity)
@@ -1550,7 +1578,7 @@ class MainActivity : ComponentActivity() {
                     fun current() = foreground && !visiting && playing && owner == expected && session === client
                     if (!current() || session.accountScope("main") != expected || !current() ||
                         session.accountScope("player") != expected || !current()) return@launch
-                    if (mutedPlayer && (!restore || !restorePlayerSound(session))) {
+                    if (if (AUDIBLE) mutedPlayer && (!restore || !restorePlayerSound(session)) else !hushPlayer(session)) {
                         problem = "Could not restore player sound. Try again."
                         return@launch
                     }
@@ -1559,7 +1587,7 @@ class MainActivity : ComponentActivity() {
                 } catch (_: ClientFailure) { stopPlayer() }
             }
         }
-        if (!mutedPlayer) open(false)
+        if (!mutedPlayer || !AUDIBLE) open(false)
         else stage?.question = Question("Turn the sound back on?", "The player is muted. Opening the original page restores its sound.", "Restore and open") { open(true) }
     }
 
@@ -1573,7 +1601,7 @@ class MainActivity : ComponentActivity() {
         if (path.isEmpty() || path.startsWith("#")) return@aware visit()
         val who = owner ?: return@aware if (signedOut) visitDestination(path) else unsure()
         if (unclear(path)) return@aware contradicted()
-        if (mutedSite) {
+        if (mutedSite && AUDIBLE) {
             stage?.question = Question("Restore website sound?", "Something on the site may still be playing.", "Restore and open", "Keep muted",
                 refuse = { openSite(false, null, path, who) }) { openSite(true, null, path, who) }
         } else openSite(false, null, path, who)
@@ -1584,7 +1612,7 @@ class MainActivity : ComponentActivity() {
     internal fun visitDestination(guestPath: String?) = aware {
         if (openingSite || !mounted || visiting || (guestPath != null && !signedOut)) return@aware
         if (guestPath != null && unclear(guestPath)) return@aware contradicted()
-        if (mutedSite) {
+        if (mutedSite && AUDIBLE) {
             stage?.question = Question("Restore website sound?", "Something on the site may still be playing.", "Restore and open", "Keep muted",
                 refuse = { openSite(false, guestPath) }) { openSite(true, guestPath) }
         } else openSite(false, guestPath)
@@ -1639,6 +1667,12 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
             }
+            if (!AUDIBLE && !session.browserMute("main", true)) {
+                note("site", "mute not confirmed")
+                problem = "The website couldn’t be kept silent, so it stays closed."
+                checkOwner()
+                return@launch
+            }
             siteExposed = true
             if (!runCatching { session.showWebsite("main") }.getOrDefault(false)) {
                 ensureActive()
@@ -1674,7 +1708,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        } else if (visibleSite == "main" && mutedSite) {
+        } else if (visibleSite == "main" && mutedSite && AUDIBLE) {
             // Do not dismiss sign-in, drafts or other website interactions on interruption.
             soundDialog = android.app.AlertDialog.Builder(this)
                 .setMessage("Playback interrupted. Restore website sound?")
@@ -1718,11 +1752,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         fullScreen.front(true)
     }
 
     override fun onPause() {
         fullScreen.front(false)
+        resumed = false
+        transport?.leave(End.AWAY)
         super.onPause()
     }
 

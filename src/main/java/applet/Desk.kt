@@ -646,10 +646,10 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
                 else -> live.command(action)
             }
         }
-        override val mark get() = transport?.mark
+        override val mark get() = if (AUDIBLE) transport?.mark else null
         override fun skip(failure: Failure, since: Int?) {
             val live = transport ?: return
-            if (since != null && (live.stays || !live.goesOn(since))) return
+            if (since != null && (!AUDIBLE || live.stays || !live.goesOn(since))) return
             // Five seconds may have passed. Another song, account or player is not the one that failed.
             if (live.failure == failure && !live.skipFailed()) app.stopFailed()
         }
