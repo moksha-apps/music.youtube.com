@@ -360,6 +360,8 @@ internal class Browser(private val session: Session, val document: String, val p
     private val names = HashMap<Int, List<String>>()
     /** The site's list changed above its newest part, so that part doesn't follow the rows that are here. */
     private var gap by mutableStateOf(false)
+    /** The last part that came was passed over, because its rows belong to more than one list. */
+    private var foreign = false
     /** The last filters this document showed. */
     private var drawn = emptyList<SiteFilter>()
     private val hold: Finger = from?.hold ?: Finger()
@@ -429,8 +431,10 @@ internal class Browser(private val session: Session, val document: String, val p
                             lose(reason)
                         } else if (rows.isNotEmpty() && !renew && (decision?.page ?: page)?.outranks(filters(rows), rows.first().value.optBoolean("tied")) == true) {
                             // Something of another list stands between these rows. The next read may have them alone.
+                            foreign = true
                         } else if (rows.isNotEmpty()) {
                             read = true
+                            foreign = false
                             slow.cancel()
                             if (bound.isEmpty()) rows.first().value.optString("route").takeIf { it != MOODS }?.let { bound = it; arrived(it) }
                             val batch = rows.first().value.optInt("batch")
@@ -522,6 +526,8 @@ internal class Browser(private val session: Session, val document: String, val p
         turning = true
         var changed = false
         try {
+            // Only a part that was already passed over before this press counts as one that stays so.
+            val again = foreign
             val more = withTimeoutOrNull(REST) {
                 snapshotFlow { live != null || !stands() }.first { it }
                 var found: Page? = null
@@ -538,7 +544,7 @@ internal class Browser(private val session: Session, val document: String, val p
             if (!stands()) return null
             ended = more == null
             if (more != null) { decision = Decision(more, false, stands); settle(); return Rest.More }
-            return if (changed) Rest.Changed else if (live?.let { !it.more && !it.continues } == true) Rest.End else Rest.Late
+            return if (changed || again && foreign) Rest.Changed else if (live?.let { !it.more && !it.continues } == true) Rest.End else Rest.Late
         } finally { turning = false }
     }
 

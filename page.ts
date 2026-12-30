@@ -2075,7 +2075,14 @@ startAgent(definePageModule({
       const route = location.pathname + location.search;
       const owner = principal();
       if (!owner || args.document !== documentKey || args.route !== route ||
-          batchScope !== owner + ':' + route || args.batch !== batch) return false;
+          batchScope !== owner + ':' + route) return false;
+      // The app passed over the part that is here now. It is read once more, and the count stays.
+      if (args.direction === 'next' && args.batch === batch - 1) {
+        entriesByRow = new WeakMap();
+        scheduleCatalog();
+        return true;
+      }
+      if (args.batch !== batch) return false;
       if (args.direction === 'more') {
         const marker = continuation(doc);
         if (!marker) return false;
