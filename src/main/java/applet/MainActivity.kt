@@ -1263,6 +1263,7 @@ class MainActivity : ComponentActivity() {
     internal fun go(address: String, hint: Entry? = null, replace: Boolean = false, way: Int = 1) {
         if (!valid(address) && address != "#search" && address != "#typing") return
         if (unclear(address)) return contradicted()
+        @Suppress("NAME_SHADOWING") val address = written(address)
         if (address == place.path) return
         var goal = Place(address, hint, ++serial)
         if (!replace) {

@@ -162,6 +162,6 @@ private operator fun List<String>.component6() = get(5)
 private fun String.at(second: Long): String {
     val from = android.net.Uri.parse(this)
     val next = from.buildUpon().clearQuery()
-    for (name in from.queryParameterNames) if (name != "t") from.getQueryParameters(name).forEach { next.appendQueryParameter(name, it) }
+    for (name in from.queryParameterNames) if (name != "t") from.all(name).forEach { next.appendQueryParameter(name, it) }
     return next.appendQueryParameter("t", second.toString()).build().toString()
 }

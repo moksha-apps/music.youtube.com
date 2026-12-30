@@ -407,11 +407,12 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         app.go("#typing")
     }
     fun search(phrase: String) {
-        val query = phrase.trim().take(180)
+        // A cut in the middle of an emoji leaves half of it.
+        val query = phrase.trim().take(180).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }.trimEnd()
         if (query.isEmpty()) return
         memory.remember(query)
         memory.voiceNotice = ""
-        app.go("/search?q=" + android.net.Uri.encode(query), Entry("", query, kind = if (memory.mine && !guest) LIBRARY_WANTED else ""), replace = app.place.path == "#typing")
+        app.go(searchPath(query), Entry("", query, kind = if (memory.mine && !guest) LIBRARY_WANTED else ""), replace = app.place.path == "#typing")
     }
 
     // The page header and the site's menus

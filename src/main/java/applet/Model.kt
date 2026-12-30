@@ -52,13 +52,29 @@ import org.json.JSONObject
 }
 
 /** What [name] stands for in this address. An address that gives it twice gives nothing, because nobody can tell which one is meant. */
-internal fun Uri.sole(name: String): String? = getQueryParameters(name).singleOrNull()
+internal fun Uri.sole(name: String): String? = all(name).singleOrNull()
+
+/**
+ * Everything [name] stands for in this address. The site writes a space as "+", and Android reads that as a plus here. A plus that is meant
+ * is always "%2B".
+ */
+internal fun Uri.all(name: String): List<String> =
+    (if (encodedQuery?.contains('+') == true) buildUpon().encodedQuery(encodedQuery?.replace("+", "%20")).build() else this).getQueryParameters(name)
+
+/** The address of a search in one form, so that the site's own links and what is typed here name the same place. */
+internal fun searchPath(phrase: String) = "/search?q=" + Uri.encode(phrase)
+/** An address of the site as this app writes it. Only a search holds words. */
+internal fun written(address: String): String {
+    if (!address.startsWith("/search?")) return address
+    val uri = Uri.parse(address)
+    return "/search?" + uri.queryParameterNames.joinToString("&") { name -> uri.all(name).joinToString("&") { Uri.encode(name) + "=" + Uri.encode(it) } }
+}
 
 /** Whether an address names two songs or two lists. Such an address is never opened, played or handed on. */
 internal fun unclear(path: String): Boolean {
     if (!path.startsWith("/")) return false
     val uri = Uri.parse(path)
-    return uri.getQueryParameters("v").size > 1 || uri.getQueryParameters("list").size > 1
+    return uri.all("v").size > 1 || uri.all("list").size > 1 || uri.all("q").size > 1
 }
 
 private fun <T> JSONArray?.each(read: (JSONObject) -> T): List<T> =
@@ -222,7 +238,7 @@ internal fun samePage(wanted: String, arrived: String): Boolean {
     if (from.encodedPath != to.encodedPath || unclear(arrived)) return false
     // Every mood shares one address and differs only in what follows it. So there an extra part means another page.
     if (wanted.startsWith(MOODS) && from.queryParameterNames != to.queryParameterNames) return false
-    return from.queryParameterNames.all { from.getQueryParameters(it) == to.getQueryParameters(it) }
+    return from.queryParameterNames.all { from.all(it) == to.all(it) }
 }
 
 private val ALBUM = Regex("/browse/MPREb_[A-Za-z0-9_-]+")
@@ -241,7 +257,7 @@ internal fun answers(wanted: String, route: String, album: String): Boolean {
     val from = wanted.substringBefore('?')
     val to = Uri.parse(route)
     val at = to.path.orEmpty().trimEnd('/')
-    val list = if (at == "/playlist") to.getQueryParameters("list").singleOrNull().orEmpty() else ""
+    val list = if (at == "/playlist") to.sole("list").orEmpty() else ""
     val id = from.substringAfter("/browse/", "")
     return when {
         isAlbum(wanted) -> LIST.matches(album) && list == album

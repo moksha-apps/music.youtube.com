@@ -11,12 +11,12 @@ internal fun shareAddress(target: String): String? {
     val path = uri.encodedPath ?: return null
     val clean = when {
         path == "/watch" -> {
-            val id = uri.getQueryParameters("v").singleOrNull() ?: return null
+            val id = uri.sole("v") ?: return null
             if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return null
             "/watch?v=$id"
         }
         path == "/playlist" -> {
-            val id = uri.getQueryParameters("list").singleOrNull() ?: return null
+            val id = uri.sole("list") ?: return null
             if (!id.matches(Regex("(?:PL|OLAK5uy_|RD)[A-Za-z0-9_-]{8,100}"))) return null
             "/playlist?list=$id"
         }

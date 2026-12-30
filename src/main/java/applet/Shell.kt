@@ -462,7 +462,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         base == "/moods_and_genres" -> MoodsPage(page, trouble, list, ended)
         base == "/history" -> HistoryPage(page, trouble, list, ended)
         base == "/search" -> {
-            val phrase = android.net.Uri.parse(place.path).getQueryParameter("q").orEmpty()
+            val phrase = android.net.Uri.parse(place.path).sole("q").orEmpty()
             val library = page?.scopes?.firstOrNull { it.title == "Library" }
             // The Library side was chosen before the site offered it. Until its own page answers, the public results don't stand in for it.
             val wanted = open && memory.mine && place.hint?.kind == LIBRARY_WANTED
@@ -476,7 +476,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
             // Which side was searched is the account's own, so the shapes that stand in for the page are the same for both.
             ResultsPage(if (open) phrase else " ", page.takeIf { !wanted }, if (wanted && page != null) if (absent) "slow" else "" else trouble, list, own, { desk.type(phrase) }, { library ->
                 memory.mine = library
-                if (!library && !wanted) go(page?.scopes?.firstOrNull { it.title == "YouTube Music" }?.path ?: ("/search?q=" + android.net.Uri.encode(phrase)), Entry("", phrase), replace = true, way = 0)
+                if (!library && !wanted) go(page?.scopes?.firstOrNull { it.title == "YouTube Music" }?.path ?: searchPath(phrase), Entry("", phrase), replace = true, way = 0)
             }, ended, if (open) screen.kind.name else screen.kind.shape, screen.kind::choose)
         }
         base == "/library" || base in collections -> {
