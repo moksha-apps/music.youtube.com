@@ -486,10 +486,11 @@ class MainActivity : ComponentActivity() {
         return here() && session.sound("player", !AUDIBLE) && here()
     }
 
-    /** Closes the player's browser, so nothing in it can be heard. True only when it is certainly gone. */
+    /** Closes the player's browser, so nothing in it can be heard. True only when it is certainly gone. No other place closes it. */
     private suspend fun shutPlayer(session: Session): Boolean {
         if (client !== session || !playerReady) return true
-        val gone = try { session.unmount("player") } catch (_: ClientFailure) { false }
+        // A page that stands in the window can't be closed there, so it goes behind first.
+        val gone = try { session.place("player", PagePlace.COVERED); session.unmount("player") } catch (_: ClientFailure) { false }
         if (gone) playerReady = false
         return gone || !playerReady
     }
@@ -536,17 +537,11 @@ class MainActivity : ComponentActivity() {
         transport?.clear(arranged)
         playing = false
         val session = client ?: return
+        val live = transport ?: return
         if (!playerReady || stop?.isActive == true) return
         stop = scope.launch {
-            try {
-                val muted = withTimeoutOrNull(CUT) { session.sound("player", true) } == true
-                val paused = muted && session.silence("player")
-                if (paused) session.place("player", PagePlace.COVERED)
-                else if (playerReady) {
-                    if (session.unmount("player")) playerReady = false
-                    else problem = "Could not confirm playback stopped. Check the player."
-                }
-            } catch (_: ClientFailure) { problem = "Player disconnected. Reopen the app." }
+            if (!live.silenced()) problem = "Could not confirm playback stopped. Press Stop to try again."
+            else if (playerReady) try { session.place("player", PagePlace.COVERED) } catch (_: ClientFailure) { problem = "Player disconnected. Reopen the app." }
         }
     }
 
@@ -1473,10 +1468,13 @@ class MainActivity : ComponentActivity() {
         val before = request
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var opened = false
+            var told = false
+            fun refused(why: String) { told = true; transport?.say?.invoke(why, "") {} }
             try {
                 before?.join()
                 stop?.join()
                 transport?.calmed()
+                if (transport?.loud == true) return@launch refused(UNSURE)
                 // Both browsers have to be mute before a song is asked for.
                 if (!quietSite(session)) {
                     transport?.say?.invoke("The website couldn’t be kept silent, so nothing was started. Try again.", "") {}
@@ -1524,7 +1522,7 @@ class MainActivity : ComponentActivity() {
                 if (request === coroutineContext[Job]) starting = false
                 if (!opened && request === coroutineContext[Job]) {
                     stopPlayer()
-                    if (isActive) problem = "Could not start playback. Try the site."
+                    if (isActive && !told) problem = "Could not start playback. Try the site."
                 }
             }
         }
@@ -1566,7 +1564,8 @@ class MainActivity : ComponentActivity() {
                 fun current() = foreground && !visiting && playing && owner == expected && session === client
                 if (!current() || session.accountScope("main") != expected || !current() ||
                     session.accountScope("player") != expected || !current()) return@launch
-                if (!hushPlayer(session)) {
+                transport?.calmed()
+                if (transport?.loud == true || !hushPlayer(session)) {
                     problem = "The player couldn’t be kept silent, so it stays closed."
                     return@launch
                 }
@@ -1614,6 +1613,12 @@ class MainActivity : ComponentActivity() {
             stopPlayer()
             stop?.join()
             if (!foreground || client !== session) return@launch
+            // The site would cover Stop.
+            if (transport?.loud == true) {
+                problem = "Could not confirm playback stopped. Press Stop to try again."
+                checkOwner()
+                return@launch
+            }
             // Whatever happens next, this profile counts as used from here on.
             if (!expose()) {
                 problem = "Could not save this step. Try again."

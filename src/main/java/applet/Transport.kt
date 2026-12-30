@@ -322,8 +322,9 @@ class Transport(private val context: Context, private val browser: Session,
     internal fun leave(why: End) { wait?.takeIf { it.pressed }?.let { end(it, Stall.START, why) } }
 
     /**
-     * Mutes and pauses the player at the same time and makes sure of both. The mute has [CUT], the pause and Android's own word [LULL].
-     * Without all three the player's browser closes.
+     * The one way to silence. It mutes and pauses the player at the same time and makes sure of both, then of Android's own word. An order
+     * that let the song out and was never answered can still come, so only a mute after it counts. In doubt the player's browser closes.
+     * If that isn't certain either, the song counts as loud: Stop stays and tries all of it again, and nothing new starts.
      */
     private fun calm(): Job {
         endRequest()
@@ -331,9 +332,13 @@ class Transport(private val context: Context, private val browser: Session,
         pauseRequest?.takeIf { it.isActive }?.let { return it }
         val out = loud
         val job = scope.launch {
-            val rest = async { withTimeoutOrNull(LULL) { try { browser.tell("player", "transport", JSONObject().put("action", "pause")) } catch (_: ClientFailure) { false } } == true }
-            val mute = withTimeoutOrNull(CUT) { hush() } == true
+            // A page that still loads takes a while to answer. While the song may be out there is no time for that.
+            val rest = async { withTimeoutOrNull(if (out) LULL else SETTLE) { while (!pause()) delay(160); true } == true }
+            val late = release?.takeIf { it.isActive }
+            var mute = withTimeoutOrNull(CUT) { hush() } == true
+            if (late != null) mute = withTimeoutOrNull(LULL) { late.join() } != null && withTimeoutOrNull(CUT) { hush() } == true
             val doubt = when {
+                closing?.isActive == true -> "player still closing"
                 !mute -> "mute not confirmed"
                 !rest.await() -> "pause not confirmed"
                 out && withTimeoutOrNull(LULL) { while (ears.players > before) delay(LOOK / 2); true } == null -> "player still heard"
@@ -342,16 +347,25 @@ class Transport(private val context: Context, private val browser: Session,
             if (doubt != null) {
                 rest.cancel()
                 note("silence", doubt)
-                val closed = withTimeoutOrNull(SHUT) { shut() } == true
+                val close = closing?.takeIf { it.isActive } ?: scope.async { shut() }.also { closing = it }
+                val closed = withTimeoutOrNull(SHUT) { close.await() } == true
                 note("silence", if (closed) "player closed" else "not confirmed")
-                interrupt()
-                if (!closed) return@launch
-            }
-            loud = false
+                loud = !closed
+                // A close that takes longer still counts once it is certain.
+                if (!closed) scope.launch { if (close.await()) loud = false }
+                // A song that was pressed meanwhile opens the player again.
+                if (wait == null) interrupt()
+            } else loud = false
         }
         pauseRequest = job
         return job
     }
+    private suspend fun pause() = try { browser.tell("player", "transport", JSONObject().put("action", "pause")) } catch (_: ClientFailure) { false }
+    // The order that let the song out, and the player's browser on its way out.
+    private var release: Deferred<Boolean>? = null
+    private var closing: Deferred<Boolean>? = null
+    /** Silences the player for whoever closes it, and waits for that. False when it isn't certain. */
+    internal suspend fun silenced(): Boolean { calm().join(); return !loud }
     /** Waits until the song before is quiet. */
     internal suspend fun calmed() { pauseRequest?.join() }
 
@@ -439,13 +453,10 @@ class Transport(private val context: Context, private val browser: Session,
             if (taken != true) return@launch over(if (taken == null) End.REPLY else End.PAGE)
             off()?.let { return@launch over(it) }
             turn.open = true
-            // The answer can come after its time, or after the run has ended. The sound it brings goes off again.
+            // The answer can come after its time, or after the run has ended. Whoever ends the run waits for it.
             val reply = scope.async { restoreSound() }
+            release = reply
             val open = withTimeoutOrNull(CUT) { reply.await() }
-            if (open == null || wait !== turn) scope.launch {
-                reply.join()
-                if (withTimeoutOrNull(CUT) { hush() } != true && withTimeoutOrNull(SHUT) { shut() } != true) note("silence", "not confirmed")
-            }
             if (open != true || wait !== turn) return@launch over(End.REPLY)
             note("run", "out")
             endRequest()
@@ -1227,6 +1238,7 @@ class Transport(private val context: Context, private val browser: Session,
         // Only the very song that was pressed can be tried. What the site would choose is not known before.
         if (startsPlayback && action != "play" && ALONE) return refuse(action)
         if (action == "play" && item.playing) return
+        if (startsPlayback && loud && pauseRequest?.isActive != true && wait == null) return say(UNSURE, "") {}
         if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
         val turn = when {
             !startsPlayback -> null

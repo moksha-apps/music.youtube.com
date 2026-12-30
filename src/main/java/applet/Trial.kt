@@ -42,12 +42,17 @@ internal const val TRY = 1_500L
 internal const val CUT = 250L
 /** How long the page may take to pause, and Android to stop hearing it. */
 internal const val LULL = 1_000L
+/** The same for a page that may still load, while nothing can be heard. */
+internal const val SETTLE = 2_200L
 /** How long closing the player may take. */
 internal const val SHUT = 1_000L
 /** How long the page may take to answer a start. The site loads the song before it does. */
 internal const val REPLY = 12_000L
 /** How often everything is looked at while the song is out. */
 internal const val LOOK = 100L
+
+/** Said when something else is asked for while the player could still be heard. */
+internal const val UNSURE = "The last song may still be playing. Press Stop first."
 
 /** Why a song that was out, or on its way, ended. The [word] is all that the log says. */
 enum class End(val word: String, val text: String = "") {
