@@ -476,10 +476,10 @@ internal fun rateName(speed: Float) = (if (speed % 1f == 0f) speed.toInt().toStr
     }
 }
 
-@Composable internal fun Spinner(tint: Color, side: Int = 28) {
+@Composable internal fun Spinner(tint: Color, side: Int = 28, modifier: Modifier = Modifier.semantics { contentDescription = "Loading" }, stroke: Float = 2.5f) {
     val turn = rememberInfiniteTransition("wait").animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "wait")
-    Canvas(Modifier.size(side.dp).semantics { contentDescription = "Loading" }) {
-        drawArc(tint, turn.value, 270f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+    Canvas(modifier.size(side.dp)) {
+        drawArc(tint, turn.value, 270f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke.dp.toPx(), cap = StrokeCap.Round))
     }
 }
 

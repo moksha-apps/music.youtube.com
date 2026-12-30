@@ -218,23 +218,20 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         val stands get() = turn == app.visits && serial == app.place.serial && above == stage.stack && app.foreground && !app.visiting &&
             who != null && (app.owner ?: app.lastOwner) == who
     }
-    /** Brings the site back to the page in front when it is elsewhere, and goes on with what it shows there, unless the [visit] ended. */
-    private fun there(visit: Visit, then: (Page) -> Unit) {
-        site?.live?.let { return then(it) }
-        if (standing) return late()
-        app.reload(renew = false)
-        scope.launch {
+    /** Brings the site back to the page in front when it is elsewhere, and says what it shows there. Null when it didn't, or when the [visit] ended. */
+    private suspend fun there(visit: Visit): Page? {
+        site?.live?.let { return it }
+        if (!standing) {
+            app.reload(renew = false)
             withTimeoutOrNull(20_000) { snapshotFlow { !visit.stands || app.owner != null && site?.live != null }.first { it } }
-            if (visit.stands) site?.live?.takeIf { app.owner != null }?.let(then) ?: late()
+            if (!visit.stands) return null
+            site?.live?.takeIf { app.owner != null }?.let { return it }
         }
+        late()
+        return null
     }
-    /** Waits until [source] has the rows with [title] turned [on], or off. Until then, and when they don't come, the rows on screen stay. */
-    private fun await(title: String, on: Boolean, source: Browser, visit: Visit) {
-        scope.launch {
-            if (!source.answer(title, on) { visit.stands && site === source } && visit.stands)
-                said.show("YouTube Music hasn’t confirmed $title. These are the rows from before.", "Refresh") { if (visit.stands) app.reload() }
-        }
-    }
+    /** Starts at once, before anything else can be pressed. */
+    private fun now(work: suspend CoroutineScope.() -> Unit) = scope.launch(start = CoroutineStart.UNDISPATCHED, block = work)
     private fun late() = said.show("YouTube Music didn’t answer. Pull down to load this page again.")
     /** Presses can only name a row the site still has. */
     private fun live(entry: Entry) = entry.menu.isNotEmpty() && entry.document == app.document && standing
@@ -325,13 +322,13 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         if (!standing || reading?.isActive == true) return
         val visit = Visit()
         reading = scope.launch {
-            snapshotFlow { source.pending }.first { it == null }
+            snapshotFlow { awaited }.first { it == null }
             val found = source.rest { site === source && app.owner != null }
             if (found == Rest.Changed && visit.stands) changed(visit)
         }
     }
     private fun changed(visit: Visit) = said.show("This page changed on YouTube Music. Refresh it to see the rest.", "Refresh") { if (visit.stands) app.reload() }
-    private fun waiting() = site?.pending?.also { said.show("The rows for $it are still on their way. Try again in a moment.") } != null
+    private fun waiting() = awaited?.also { said.show("The rows for $it are still on their way. Try again in a moment.") } != null
     override fun rest() {
         if (browser?.page == null || reading?.isActive == true || waiting()) return
         val visit = Visit()
@@ -355,33 +352,44 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         if (guest) return ask("Open ${entry.title} on YouTube Music?", "Sign in to browse moods here.", "Open page") { visit() }
         if (busyPage()) return
         val visit = Visit()
-        there(visit) { page ->
+        now {
+            val page = there(visit) ?: return@now
             val moods = page.rows.filter { it.path.startsWith("mood:") && it.title == entry.title && it.section == entry.section }
             // The very button, while its page is still open. A name leads to another one only when nothing else has it.
-            val now = moods.firstOrNull { it.path == entry.path } ?: moods.singleOrNull() ?: return@there refused("This mood changed. Pull down to refresh the page.")
+            val now = moods.firstOrNull { it.path == entry.path } ?: moods.singleOrNull() ?: return@now refused("This mood changed. Pull down to refresh the page.")
             app.choose(now.path.removePrefix("mood:"), now.title, true, null, visit::stands) { if (it == null) late() else if (!it) refused("This mood changed. Pull down to refresh the page.") }
         }
     }
     /** Says so when the page is still on its way or follows another press. */
     private fun busyPage() = (app.owner == null || app.changingPage).also { if (it) said.show("This page is still loading. Try again in a moment.") }
+    /** The filter that was pressed last, from the tap until its rows are here or it is clear that they don't come. */
+    override var awaited by mutableStateOf<String?>(null)
+        private set
     override fun filter(filter: SiteFilter) {
         if (guest) return ask("Sign in for ${filter.title}?", "The filters work once you sign in.", "Sign in") { signIn() }
-        if (busyPage()) return
+        if (waiting() || busyPage()) return
         val unsure = "YouTube Music doesn’t say whether ${filter.title} is on. Choose it on the page."
         if (!filter.known) return refused(unsure)
-        if (waiting()) return
         val on = !filter.selected
         reading?.cancel()
         val visit = Visit()
-        there(visit) { page ->
-            val named = page.filters.filter { it.title == filter.title }
-            val now = named.firstOrNull { it.token == filter.token } ?: named.singleOrNull() ?: return@there refused("That filter changed. Pull down to refresh the page.")
-            if (!now.known) return@there refused(unsure)
-            val source = site ?: return@there late()
-            source.stay()
-            fun take() = await(now.title, on, source, visit)
-            if (now.selected == on) take()
-            else app.choose(now.token, now.title, false, on, visit::stands) { if (it == null) late() else if (it) take() else refused("That filter changed. Pull down to refresh the page.") }
+        now {
+            awaited = filter.title
+            try {
+                val page = there(visit) ?: return@now
+                val source = site ?: return@now late()
+                val named = page.filters.filter { it.title == filter.title }
+                val now = named.firstOrNull { it.token == filter.token } ?: named.singleOrNull() ?: return@now refused("That filter changed. Pull down to refresh the page.")
+                if (!now.known) return@now refused(unsure)
+                source.stay()
+                // What to say when the site didn't take the press.
+                var no by mutableStateOf<(() -> Unit)?>(null)
+                if (now.selected != on) app.choose(now.token, now.title, false, on, visit::stands) {
+                    if (it == null) no = { late() } else if (!it) no = { refused("That filter changed. Pull down to refresh the page.") }
+                }
+                val came = source.answer(now.title, on) { no == null && visit.stands && site === source && app.owner != null }
+                if (!came && visit.stands) no?.invoke() ?: said.show("YouTube Music hasn’t confirmed ${now.title}. These are the rows from before.", "Refresh") { if (visit.stands) app.reload() }
+            } finally { awaited = null }
         }
     }
     override fun cast() {
@@ -451,9 +459,10 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         val old = browser?.page ?: return
         reading?.cancel()
         val visit = Visit()
-        there(visit) { page ->
+        now {
+            val page = there(visit) ?: return@now
             val named = page.choosers.filter { it.title == button.title && it.opens }
-            val now = (named.firstOrNull { it.token == button.token } ?: named.singleOrNull())?.takeIf { page.extends(old) } ?: return@there refused("That list changed. Pull down to refresh the page.")
+            val now = (named.firstOrNull { it.token == button.token } ?: named.singleOrNull())?.takeIf { page.extends(old) } ?: return@now refused("That list changed. Pull down to refresh the page.")
             stage.show(if (route.substringBefore('?') == "/charts") Local.Options("Charts for", find = "Find a country") else Local.Options(now.title), main.start { ask("pagePress", JSONObject().put("document", app.document).put("route", route).put("token", now.token).put("title", now.title)) })
         }
     }

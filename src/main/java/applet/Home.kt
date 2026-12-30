@@ -97,7 +97,7 @@ internal fun LazyListScope.foot(page: Page?, ended: Boolean) {
                     if (page.rows.isEmpty()) item("empty") { Nothing(page, "Nothing here yet", "The site has nothing for Home right now.") }
                     if (page.filters.isNotEmpty()) item("moods") {
                         LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp), chips, PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(page.filters, { it.token.ifEmpty { it.title } }) { Chip(it.title, it.selected) { host.filter(it) } }
+                            items(page.filters, { it.token.ifEmpty { it.title } }) { Chip(it.title, it.selected, waiting = it.title == host.awaited) { host.filter(it) } }
                         }
                     }
                     page.shelves.forEach { shelf ->

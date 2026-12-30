@@ -320,9 +320,6 @@ internal class Browser(private val session: Session, val document: String, val p
     /** True once [page] came from this very document. */
     var own by mutableStateOf(false)
         private set
-    /** The filter whose rows are awaited. */
-    var pending by mutableStateOf<String?>(null)
-        private set
     /** What a choice was settled with. It was read in time, and it alone is shown for it, however long a finger rests on the page. */
     private class Decision(val page: Page, val free: Boolean, val stands: () -> Boolean)
     private var decision: Decision? = null
@@ -486,10 +483,7 @@ internal class Browser(private val session: Session, val document: String, val p
      */
     suspend fun answer(title: String, on: Boolean, stands: () -> Boolean): Boolean {
         stay()
-        pending = title
-        val answer = try {
-            withTimeoutOrNull(FILTER) { snapshotFlow { stands() to live?.takeIf { it.answers(title, on) } }.first { (here, found) -> !here || found != null }.second }
-        } finally { pending = null }
+        val answer = withTimeoutOrNull(FILTER) { snapshotFlow { stands() to live?.takeIf { it.answers(title, on) } }.first { (here, found) -> !here || found != null }.second }
         if (answer == null || !stands()) return false
         ended = false
         decision = Decision(answer, true, stands)

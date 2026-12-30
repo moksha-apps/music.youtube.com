@@ -48,6 +48,8 @@ internal interface Host {
     fun turnTo(path: String, hint: Entry?) {}
     fun mood(entry: Entry) {}
     fun filter(filter: SiteFilter) {}
+    /** The filter whose rows are on their way. */
+    val awaited: String? get() = null
     /** Opens the site at this page, for Subscribe or Save to library. */
     fun header(entry: Entry, button: HeaderButton) {}
     fun more(shelf: Shelf) {}
