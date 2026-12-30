@@ -217,6 +217,7 @@ class MainActivity : ComponentActivity() {
                     { shutPlayer(session) }, { playerDocument }, ::hindrance) { owner }
                 made.proven = { owner?.let { who -> Holder(current, who) } }
                 made.playWaiting = { entry -> play(entry.path, true) }
+                made.retired = ::retire
                 made.say = { text, action, run -> stage?.messages?.show(text, action, run = run) }
                 transport = made
                 client = session
@@ -925,6 +926,15 @@ class MainActivity : ComponentActivity() {
 
     /** The song that was asked for and has not been heard yet. The last position stays until it is. */
     private var wish: Spot? = null
+    /** The song of the last press, as its row named it. The player's page can take a while to name it, or not name it at all. */
+    internal var pressed by mutableStateOf<Spot?>(null)
+        private set
+    /** Closes the player after its one song. The song stays in the bar, stopped, and only a new press starts it. */
+    private fun retire() {
+        pressed?.let { song -> if (resume.of(current, song.owner).let { it?.id != song.id || it.title.isEmpty() }) resume.keep(current, song, true) }
+        wish = null
+        stopPlayer()
+    }
     /** A position the player did not get back to. What plays before it does not replace it. */
     private var unreached: Spot? = null
 
@@ -976,7 +986,7 @@ class MainActivity : ComponentActivity() {
     /** Opens the player again for the song that waits, at its position. */
     internal fun goOn(spot: Spot) {
         if (spot != resting) return
-        if (play(spot.path, second = spot.second)) {
+        if (play(spot.path, second = spot.second, title = spot.title, artist = spot.artist, image = spot.image)) {
             if (spot.second > 0) returnTo(spot, false)
         }
     }
@@ -1444,7 +1454,7 @@ class MainActivity : ComponentActivity() {
     internal var starting by mutableStateOf(false)
 
     /** False when nothing was started, for example because another start is still under way. */
-    internal fun play(destination: String, keep: Boolean = false, second: Long = 0): Boolean {
+    internal fun play(destination: String, keep: Boolean = false, second: Long = 0, title: String = "", artist: String = "", image: String = ""): Boolean {
         val session = client ?: return false
         val expected = owner ?: return false
         if (!destination.startsWith("/watch?") || request?.isActive == true) return false
@@ -1455,6 +1465,7 @@ class MainActivity : ComponentActivity() {
         // Another song is no reason to forget the timer.
         stopPlayer(keep, timer = true)
         wish = Spot(expected, id, destination)
+        pressed = Spot(expected, id, destination, title = title, artist = artist, image = image)
         unreached = null
         wandered = false
         starting = true

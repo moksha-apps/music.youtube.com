@@ -119,7 +119,8 @@ internal enum class Tab(val title: String, val path: String, val symbol: Symbol)
             // Music that is on its way can be stopped, also while its row has no name or stands still.
             val sounds = track.playing || coming && !track.failed
             PlayPause(sounds, Cream, 22, !track.pauseOnly || sounds) { press(if (sounds) "pause" else "play") }
-            if (!track.episode) Tool(Symbol.Next, "Next", tint = Cream, enabled = "next" in track.controls && !track.pauseOnly) { press("next") }
+            if (!track.episode && ALONE) Unit
+            else if (!track.episode) Tool(Symbol.Next, "Next", tint = Cream, enabled = "next" in track.controls && !track.pauseOnly) { press("next") }
             else Tool(Symbol.Forward, "Forward 15 seconds", tint = Cream, enabled = !track.pauseOnly) { press("forward") }
         }
     }

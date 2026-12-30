@@ -303,11 +303,16 @@ class Transport(private val context: Context, private val browser: Session,
         val quiet = calm()
         present()
         if (end?.text?.isNotEmpty() == true) say(end.text, "") {} else if (missing && end == null) say("The song didn’t start.", "") {}
+        if (out) return retire(quiet)
         scope.launch {
             quiet.join()
             if (stall == why && wait == null && token == generation) cleared = true
         }
     }
+    /** Once the song that was out is quiet, nothing is left for its player to do. While that isn't certain, Stop stays. */
+    private fun retire(quiet: Job) { if (ALONE) scope.launch { quiet.join(); if (!loud && wait == null) retired() } }
+    /** Closes the player of a song that was out and leaves the song itself behind, to be pressed again. */
+    internal var retired: () -> Unit = {}
 
     /** Whether the song could be heard. Stop stays in front of everything until it certainly can't. */
     internal var loud by mutableStateOf(false)
@@ -1157,7 +1162,7 @@ class Transport(private val context: Context, private val browser: Session,
                             proof = data.optString("proof")
                             val buttons = data.optJSONArray("controls")
                             val controls = if (buttons == null) emptySet() else
-                                (0 until buttons.length()).map { buttons.optString(it) }.toSet()
+                                (0 until buttons.length()).map { buttons.optString(it) }.filter { !ALONE || it != "next" && it != "previous" }.toSet()
                             val labels = data.optJSONArray("tabs")
                             val tabs = if (labels == null) emptyList() else
                                 (0 until labels.length()).map { labels.optString(it) }
@@ -1221,10 +1226,12 @@ class Transport(private val context: Context, private val browser: Session,
                 press: String? = null, wanted: String = "", onRefused: (() -> Unit)? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
             if (wait?.pressed == true) note("run", End.STOP.word)
+            val out = wait?.open == true || loud
             wait?.open = false
             rest()
             cancelStart()
-            calm()
+            val quiet = calm()
+            if (out) retire(quiet)
             return
         }
         if (action == "previous") { stopGuide(); left = track?.id.orEmpty() }

@@ -300,7 +300,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         // A tap that can't be followed yet is answered all the same.
         if (app.owner == null) return said.show("Still checking your account. Try again in a moment.")
         stage.video = false
-        if (!app.play(path)) said.show(if (app.starting) "Another song is starting. Pause it first." else "This song can’t be played here.")
+        if (!app.play(path, title = hint?.title.orEmpty(), artist = hint?.credits?.firstOrNull()?.title ?: hint?.subtitle.orEmpty(), image = hint?.image.orEmpty())) said.show(if (app.starting) "Another song is starting. Pause it first." else "This song can’t be played here.")
     }
     override fun back() { app.back() }
     override fun retry() { app.reload() }
@@ -601,7 +601,11 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
 
     fun now(): Now {
         val live = transport
-        val track = live?.track
+        val track = live?.track?.let { row ->
+            // The page doesn't always name its song. A press knows which one it was.
+            val song = app.pressed?.takeIf { row.title.isBlank() && !row.ad && it.title.isNotEmpty() && it.owner == app.owner && (live.coming || live.stall != null) }
+            if (song == null) row else row.copy(title = song.title, artist = song.artist, image = song.image)
+        }
         if (track == null) app.resting?.let { return Now(resting(it)) }
         return Now(track, live?.rating.orEmpty(), live?.links.orEmpty(), live?.error.orEmpty(), live?.sleepAt ?: 0,
             track != null && live.sleepsAfter && live.sleepAtEnd == track.id, track == null,
