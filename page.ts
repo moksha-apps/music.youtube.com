@@ -210,6 +210,8 @@ type Press = {
   leaves: boolean; back: boolean; turned: boolean;
   /** One unbroken piece of the song: whose it is, where it began, and the last look at it. */
   id: string; from: number; at: number; seen: number;
+  /** The piece of sound that is measured, as {@link pieceNow} counts it. */
+  piece: number;
   heard: string;
   /** The app has let the song out for a short while. From here on whatever is not that song, playing on, ends it. */
   open?: boolean;
@@ -286,7 +288,7 @@ function begin(doc: Document, media: HTMLMediaElement, args: Asked, leaves: bool
   if (args.press === undefined) return true;
   if (!args.press || !Number.isFinite(args.left) || args.left! <= 0 || args.left! > 90_000) return false;
   const mine: Press = press = {token: args.press, wanted: args.wanted ?? '', until: clock() + args.left!, leaves, back: args.action === 'previous',
-    turned: !leaves, id: '', from: 0, at: media.currentTime, seen: clock(), heard: ''};
+    turned: !leaves, id: '', from: 0, at: media.currentTime, seen: clock(), piece: pieceNow(media), heard: ''};
   window.setTimeout(() => {
     if (press !== mine) return;
     hold();
@@ -295,7 +297,7 @@ function begin(doc: Document, media: HTMLMediaElement, args: Asked, leaves: bool
   return true;
 }
 
-/** Follows the song in fractions of a second. A pause, an ad, a wait or a jump begins the second again. */
+/** Follows the song in fractions of a second. A pause, an ad, a wait, a jump or another piece of sound begins the second again. */
 function measure(doc: Document, media: HTMLMediaElement) {
   const turn = press;
   if (!turn) return;
@@ -307,12 +309,13 @@ function measure(doc: Document, media: HTMLMediaElement) {
   const id = now < turn.until ? activeItem(doc) : null;
   const off = now >= turn.until ? 'time' : !principal() ? 'account' : inAd(doc) ? 'ad' : !id || turn.wanted && turn.wanted !== id ? 'other song' :
     media.paused || media.ended ? 'paused' : media.seeking || media.readyState < 3 ? 'loading' : !turn.turned ? 'song before' : '';
-  const jump = turn.id !== id || step < 0 || Math.abs(step - time) > 0.5 * Math.max(1, media.playbackRate);
+  const held = pieceNow(media), jump = turn.piece !== held || turn.id !== id || step < 0 || Math.abs(step - time) > 0.5 * Math.max(1, media.playbackRate);
   if (turn.open) {
     const end = off || (stillThere(doc) ? 'site asks' : jump ? 'jump' : '');
     if (end) { refused = `run: ${end}`; hold(); pause(doc); }
     return;
   }
+  turn.piece = held;
   if (off || !id) {
     turn.id = turn.heard = '';
     return;
@@ -2401,7 +2404,7 @@ startAgent(definePageModule({
       }
       lastCover = image;
       const asked = stillThere(doc);
-      const info = { proof, ...(restAt === id && {rests: true}), ...(press?.heard === id && media && {heard: press.token, piece: pieceNow(media)}), ...(refused && {refused}), ...(lost && {lost}), controls, mode, ...(asked && {still: tokenFor(asked)}),
+      const info = { proof, ...(restAt === id && {rests: true}), ...(press?.heard === id && press.piece === pieceNow(media) && {heard: press.token, piece: press.piece}), ...(refused && {refused}), ...(lost && {lost}), controls, mode, ...(asked && {still: tokenFor(asked)}),
         videoMenu: videoMenu(doc, media)?.token, songMenu: songMenu(doc)?.token,
         rating: playerRating(doc, id),
         image: image !== oldCover && image.length <= 2048 && image.startsWith('https://') ? image : '',
@@ -2440,6 +2443,9 @@ startAgent(definePageModule({
       const media = e?.target as HTMLMediaElement | undefined;
       if (event === 'emptied') piece++;
       if (press && media && media === doc.querySelector('video,audio') && (event !== 'seeked' || press.back && media.currentTime < 1)) press.turned = true;
+      // What was measured, or is out, belonged to the sound that was just let go.
+      const current = event === 'emptied' && doc.querySelector<HTMLMediaElement>('video,audio');
+      if (current) measure(doc, current);
       // The player has let go of the song to stop after, so whatever loads now comes after it.
       if (restAt && event === 'emptied' && closing && !blocked && !inAd(doc)) restNow(doc);
       else if (restAt) watchRest(doc);
