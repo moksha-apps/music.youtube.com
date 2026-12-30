@@ -610,8 +610,8 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     fun now(): Now {
         val live = transport
         val track = live?.track?.let { row ->
-            // The page doesn't always name its song. A press knows which one it was.
-            val song = app.pressed?.takeIf { row.title.isBlank() && !row.ad && it.title.isNotEmpty() && it.owner == app.owner && (live.coming || live.stall != null) }
+            // The page doesn't always name its song. A press can, but only the song it was for, not another one the site opened.
+            val song = app.pressed?.takeIf { row.title.isBlank() && !row.ad && it.title.isNotEmpty() && it.id == row.id && it.owner == app.owner && (live.coming || live.stall != null) }
             if (song == null) row else row.copy(title = song.title, artist = song.artist, image = song.image)
         }
         if (track == null) app.resting?.let { return Now(resting(it)) }
