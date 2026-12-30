@@ -58,11 +58,12 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
                                      display: (String?, Boolean?) -> Unit, ended: Boolean = false, face: String = "", known: Boolean = true, kind: (String) -> Unit = {}) {
     val host = LocalHost.current
     val sorting = over<String>()
-    val site = page?.choosers?.firstOrNull()
     // Only the mixed list, the playlists and the songs can be put in another order. Albums are always covers, and people and shows always rows.
     val mixed = path == "/library" || path == "/library/playlists"
     val sortable = mixed || path == SONGS
     val sorted = if (sortable) order else "Site order"
+    // The site's own button names the site's order. While the rows stand in another one it would be wrong.
+    val site = page?.choosers?.firstOrNull()?.takeIf { sorted == "Site order" }
     val tiles = path == "/library/albums" || mixed && grid
     val rows = remember(page, sorted, tiles) {
         val found = page?.rows.orEmpty().filterNot { path == SONGS && it.shufflesAll }.map { lineOf(it, path, tiles) }
@@ -78,7 +79,7 @@ private fun listIn(entry: Entry) = android.net.Uri.parse(entry.path).takeIf { it
     val lists = remember(rows, podcasts) { if (podcasts) rows.groupBy(::listIn) else emptyMap() }
     val shows = remember(rows, lists) { if (podcasts) rows.filter { row -> episodeLists.none { (id) -> lists[id].orEmpty().any { it === row } } } else rows }
     val sure = known && page != null
-    val sort: @Composable () -> Unit = { if (!sure) Unknown(112) else Chip(site?.title ?: nameOf(order, path), false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting.value = order } }
+    val sort: @Composable () -> Unit = { if (!sure) Unknown(112) else Chip(site?.title ?: nameOf(sorted, path), false, after = Symbol.Down) { if (site != null) host.choose(site) else sorting.value = sorted } }
     Endless(list, page)
     Column(Modifier.fillMaxSize()) {
         TopBar("Library", face)
