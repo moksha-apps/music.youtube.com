@@ -25,10 +25,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /**
- * Whether this build may ever let sound out. While it is false both browsers stay muted, and a song that is pressed plays for a moment in
- * silence. That moment goes through every step that sound would need: one press, one song, one end.
+ * Whether the one song that was pressed and checked may be heard. While it is false that song plays for a moment in silence, and goes
+ * through every step that sound would need. It decides nothing else: the rest follows [ALONE], and the website itself is always mute.
  */
 internal const val AUDIBLE = false
+
+/**
+ * This version plays one song that a person pressed, and nothing after it. Next, Previous, the site's queue, headsets, the notification
+ * and everything that would start by itself stay off. Pause always works.
+ */
+internal const val ALONE = true
 
 /** How long a song may play once it is let out. */
 internal const val TRY = 1_500L
@@ -46,7 +52,7 @@ internal const val LOOK = 100L
 /** Why a song that was out, or on its way, ended. The [word] is all that the log says. */
 enum class End(val word: String, val text: String = "") {
     STOP("stop pressed"),
-    TIME("time over", "The song played for a moment without sound. This version keeps the sound off."),
+    TIME("time over", if (AUDIBLE) "The song played for a moment. This version stops it after that." else "The song played for a moment without sound. This version keeps the sound off."),
     AWAY("app not in front"),
     WINDOW("window not in front", "Something came in front, so the song was stopped."),
     CALL("call", "A call came in, so the song was stopped."),

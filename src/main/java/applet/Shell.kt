@@ -618,7 +618,7 @@ private fun Tab?.rank() = this?.ordinal ?: 9
     val still = desk?.still.orEmpty()
     LaunchedEffect(still) {
         // This build doesn't press the site's button. The song has ended, and the message says why.
-        if (still.isEmpty() || desk == null || !AUDIBLE) return@LaunchedEffect
+        if (still.isEmpty() || desk == null || ALONE) return@LaunchedEffect
         val asked = Question("Still listening?", "The music paused after a few quiet hours.", "Keep playing", "Stop", refuse = desk::stopMusic, plain = true) { desk.goOn(still) }
         stage.question = asked
         // The site can take its question back, for example when playback goes on elsewhere.

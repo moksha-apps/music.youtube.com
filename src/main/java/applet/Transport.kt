@@ -600,8 +600,15 @@ class Transport(private val context: Context, private val browser: Session,
     internal val stays get() = failure.let { it != null && it.owner to it.id == stayed }
     internal fun stay(shown: Failure) { if (shown == failure) stayed = shown.owner to shown.id }
 
-    /** Leaves a song the site can't play where it is and goes on with the next one added here. False when there is none. */
-    internal fun skipFailed(): Boolean = takeWaiting()
+    /**
+     * Leaves a song the site can't play where it is and goes on with the next one added here. False when nothing was started. Alone, that
+     * song is only offered, and pressing it is a press like any other.
+     */
+    internal fun skipFailed(): Boolean {
+        if (!ALONE) return takeWaiting()
+        track?.let(::offer)
+        return false
+    }
 
     /** Whether something that began by itself at [since] may still go on. */
     internal fun goesOn(since: Int) = mark == since
@@ -652,7 +659,7 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** Skips to what this screen says comes next. */
     internal fun next() {
-        if (!AUDIBLE) return refuse("next")
+        if (ALONE) return refuse("next")
         stopGuide()
         val live = track ?: return
         if (live.pauseOnly) return
@@ -674,7 +681,7 @@ class Transport(private val context: Context, private val browser: Session,
         if (handed == done.id || done.pauseOnly || queueRequest != null || guide?.isActive == true) return
         handed = done.id
         // A song is tried alone. What waits after it is offered and never starts by itself.
-        if (stopped || !AUDIBLE) return offer(done)
+        if (stopped || ALONE) return offer(done)
         if (one(done.repeatLabel) || takeWaiting()) return
         val plan = queuePlan ?: return
         val at = playedAt?.takeIf { it.first == done.id }?.second
@@ -690,7 +697,7 @@ class Transport(private val context: Context, private val browser: Session,
     private fun offer(done: Track) {
         if (one(done.repeatLabel)) return
         waiting.firstOrNull { !it.tried }?.let { song -> return say("Your added song is still waiting.", "Play it") { playAdded(song) } }
-        if (!AUDIBLE) return
+        if (ALONE) return
         val plan = queuePlan ?: return
         val at = playedAt?.takeIf { it.first == done.id }?.second ?: return
         if (natural(plan, at) || plan.next(at) == null) return
@@ -847,7 +854,7 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** False when nothing was asked of the site. */
     private fun select(row: JSONObject): Boolean {
-        if (!AUDIBLE) { refuse("queuePlay"); return false }
+        if (ALONE) { refuse("queuePlay"); return false }
         val live = track ?: return false
         if (owner == null || owner != currentOwner() || live.pauseOnly || row.optString("id") != live.id || !row.optBoolean("playable") ||
             row.optBoolean("selected") || queueRequest != null) return false
@@ -1168,7 +1175,7 @@ class Transport(private val context: Context, private val browser: Session,
                             data.optString("refused").let { if (it != refusal) { refusal = it; if (it.matches(condition)) note("page", it) } }
                             wait?.takeIf { it.pressed }?.let { turn ->
                                 if (data.has("piece")) turn.piece = data.optInt("piece")
-                                if (still.isNotEmpty() && turn.asked > 0 && !AUDIBLE) end(turn, Stall.START, End.ASKED)
+                                if (still.isNotEmpty() && turn.asked > 0 && ALONE) end(turn, Stall.START, End.ASKED)
                                 else if (data.optString("heard") == turn.token) sound(turn, next)
                                 // The page ended it: the song was paused, or the time was up.
                                 else if (data.optString("lost") == turn.token)
@@ -1218,7 +1225,7 @@ class Transport(private val context: Context, private val browser: Session,
         if (item.pauseOnly && !skip) return
         val startsPlayback = action == "play" || action == "queuePlay" || action == "next" || action == "previous" || action == "still"
         // Only the very song that was pressed can be tried. What the site would choose is not known before.
-        if (startsPlayback && action != "play" && !AUDIBLE) return refuse(action)
+        if (startsPlayback && action != "play" && ALONE) return refuse(action)
         if (action == "play" && item.playing) return
         if (startsPlayback && (starting?.isActive == true || pauseRequest?.isActive == true)) return
         val turn = when {
@@ -1368,7 +1375,7 @@ class Transport(private val context: Context, private val browser: Session,
         val token = generation
         val session = media ?: MediaSession(context, "Music").also { media = it }
         // A press outside the app can only stop here.
-        val buttons = if (coming || stall != null || !AUDIBLE) null else next.mediaButtons()
+        val buttons = if (coming || stall != null || ALONE) null else next.mediaButtons()
         if (buttons == null) {
             onlyPause(session, token, when {
                 next.failed -> PlaybackState.STATE_ERROR
