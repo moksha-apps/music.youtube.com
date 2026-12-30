@@ -990,8 +990,9 @@ class MainActivity : ComponentActivity() {
         if (on) placeVideo(androidx.compose.ui.geometry.Rect(0f, 0f, 0f, 0f)).also {
             playerRoot.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
-        requestedOrientation = if (on) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        fullScreen.show(on, foreground)
     }
+    private val fullScreen by lazy { FullScreen(this) }
 
     /**
      * Selects the profile at [index]. [sign] is the sign-in that goes on there, or null when none does, and [made] the profile that
@@ -1715,7 +1716,18 @@ class MainActivity : ComponentActivity() {
         if (visiting) recoverVisit() else if (returnToCatalog) resumeCatalog() else checkOwner()
     }
 
+    override fun onResume() {
+        super.onResume()
+        fullScreen.front(true)
+    }
+
+    override fun onPause() {
+        fullScreen.front(false)
+        super.onPause()
+    }
+
     override fun onStop() {
+        fullScreen.free()
         soundDialog?.dismiss()
         if (visibleSite == "player") {
             interruptedPlayer = true
