@@ -614,6 +614,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
         return when (live?.stall) {
             null -> if (live?.slow != true) "" else if (track?.ad == true) "This ad is taking longer than usual." else "This song is taking longer than usual."
             Transport.Stall.START -> "This song didn’t start."
+            Transport.Stall.LOST -> "Playback couldn’t be confirmed."
             Transport.Stall.SAME -> "The song didn’t change, so the music is paused."
             Transport.Stall.OTHER -> "YouTube Music opened a different song, so it is paused."
             Transport.Stall.AD -> "An ad is in the way. It can only go on in YouTube Music’s own player."

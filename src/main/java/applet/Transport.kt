@@ -159,7 +159,7 @@ class Transport(private val context: Context, private val browser: Session,
     /** How often that has happened. Everything that starts by itself keeps the count it began with and ends when it has changed. */
     private var pauses by mutableIntStateOf(0)
     /** Why music that was asked for didn't come. It is paused and muted by then, and only a new press starts anything. */
-    internal enum class Stall { START, AD, /** The song from before played on. */ SAME, /** Another song than the chosen one came. */ OTHER }
+    internal enum class Stall { START, /** The page never said whether it started. */ LOST, AD, /** The song from before played on. */ SAME, /** Another song than the chosen one came. */ OTHER }
     internal var stall by mutableStateOf<Stall?>(null)
         private set
 
@@ -249,7 +249,7 @@ class Transport(private val context: Context, private val browser: Session,
     }
     /** What the page said to a start. No answer is not asked for again: nobody knows what plays, so it ends. */
     private fun answer(turn: Wait, taken: Boolean?) {
-        if (taken == true) turn.answered = true else if (taken == null) end(turn, Stall.START, End.REPLY) else end(turn, reason(turn, track))
+        if (taken == true) turn.answered = true else if (taken == null) end(turn, Stall.LOST, End.REPLY) else end(turn, reason(turn, track))
     }
     private fun Wait.order(args: JSONObject) = args.put("press", token).put("wanted", wanted).put("left", until - SystemClock.elapsedRealtime())
 
@@ -368,7 +368,9 @@ class Transport(private val context: Context, private val browser: Session,
                 if (!still) turn.rests = 0 else if (turn.rests == 0L) turn.rests = now
                 val over = now >= turn.until || still && now - turn.rests >= (if (row.ad) AD_REST else SONG_REST) ||
                     row != null && !row.pauseOnly && row.playing && turn.asked > 0 && turn.stays(row) && now - turn.asked > SAME_LIMIT
-                if (over) return@launch end(turn, reason(turn, row))
+                // Without the page's answer nobody knows whether the song started.
+                val lost = turn.asked > 0 && !turn.answered
+                if (over) return@launch if (lost) end(turn, Stall.LOST, End.REPLY) else end(turn, reason(turn, row))
             }
         }
     }
@@ -418,7 +420,7 @@ class Transport(private val context: Context, private val browser: Session,
             SystemClock.elapsedRealtime() >= turn.until -> End.TIME
             else -> hindrance() ?: if (ears.call) End.CALL else null
         }
-        fun over(why: End) = end(turn, Stall.START, why)
+        fun over(why: End) = end(turn, if (why == End.REPLY) Stall.LOST else Stall.START, why)
         suspend fun proves() = try { browser.accountScope("main") == who && browser.accountScope("player") == who } catch (_: ClientFailure) { false }
         loud = true
         scope.launch {
