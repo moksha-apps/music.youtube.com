@@ -89,7 +89,8 @@ internal fun entry(id: String, row: JSONObject): Entry {
                       val scopes: List<Link> = emptyList(), val batch: Int = 0, val more: Boolean = false,
                       val continues: Boolean = false, val partial: Boolean = false, val choosers: List<HeaderButton> = emptyList(),
                       /** The list of the album that this page proved to be. */ val album: String = "",
-                      /** The site handed over these rows together with the marks of [filters], after the last press. */ val answers: Boolean = false) {
+                      /** The site handed over these rows together with the marks of [filters], after the last press. */ val answers: Boolean = false,
+                      /** All newest rows stand in the very list that carries the marks of [filters]. */ val tied: Boolean = false) {
     /** Only the site can load further rows for a guest. */
     internal fun first() = Page(entries, filters, scopes, batch, false, false, partial, emptyList(), album)
     val header = entries.firstOrNull { it.id == "detail" }
@@ -112,17 +113,22 @@ internal fun entry(id: String, row: JSONObject): Entry {
 
     /** True when drawing [other] would change nothing. The site often publishes the same page again. */
     internal fun same(other: Page) = batch == other.batch && more == other.more && continues == other.continues && partial == other.partial &&
-        filters == other.filters && scopes == other.scopes && choosers == other.choosers && album == other.album && answers == other.answers && entries == other.entries
+        filters == other.filters && scopes == other.scopes && choosers == other.choosers && album == other.album && answers == other.answers && tied == other.tied && entries == other.entries
 
     /**
      * True when this page shows every row of [old] in the same order and under the same filter, and at most more between and below them.
      * A heading can arrive after its rows. A list without any filter in sight can't say that it is still the same one, and the filters of
      * a document may arrive after its rows as well. Another name on a drop-down, such as another country, means another list.
+     * Once the rows under a filter were known to be its own, all that follow have to be as well.
      */
     internal fun extends(old: Page) = (if (old.filters.isEmpty()) filters.none { it.selected } || document == old.document else filters.isNotEmpty() && filters.marks() == old.filters.marks()) &&
-        (old.album.isEmpty() || album == old.album) && (choosers.isEmpty() || old.choosers.isEmpty() || choosers.map { it.title } == old.choosers.map { it.title }) &&
+        (tied || !old.sure) && (old.album.isEmpty() || album == old.album) && (choosers.isEmpty() || old.choosers.isEmpty() || choosers.map { it.title } == old.choosers.map { it.title }) &&
         old.rows.within(rows)
     private val document get() = entries.firstOrNull()?.document
+    /** The rows of a filter that is on, and known to be the ones that belong to it. */
+    private val sure get() = tied && filters.any { it.selected }
+    /** True when a part with [marks] that isn't [tied] says nothing about these rows, because they are known to stand under the same ones. */
+    internal fun outranks(marks: List<SiteFilter>, tied: Boolean) = sure && !tied && marks.marks() == filters.marks()
     /** True when the site says that these are the rows with the filter [title] turned [on], or off. */
     internal fun answers(title: String, on: Boolean) = answers && filters.filter { it.title == title }.singleOrNull()?.let { it.known && it.selected == on } == true
 }
@@ -200,7 +206,7 @@ internal fun page(items: List<Item<JSONObject>>, partial: Boolean, earlier: List
     return Page(earlier.filter { it.id !in known } + fresh,
         filters, links(first.optJSONArray("scopes")), first.optInt("batch"), first.optBoolean("more"), first.optBoolean("continuation"), partial,
         first.optJSONArray("choosers").each { HeaderButton(it.optString("title"), it.optString("token"), false, it.optBoolean("opens")) }, first.optString("album"),
-        first.optBoolean("answers"))
+        first.optBoolean("answers"), first.optBoolean("tied"))
 }
 
 /** A place in the applet. The hint is what the person tapped, so the next page can draw its title and cover at once. */
@@ -405,6 +411,8 @@ internal class Browser(private val session: Session, val document: String, val p
                         if (reason.isNotEmpty()) {
                             slow.cancel()
                             lose(reason)
+                        } else if (rows.isNotEmpty() && !renew && (decision?.page ?: page)?.outranks(filters(rows), rows.first().value.optBoolean("tied")) == true) {
+                            // Something of another list stands between these rows. The next read may have them alone.
                         } else if (rows.isNotEmpty()) {
                             read = true
                             slow.cancel()
