@@ -58,6 +58,8 @@ private const val SAME_LIMIT = 8_000L
 /** How long an ad, or a song, may stand still. */
 private const val AD_REST = 3_000L
 private const val SONG_REST = 6_000L
+/** How long a page may leave its song without a name before the press ends. */
+private const val NAMELESS = 15_000L
 
 class Transport(private val context: Context, private val browser: Session,
                 private val scope: CoroutineScope, private val interrupt: () -> Unit,
@@ -187,10 +189,14 @@ class Transport(private val context: Context, private val browser: Session,
         var page = ""
         /** The proof of the account that the page was asked with. */
         var proof = ""
+        /** How it ended is in the log. */
+        var told = false
         /** The music only loads, so a rest needs no words. */
         var loads = false
         /** Since when nothing moves. */
         var rests = 0L
+        /** Since when the page names no song. */
+        var nameless = 0L
         // The site says "playing" while it still loads. In a gap a second that has gone by shows that the song is heard.
         private var id = ""
         private var second = 0L
@@ -221,6 +227,7 @@ class Transport(private val context: Context, private val browser: Session,
     internal fun begin(id: String) {
         if (sleepAtEnd.isNotEmpty()) sleepAtEnd = id
         expect(id)
+        note("press", "taken")
     }
 
     /** Asks the new page for the song that was pressed, from [second] on, once the page shows it. An ad can come first. */
@@ -254,7 +261,7 @@ class Transport(private val context: Context, private val browser: Session,
     private fun Wait.order(args: JSONObject) = args.put("press", token).put("wanted", wanted).put("left", until - SystemClock.elapsedRealtime())
 
     /** Ends the wait with nothing left to say. With [only], just that one. */
-    private fun settle(only: Wait? = null) {
+    private fun settle(only: Wait? = null, why: String = End.REPLACED.word) {
         if (only != null && only !== wait) return
         patience?.cancel()
         patience = null
@@ -265,7 +272,7 @@ class Transport(private val context: Context, private val browser: Session,
         val turn = wait ?: return
         wait = null
         // Whoever takes the place of a song that is out leaves it quiet first.
-        if (turn.open) note("run", End.REPLACED.word)
+        if (turn.pressed && !turn.told) note("run", why)
         if (loud) calm()
         present()
     }
@@ -288,7 +295,8 @@ class Transport(private val context: Context, private val browser: Session,
         if (wait !== turn) return
         val out = turn.open || loud
         turn.open = false
-        if (turn.pressed) note("run", end?.word ?: "not started, $why")
+        if (turn.pressed) note("run", end?.word ?: if (turn.nameless > 0) "song not named" else "not started, $why")
+        turn.told = true
         settle()
         launching = null
         stopGuide()
@@ -385,7 +393,9 @@ class Transport(private val context: Context, private val browser: Session,
                 slow = now - turn.since > SLOW
                 val still = row != null && !row.playing && !row.buffering && (row.ad || turn.asked > 0 || !turn.pressed || !row.pauseOnly && turn.strays(row))
                 if (!still) turn.rests = 0 else if (turn.rests == 0L) turn.rests = now
-                val over = now >= turn.until || still && now - turn.rests >= (if (row.ad) AD_REST else SONG_REST) ||
+                // The page shows no song at all, or can't tell which of two it is.
+                if (!turn.pressed || turn.asked > 0 || row == null || !row.id.isBlank()) turn.nameless = 0 else if (turn.nameless == 0L) turn.nameless = now
+                val over = now >= turn.until || turn.nameless > 0 && now - turn.nameless >= NAMELESS || still && now - turn.rests >= (if (row.ad) AD_REST else SONG_REST) ||
                     row != null && !row.pauseOnly && row.playing && turn.asked > 0 && turn.stays(row) && now - turn.asked > SAME_LIMIT
                 // Without the page's answer nobody knows whether the song started.
                 val lost = turn.asked > 0 && !turn.answered
@@ -396,7 +406,7 @@ class Transport(private val context: Context, private val browser: Session,
 
     /** Follows what holds the music up. */
     private fun attend(next: Track, before: Track?) {
-        if (next.failed) return settle()
+        if (next.failed) return settle(why = "song not available")
         val silent = next.ad || next.id.isBlank()
         // Somebody chose this song on the site itself after a press had failed here.
         if (stall != null && cleared && !silent && next.playing) settle()
@@ -1044,7 +1054,7 @@ class Transport(private val context: Context, private val browser: Session,
         }
         endRequest()
         resetPlayback()
-        settle()
+        settle(why = "player closed")
         forgetGap()
         stayed = null
     }
@@ -1156,7 +1166,7 @@ class Transport(private val context: Context, private val browser: Session,
                         if (state is FeedState.Rows && !state.cached) {
                             val data = state.items.firstOrNull()?.value
                             if (data == null) {
-                                interrupt()
+                                broken("player page empty")
                                 return@collect
                             }
                             proof = data.optString("proof")
@@ -1201,12 +1211,19 @@ class Transport(private val context: Context, private val browser: Session,
                             if (data.optBoolean("ended") && track?.id == next.id) finished(next)
                             if (token != generation) return@collect
                             bound()
-                        } else if (state is FeedState.Closed || state is FeedState.Failed) interrupt()
+                        } else if (state is FeedState.Closed || state is FeedState.Failed) broken("player page closed")
                     }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { if (token == generation) interrupt() }
+            catch (_: Exception) { if (token == generation) broken("player page unread") }
         }
+    }
+    /** The player's page is gone. Whoever pressed a song hears that it won't come. */
+    private fun broken(why: String) {
+        val turn = wait?.takeIf { it.pressed }
+        turn?.let { note("run", why); it.told = true }
+        interrupt()
+        if (turn != null) say("The song didn’t start. Press it again.", "") {}
     }
 
     internal suspend fun canShare(id: String): Boolean {
@@ -1225,7 +1242,7 @@ class Transport(private val context: Context, private val browser: Session,
                 tab: String? = null, entry: JSONObject? = null, rate: Float? = null, menu: String? = null,
                 press: String? = null, wanted: String = "", onRefused: (() -> Unit)? = null, onAccepted: (() -> Unit)? = null) {
         if (action == "pause") {
-            if (wait?.pressed == true) note("run", End.STOP.word)
+            wait?.takeIf { it.pressed }?.let { note("run", End.STOP.word); it.told = true }
             val out = wait?.open == true || loud
             wait?.open = false
             rest()

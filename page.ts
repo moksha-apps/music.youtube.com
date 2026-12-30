@@ -2362,7 +2362,7 @@ startAgent(definePageModule({
         if (lastState !== pendingState) {
           lastState = pendingState;
           lastQueue = '';
-          page.feed('playback').publish([{key:'current', value:{id:'', playing:!media.paused}}], {complete:true});
+          page.feed('playback').publish([{key:'current', value:{id:'', playing:!media.paused, refused: doc.querySelector('ytmusic-player a.ytp-title-link[href]') ? 'item: names differ' : 'item: no name'}}], {complete:true});
           page.feed('queue').publish([], {complete:true});
         }
         return;

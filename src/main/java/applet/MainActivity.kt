@@ -1480,7 +1480,7 @@ class MainActivity : ComponentActivity() {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var opened = false
             var told = false
-            fun refused(why: String) { told = true; transport?.say?.invoke(why, "") {} }
+            fun refused(why: String) { told = true; note("press", "refused"); transport?.say?.invoke(why, "") {} }
             try {
                 before?.join()
                 stop?.join()
