@@ -506,7 +506,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(focus: Boolean) {
         super.onWindowFocusChanged(focus)
-        if (!focus && transport?.loud == true) transport?.leave(End.WINDOW)
+        // A song that is still on its way would come out behind whatever is in front now. What was already leaving at the press only gives
+        // the window back.
+        if (!focus) transport?.leave(End.WINDOW)
     }
 
     private fun interruptSite() {
