@@ -898,11 +898,11 @@ function filterList(doc: Document) {
   const [holder] = holders;
   return holders.size === 1 && holder ? dataOf(holder) : undefined;
 }
-// True when [shown] all come out of the very object that carries the marks of [chips], and that object came after the last press. Rows of
-// the list before, or of nobody knows which list, never pass, however long they stay.
-function answersFilters(doc: Document, chips: Filter[], shown: Element[]) {
+// True when [shown] all come out of the very object that carries the marks of [chips], which can have grown since. A card of another list
+// that the page shows as well doesn't. This is asked for every part of a list, the first one and all later ones.
+function tiedToFilters(doc: Document, chips: Filter[], shown: Element[]) {
   const list = filterList(doc);
-  if (!list || !shown.length || listBefore && (!listBefore.list || listBefore.list === list)) return false;
+  if (!list || !shown.length) return false;
   const marks = under(list.header?.chipCloudRenderer?.chips, 'chipCloudChipRenderer').filter(chip => chip.isSelected === true).map(chip => textOf(chip.text));
   if (chips.some(chip => !chip.known) || JSON.stringify(marks) !== JSON.stringify(chips.filter(chip => chip.selected).map(chip => chip.title))) return false;
   const parts = new Set<unknown>();
@@ -1333,7 +1333,11 @@ function catalog(doc: Document) {
   if (rows.length) {
     // Every part of the list says under which filter it stands.
     if (pathname === '/' || pathname === '/search') rows[0].value.filters = chips;
-    if (chips.length && !batch) rows[0].value.answers = answersFilters(doc, chips, shown);
+    if (chips.length) {
+      const tied = rows[0].value.tied = tiedToFilters(doc, chips, shown);
+      // The answer to a press is another list than the one that was there when it was pressed.
+      if (!batch) rows[0].value.answers = tied && (!listBefore || !!listBefore.list && listBefore.list !== filterList(doc));
+    }
     if (location.pathname === '/search') rows[0].value.scopes = searchScopes(doc);
     const choosers = batch ? [] : pageChoosers(doc);
     if (choosers.length) rows[0].value.choosers = choosers.map(({title, token, opens}) => ({title, token, opens}));
