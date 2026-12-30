@@ -322,11 +322,15 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
     private var reading: Job? = null
     override fun next() {
         val source = site ?: return
-        if (standing && reading?.isActive != true) reading = scope.launch {
+        if (!standing || reading?.isActive == true) return
+        val visit = Visit()
+        reading = scope.launch {
             snapshotFlow { source.pending }.first { it == null }
-            source.rest { site === source && app.owner != null }
+            val found = source.rest { site === source && app.owner != null }
+            if (found == Rest.Changed && visit.stands) changed(visit)
         }
     }
+    private fun changed(visit: Visit) = said.show("This page changed on YouTube Music. Refresh it to see the rest.", "Refresh") { if (visit.stands) app.reload() }
     private fun waiting() = site?.pending?.also { said.show("The rows for $it are still on their way. Try again in a moment.") } != null
     override fun rest() {
         if (browser?.page == null || reading?.isActive == true || waiting()) return
@@ -339,7 +343,7 @@ internal enum class Grip { NONE, PAGE, LOCAL, PLAYER, PANEL }
             val found = source?.rest { visit.stands && app.owner != null && site === source }
             if (visit.stands) when (found) {
                 Rest.More -> Unit
-                Rest.Changed -> said.show("This page changed on YouTube Music. Refresh it to see the rest.", "Refresh") { if (visit.stands) app.reload() }
+                Rest.Changed -> changed(visit)
                 Rest.End -> said.show("YouTube Music has no more rows here.")
                 else -> late()
             }
