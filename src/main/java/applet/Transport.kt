@@ -318,9 +318,14 @@ class Transport(private val context: Context, private val browser: Session,
         }
     }
     /** Once the song that was out is quiet, nothing is left for its player to do. While that isn't certain, Stop stays. */
-    private fun retire(quiet: Job) { if (ALONE) scope.launch { quiet.join(); if (!loud && wait == null) retired() } }
-    /** Closes the player of a song that was out and leaves the song itself behind, to be pressed again. */
-    internal var retired: () -> Unit = {}
+    private fun retire(quiet: Job) {
+        val song = heard
+        if (ALONE) scope.launch { quiet.join(); if (!loud && wait == null) retired(song) }
+    }
+    /** Closes the player of the song with this ID, which was out, and leaves the song itself behind, to be pressed again. */
+    internal var retired: (String) -> Unit = {}
+    // The song that was let out last. It stays known after its press has ended.
+    private var heard = ""
 
     /** Whether the song could be heard. Stop stays in front of everything until it certainly can't. */
     internal var loud by mutableStateOf(false)
@@ -451,6 +456,7 @@ class Transport(private val context: Context, private val browser: Session,
         }
         fun over(why: End) = end(turn, if (why == End.REPLY) Stall.LOST else Stall.START, why)
         suspend fun proves() = try { browser.accountScope("main") == who && browser.accountScope("player") == who } catch (_: ClientFailure) { false }
+        heard = song.id
         loud = true
         scope.launch {
             if (withTimeoutOrNull(LULL) { snapshotFlow { stopAt }.first { it != null } } == null) return@launch over(End.CONTROL)

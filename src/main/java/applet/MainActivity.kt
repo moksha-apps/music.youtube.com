@@ -929,9 +929,15 @@ class MainActivity : ComponentActivity() {
     /** The song of the last press, as its row named it. The player's page can take a while to name it, or not name it at all. */
     internal var pressed by mutableStateOf<Spot?>(null)
         private set
-    /** Closes the player after its one song. The song stays in the bar, stopped, and only a new press starts it. */
-    private fun retire() {
-        pressed?.let { song -> if (resume.of(current, song.owner).let { it?.id != song.id || it.title.isEmpty() }) resume.keep(current, song, true) }
+    /** Closes the player after its one song, [id]. The song stays in the bar, stopped, and only a new press starts it. What was noted
+     * of it stays, above all its position and address. The press only adds what is missing, and only if it was for this very song. */
+    private fun retire(id: String) {
+        pressed?.takeIf { it.id == id }?.let { song ->
+            val noted = resume.of(current, song.owner)?.takeIf { it.id == id }
+            val spot = noted ?: song
+            val named = spot.copy(title = spot.title.ifEmpty { song.title }, artist = spot.artist.ifEmpty { song.artist }, image = spot.image.ifEmpty { song.image })
+            if (named != noted) resume.keep(current, named, true)
+        }
         wish = null
         stopPlayer()
     }
