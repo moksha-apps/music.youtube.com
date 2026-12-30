@@ -550,7 +550,7 @@ internal class Browser(private val session: Session, val document: String, val p
 
     /** Asks the site for what follows [now], the next part or a longer one, and waits until it is there. */
     private suspend fun turn(now: Page): Boolean {
-        val direction = if (now.more) "next" else if (now.continues) "more" else return false
+        val direction = if (foreign) "again" else if (now.more) "next" else if (now.continues) "more" else return false
         return try {
             val last = now.entries.lastOrNull() ?: return false
             val args = JSONObject().put("document", document).put("route", last.route).put("batch", now.batch).put("direction", direction)

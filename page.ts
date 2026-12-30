@@ -2083,7 +2083,7 @@ startAgent(definePageModule({
       if (!owner || args.document !== documentKey || args.route !== route ||
           batchScope !== owner + ':' + route) return false;
       // The app passed over the part that is here now. It is read once more, and the count stays.
-      if (args.direction === 'next' && args.batch === batch - 1) {
+      if (args.direction === 'again' && (args.batch === batch - 1 || args.batch === batch)) {
         entriesByRow = new WeakMap();
         scheduleCatalog();
         return true;
