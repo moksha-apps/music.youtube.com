@@ -5,18 +5,23 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.util.Log
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -83,14 +88,20 @@ internal open class Ears(context: Context) {
     open val players get() = audio?.activePlaybackConfigurations?.count { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA || it.audioAttributes.usage == AudioAttributes.USAGE_UNKNOWN } ?: 0
 }
 
-/** Stop, over everything in this window, for as long as the song could be heard. It needs no account. */
-@Composable internal fun StopBar(found: (Rect?) -> Unit, stop: () -> Unit) {
+/**
+ * Stop, for as long as the song could be heard. It needs no account. It has a place of its own in the page, so it covers no other control,
+ * and only its painted row takes touches. [found] gets that place once the whole row is on the screen. Only the row in [front] reports it.
+ */
+@Composable internal fun StopRow(front: Boolean, found: (Rect?) -> Unit, modifier: Modifier = Modifier, stop: () -> Unit) {
+    var at by remember { mutableStateOf<Rect?>(null) }
+    // Read here, not in the effect: a new place has to run the effect again.
+    val spot = at
+    SideEffect { if (front) found(spot) }
     DisposableEffect(Unit) { onDispose { found(null) } }
-    Box(Modifier.fillMaxSize().navigationBarsPadding().padding(12.dp), Alignment.BottomCenter) {
-        Row(Modifier.onGloballyPositioned { found(it.boundsInRoot()) }.background(Plate).border(1.dp, NightLine, Square).padding(12.dp),
-            Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Label(if (AUDIBLE) "Playing for a moment" else "Playing without sound", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, 14, Cream)
-            Action("Stop", tone = Tone.GOLD, action = stop)
-        }
+    Row(modifier.fillMaxWidth().onGloballyPositioned { row -> at = row.boundsInRoot().takeIf { it.height > 0f && it.height >= row.size.height - 1f } }
+        .background(Night).pointerInput(Unit) { detectTapGestures { } }.heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Label(if (AUDIBLE) "Playing for a moment" else "Playing without sound", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, 14, Cream)
+        Action("Stop", tone = Tone.GOLD, action = stop)
     }
 }

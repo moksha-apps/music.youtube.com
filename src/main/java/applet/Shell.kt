@@ -122,21 +122,25 @@ private fun tabOf(path: String) = when {
         // What went wrong comes first, also for an account that nobody signed in to yet.
         val unloaded = fresh && mounted && pageFailed && !checking && !loading && !visiting
         val front = if (broken || late || unloaded) Front.OPENING else if (fresh) Front.WELCOME else if (desk == null) Front.OPENING else Front.APP
-        AnimatedContent(front, Modifier.fillMaxSize().guarded(presses), transitionSpec = { fadeIn(Motion.page()) togetherWith fadeOut(Motion.page()) }, label = "front") { shown ->
-            val away = front != shown || moving
-            if (shown == Front.APP) { if (desk != null) Box(Modifier.fillMaxSize().departing(away)) { Frame(desk) } }
-            else Box(Modifier.fillMaxSize().departing(away)) {
-                Box(Modifier.fillMaxSize().hushed(stage.pages.isNotEmpty())) { if (shown == Front.OPENING) Opening(when { broken -> Trouble.FAILED; late -> Trouble.SLOW; unloaded -> Trouble.UNLOADED; else -> null }, current in pending,
-                    slots.size > 1, { if (unloaded) reloadHome() else recreate() }, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
-                // An account that is proven has nothing to read here any more, also while this page is on its way out.
-                else Welcome(if (owner == null) status else "", mounted && !openingSite && !loading, slots.size > 1, ::visit,
-                    if (signedOut) ({ tour() }) else null, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) } }
-                Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                    if (desk != null) LocalPages(desk)
-                    else if (stage.pages.lastOrNull() == Local.Accounts) Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { Accounts(stage) { stage.back() } }
+        Column(Modifier.fillMaxSize()) {
+            AnimatedContent(front, Modifier.weight(1f).fillMaxWidth().guarded(presses), transitionSpec = { fadeIn(Motion.page()) togetherWith fadeOut(Motion.page()) }, label = "front") { shown ->
+                val away = front != shown || moving
+                if (shown == Front.APP) { if (desk != null) Box(Modifier.fillMaxSize().departing(away)) { Frame(desk) } }
+                else Box(Modifier.fillMaxSize().departing(away)) {
+                    Box(Modifier.fillMaxSize().hushed(stage.pages.isNotEmpty())) { if (shown == Front.OPENING) Opening(when { broken -> Trouble.FAILED; late -> Trouble.SLOW; unloaded -> Trouble.UNLOADED; else -> null }, current in pending,
+                        slots.size > 1, { if (unloaded) reloadHome() else recreate() }, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) }
+                    // An account that is proven has nothing to read here any more, also while this page is on its way out.
+                    else Welcome(if (owner == null) status else "", mounted && !openingSite && !loading, slots.size > 1, ::visit,
+                        if (signedOut) ({ tour() }) else null, { stage.sheet = Local.Switcher }) { MokshaSettings.show(this@Dashboard) } }
+                    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                        if (desk != null) LocalPages(desk)
+                        else if (stage.pages.lastOrNull() == Local.Accounts) Box(Modifier.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures { } }) { Accounts(stage) { stage.back() } }
+                    }
+                    MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
                 }
-                MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
             }
+            // Without the app's own page Stop still has its place. That happens only when nobody can tell whether the song is quiet.
+            if (front != Front.APP && transport?.loud == true) StopSpot(true, Modifier.background(Night).navigationBarsPadding())
         }
         Layers(stage, desk)
     }
@@ -158,7 +162,8 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
     val stage = desk.stage
     val live = transport
     val listening = playing || starting
-    val bottom = listening || resting != null
+    val loud = live?.loud == true
+    val bottom = listening || loud || resting != null
     var bar by remember { mutableStateOf(Rect.Zero) }
     var cover by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(listening) { if (!listening) { stage.closePlayer(); placeVideo(null) } }
@@ -182,7 +187,10 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
                 MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter))
             }
             AnimatedVisibility(bottom, enter = expandVertically(Motion.page()) + fadeIn(Motion.quick()), exit = shrinkVertically(Motion.leave()) + fadeOut(Motion.quick())) {
-                Mini(desk, now, Modifier.departing(!bottom).onGloballyPositioned { bar = it.boundsInRoot() }) { cover = it }
+                // Stop takes the place of the small player while the song could be heard. Its own Pause does the same.
+                Box(Modifier.departing(!bottom).onGloballyPositioned { bar = it.boundsInRoot() }) {
+                    if (loud) StopSpot(!stage.lift.there) else Mini(desk, now) { cover = it }
+                }
             }
             AnimatedVisibility(place.path != "#typing",
                 enter = expandVertically(Motion.page()), exit = shrinkVertically(Motion.leave())) {
@@ -196,16 +204,28 @@ private val MainActivity.open get() = owner != null || touring && lastOwner == n
             }
             if (place.path == "#typing" && bottom) Spacer(Modifier.navigationBarsPadding())
         }
-        PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { stage.pull(Grip.PANEL) }, { Mini(desk, now) }, front) { name ->
-            // What a panel opens over itself goes with the player's own proof and with the panel.
-            CompositionLocalProvider(LocalProof provides stage.losses, LocalFront provides (stage.lift.up && stage.panel == name)) {
-                val outer = LocalPresses.current
-                val presses = remember(outer) { Presses { listOf(outer?.mark(), stage.losses) } }
-                CompositionLocalProvider(LocalPresses provides presses) { Box(Modifier.fillMaxSize().guarded(presses)) { Panel(desk, name) } }
+        // Over the open player Stop stands below it, not on it.
+        Column(Modifier.fillMaxSize()) {
+            val under = loud && stage.lift.there
+            Box(Modifier.weight(1f).fillMaxWidth().then(if (under) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+                PlayerLayer(now, desk.deck, stage.lift, { cover }, { bar }, stage.panel, { stage.panel = it }, { placeVideo(it) }, { stage.pull(Grip.PANEL) }, { Mini(desk, now) }, front) { name ->
+                    // What a panel opens over itself goes with the player's own proof and with the panel.
+                    CompositionLocalProvider(LocalProof provides stage.losses, LocalFront provides (stage.lift.up && stage.panel == name)) {
+                        val outer = LocalPresses.current
+                        val presses = remember(outer) { Presses { listOf(outer?.mark(), stage.losses) } }
+                        CompositionLocalProvider(LocalPresses provides presses) { Box(Modifier.fillMaxSize().guarded(presses)) { Panel(desk, name) } }
+                    }
+                }
+                if (stage.lift.up) MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
             }
+            if (under) StopSpot(true, Modifier.background(Night).navigationBarsPadding())
         }
-        if (stage.lift.up) MessageBar(stage.messages, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
+}
+
+@Composable private fun MainActivity.StopSpot(front: Boolean, modifier: Modifier = Modifier) {
+    val live = transport ?: return
+    StopRow(front, { live.stopAt = it }, modifier) { live.command("pause") }
 }
 
 @Composable private fun MainActivity.Mini(desk: Desk, now: Now, modifier: Modifier = Modifier, found: (Rect) -> Unit = {}) =
@@ -632,5 +652,4 @@ private fun Tab?.rank() = this?.ordinal ?: 9
         FullVideo(desk.now(), desk.deck, { stage.full = false; openPlayer() }, desk::quality) { stage.full = false }
     }
     LaunchedEffect(full) { fullVideo(full) }
-    transport?.takeIf { it.loud }?.let { live -> StopBar({ live.stopAt = it }) { live.command("pause") } }
 }
