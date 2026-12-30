@@ -1292,7 +1292,10 @@ function catalog(doc: Document) {
   }
   // The row past the batch only tells that there are more. Nothing else follows from it, because it isn't shown.
   const full = rows.length > batchSize + fixed;
-  if (full) rows.pop();
+  if (full) {
+    rows.pop();
+    shown.pop();
+  }
   // The songs of the album among the rows that are shown.
   const songs = new Set(rows.filter(row => row.value.track).map(row => soleVideo(new URL(row.value.path, origin).searchParams)));
   // Play of the album's own page counts when it starts one of the songs found below it, and a mix when it says that it is one.
