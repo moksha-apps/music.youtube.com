@@ -33,7 +33,25 @@
       "cache": "private",
       "accountReader": "principal"
     },
+    "guestCatalog": {
+      "context": "main"
+    },
+    "popup": {
+      "context": "main",
+      "cache": "private",
+      "accountReader": "principal"
+    },
     "playback": {
+      "context": "player",
+      "cache": "private",
+      "accountReader": "principal"
+    },
+    "playerPopup": {
+      "context": "player",
+      "cache": "private",
+      "accountReader": "principal"
+    },
+    "panel": {
       "context": "player",
       "cache": "private",
       "accountReader": "principal"

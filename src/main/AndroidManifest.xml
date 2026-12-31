@@ -2,7 +2,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:icon="@mipmap/ic_launcher" android:label="YouTube Music${labelSuffix}" android:allowBackup="false" android:dataExtractionRules="@xml/private_storage" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <meta-data android:name="moksha.browserEngine" android:value="webview" />
+        <meta-data android:name="moksha.debugMode" android:value="false" />
         <!-- One screen, one session. A second copy of this activity would open another beside it. -->
         <activity android:name="applet.MainActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboardHidden|keyboard|density|fontScale" />
+        <!-- Lends one picture at a time to the app the listener shares it with. Nothing else can read it. -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.shared" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_files" />
+        </provider>
     </application>
 </manifest>
